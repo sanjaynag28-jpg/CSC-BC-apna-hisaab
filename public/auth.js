@@ -278,50 +278,54 @@
 
         ov = document.createElement('div');
         ov.id = 'serverModePickerOverlay';
-        ov.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(15,23,42,0.82);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:18px;font-family:system-ui,-apple-system,Segoe UI,sans-serif;';
+        ov.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(15,23,42,0.85);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:14px;font-family:system-ui,-apple-system,Segoe UI,sans-serif;';
         ov.innerHTML = `
-            <div style="width:100%;max-width:620px;background:#ffffff;color:#0f172a;border-radius:18px;box-shadow:0 24px 64px rgba(0,0,0,0.45);overflow:hidden;">
-                <div style="background:linear-gradient(135deg,#1e293b 0%,#2563eb 60%,#7c3aed 100%);color:#fff;padding:18px 22px;display:flex;justify-content:space-between;align-items:center;">
-                    <div>
-                        <h3 style="margin:0;font-size:18px;font-weight:800;">🔄 Server Mode Chunein (Switch Server)</h3>
-                        <div style="font-size:12.5px;opacity:0.88;margin-top:3px;">Apna PC Server chalayein ya Shared Network Main PC se connect karein</div>
-                    </div>
+            <div style="width:100%;max-width:560px;max-height:92vh;display:flex;flex-direction:column;background:#ffffff;color:#0f172a;border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,0.45);overflow:hidden;">
+                <div style="background:linear-gradient(135deg,#1e293b 0%,#2563eb 60%,#7c3aed 100%);color:#fff;padding:14px 20px;flex-shrink:0;">
+                    <h3 style="margin:0;font-size:17px;font-weight:800;">🔄 Server Mode Chunein (Switch Server)</h3>
+                    <div style="font-size:12px;opacity:0.88;margin-top:2px;">Apna PC Server chalayein ya Shared Network Main PC se connect karein</div>
                 </div>
-                <div style="padding:20px 22px;" id="smpBody">
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
-                        <button type="button" id="smpOwnPcBtn" style="text-align:left;padding:16px;border-radius:12px;border:2px solid #cbd5e1;background:#f8fafc;cursor:pointer;">
-                            <div style="font-size:24px;margin-bottom:6px;">💻</div>
-                            <div style="font-size:15px;font-weight:800;color:#0f172a;">Own PC Server</div>
-                            <div style="font-size:12px;color:#475569;margin-top:4px;">Apna local data aur apna hisaab chalayein (Zero Mix)</div>
+                <div style="padding:16px 20px;overflow-y:auto;flex:1;" id="smpBody">
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+                        <button type="button" id="smpOwnPcBtn" style="text-align:left;padding:12px 14px;border-radius:11px;border:2px solid #cbd5e1;background:#f8fafc;cursor:pointer;">
+                            <div style="font-size:20px;margin-bottom:4px;">💻</div>
+                            <div style="font-size:14px;font-weight:800;color:#0f172a;">Own PC Server</div>
+                            <div style="font-size:11.5px;color:#475569;margin-top:2px;">Apna local data (Zero Mix)</div>
                         </button>
-                        <button type="button" id="smpSharedPcBtn" style="text-align:left;padding:16px;border-radius:12px;border:2px solid #3b82f6;background:#eff6ff;cursor:pointer;">
-                            <div style="font-size:24px;margin-bottom:6px;">🌐</div>
-                            <div style="font-size:15px;font-weight:800;color:#1d4ed8;">Shared Network PC Server</div>
-                            <div style="font-size:12px;color:#1e40af;margin-top:4px;">Main PC discover karke Agent ID/Password se login karein</div>
+                        <button type="button" id="smpSharedPcBtn" style="text-align:left;padding:12px 14px;border-radius:11px;border:2px solid #3b82f6;background:#eff6ff;cursor:pointer;">
+                            <div style="font-size:20px;margin-bottom:4px;">🌐</div>
+                            <div style="font-size:14px;font-weight:800;color:#1d4ed8;">Shared Network PC</div>
+                            <div style="font-size:11.5px;color:#1e40af;margin-top:2px;">Main PC + Agent Login</div>
                         </button>
                     </div>
 
-                    <div id="smpSharedArea" style="display:none;border-top:1px solid #e2e8f0;padding-top:14px;">
+                    <div id="smpSharedArea" style="display:none;border-top:1px solid #e2e8f0;padding-top:12px;">
                         <div id="smpStepDiscover">
                             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-                                <strong style="font-size:13px;">📡 Wi-Fi par Available Main PCs:</strong>
+                                <strong style="font-size:12.5px;">📡 Wi-Fi par Available Main PCs:</strong>
                                 <button type="button" id="smpRescanBtn" style="border:1px solid #cbd5e1;background:#f1f5f9;color:#1e293b;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:700;cursor:pointer;">🔍 Scan Again</button>
                             </div>
-                            <div id="smpMasterList" style="font-size:13px;color:#475569;margin-bottom:10px;">⏳ Scan ho raha hai...</div>
-                            <div style="display:flex;gap:8px;align-items:center;margin-top:8px;">
+                            <div id="smpMasterList" style="font-size:12.5px;color:#475569;margin-bottom:8px;max-height:170px;overflow-y:auto;">⏳ Scan ho raha hai...</div>
+                            <div style="display:flex;gap:8px;align-items:center;margin-top:6px;">
                                 <input type="text" id="smpManualUrl" placeholder="Optional: Main PC IP (e.g. http://192.168.10.102:4000)" style="flex:1;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;" />
                                 <button type="button" id="smpManualConnectBtn" style="border:none;background:#2563eb;color:#fff;border-radius:8px;padding:8px 12px;font-size:12.5px;font-weight:700;cursor:pointer;">Connect</button>
                             </div>
                         </div>
 
-                        <div id="smpStepPin" style="display:none;margin-top:12px;padding:14px;border-radius:10px;background:#f8fafc;border:1px solid #cbd5e1;">
-                            <div style="font-size:13px;font-weight:800;color:#0f172a;margin-bottom:8px;" id="smpSelectedLabel">🔑 Connect PIN Daalein</div>
+                        <div id="smpStepPin" style="display:none;padding:14px;border-radius:10px;background:#f8fafc;border:1px solid #cbd5e1;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                                <div style="font-size:13px;font-weight:800;color:#0f172a;" id="smpSelectedLabel">🔑 Connect PIN Daalein</div>
+                                <button type="button" id="smpBackToDiscover" style="border:none;background:transparent;color:#2563eb;font-size:12px;font-weight:700;cursor:pointer;">← Change PC</button>
+                            </div>
                             <input type="text" id="smpPinInput" inputmode="numeric" maxlength="6" placeholder="6-digit PIN (e.g. 123456)" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1.5px solid #94a3b8;border-radius:8px;font-size:16px;font-weight:800;letter-spacing:0.15em;margin-bottom:10px;" />
                             <button type="button" id="smpVerifyPinBtn" style="width:100%;border:none;background:#2563eb;color:#fff;border-radius:8px;padding:10px;font-size:13.5px;font-weight:800;cursor:pointer;">Verify PIN &amp; Continue →</button>
                         </div>
 
-                        <div id="smpStepAgentLogin" style="display:none;margin-top:12px;padding:14px;border-radius:10px;background:#f0fdf4;border:1px solid #86efac;">
-                            <div style="font-size:13.5px;font-weight:800;color:#166534;margin-bottom:4px;">👤 Dukaan &amp; Mitra Prabandhan — Agent Login</div>
+                        <div id="smpStepAgentLogin" style="display:none;padding:14px;border-radius:10px;background:#f0fdf4;border:1px solid #86efac;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                                <div style="font-size:13.5px;font-weight:800;color:#166534;">👤 Dukaan &amp; Mitra — Agent Login</div>
+                                <button type="button" id="smpBackToPin" style="border:none;background:transparent;color:#15803d;font-size:12px;font-weight:700;cursor:pointer;">← Back</button>
+                            </div>
                             <div style="font-size:11.5px;color:#15803d;margin-bottom:10px;">Main PC ke Dukaan &amp; Mitra Prabandhan me bana Agent Username aur Password daalein:</div>
                             <input type="text" id="smpAgentUser" placeholder="Agent Username (e.g. ag1 / shop2)" style="width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #cbd5e1;border-radius:8px;font-size:13.5px;margin-bottom:8px;" />
                             <input type="password" id="smpAgentPass" placeholder="Agent Password" style="width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #cbd5e1;border-radius:8px;font-size:13.5px;margin-bottom:10px;" />
@@ -339,14 +343,18 @@
         let verifiedPin = '';
         const errBox = document.getElementById('smpErrorMsg');
         const showErr = (m) => { if (errBox) { errBox.textContent = m; errBox.style.display = m ? 'block' : 'none'; } };
+        const showStep = (stepName) => {
+            document.getElementById('smpStepDiscover').style.display = stepName === 'discover' ? 'block' : 'none';
+            document.getElementById('smpStepPin').style.display = stepName === 'pin' ? 'block' : 'none';
+            document.getElementById('smpStepAgentLogin').style.display = stepName === 'login' ? 'block' : 'none';
+        };
 
         document.getElementById('smpOwnPcBtn').onclick = async () => {
             showErr('');
-            try {
-                await originalFetch('/api/sync/switch-own-pc', { method: 'POST' });
-            } catch (_) { }
+            try { await originalFetch('/api/sync/switch-own-pc', { method: 'POST' }); } catch (_) { }
             clearClientAuth(false);
             ov.remove();
+            window.location.hash = '#dashboard';
             window.location.reload();
         };
 
@@ -359,14 +367,14 @@
                 const j = await r.json();
                 const masters = Array.isArray(j.masters) ? j.masters : [];
                 if (!masters.length) {
-                    listEl.innerHTML = '⚠️ Koi Main PC auto-detect nahi hua. Neeche Main PC IP daal kar Connect karein (ya Main PC band hai to pehle se connected Agent login ke liye neeche PIN/Login use karein).';
+                    listEl.innerHTML = '⚠️ Koi Main PC auto-detect nahi hua. Neeche Main PC IP daal kar Connect karein.';
                     return;
                 }
                 listEl.innerHTML = masters.map(m => `
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;margin-bottom:6px;border-radius:9px;border:1.5px solid #86efac;background:#f0fdf4;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;margin-bottom:6px;border-radius:9px;border:1.5px solid #86efac;background:#f0fdf4;">
                         <div>
-                            <div style="font-weight:800;font-size:14px;color:#0f172a;">👑 ${escHtml(m.shopName)} <span style="font-size:12px;color:#64748b;">(${escHtml(m.pcName)})</span></div>
-                            <div style="font-size:11.5px;font-family:monospace;color:#059669;">${escHtml(m.url)}</div>
+                            <div style="font-weight:800;font-size:13.5px;color:#0f172a;">👑 ${escHtml(m.shopName)} <span style="font-size:11.5px;color:#64748b;">(${escHtml(m.pcName)})</span></div>
+                            <div style="font-size:11px;font-family:monospace;color:#059669;">${escHtml(m.url)}</div>
                         </div>
                         <button type="button" class="smp-pick-master" data-url="${escHtml(m.url)}" data-label="${escHtml(m.shopName)}" style="border:none;background:#16a34a;color:#fff;border-radius:7px;padding:7px 14px;font-size:12.5px;font-weight:800;cursor:pointer;">🔗 Connect</button>
                     </div>
@@ -374,9 +382,9 @@
                 listEl.querySelectorAll('.smp-pick-master').forEach(b => {
                     b.onclick = () => {
                         chosenMasterUrl = b.dataset.url;
-                        document.getElementById('smpSelectedLabel').textContent = `🔑 "${b.dataset.label}" ke liye 6-digit Connect PIN daalein:`;
-                        document.getElementById('smpStepPin').style.display = 'block';
-                        document.getElementById('smpStepAgentLogin').style.display = 'none';
+                        showErr('');
+                        document.getElementById('smpSelectedLabel').textContent = `🔑 "${b.dataset.label}" — 6-digit Connect PIN`;
+                        showStep('pin');
                         document.getElementById('smpPinInput').focus();
                     };
                 });
@@ -387,16 +395,19 @@
 
         document.getElementById('smpSharedPcBtn').onclick = () => {
             document.getElementById('smpSharedArea').style.display = 'block';
+            showStep('discover');
             runDiscover();
         };
         document.getElementById('smpRescanBtn').onclick = runDiscover;
+        document.getElementById('smpBackToDiscover').onclick = () => { showErr(''); showStep('discover'); };
+        document.getElementById('smpBackToPin').onclick = () => { showErr(''); showStep('pin'); };
         document.getElementById('smpManualConnectBtn').onclick = () => {
             const u = document.getElementById('smpManualUrl').value.trim();
             if (!u) return showErr('Main PC IP daalein (e.g. http://192.168.10.102:4000)');
             chosenMasterUrl = /^https?:\/\//i.test(u) ? u.replace(/\/+$/, '') : ('http://' + u.replace(/\/+$/, ''));
             showErr('');
-            document.getElementById('smpSelectedLabel').textContent = `🔑 "${chosenMasterUrl}" ke liye 6-digit Connect PIN daalein:`;
-            document.getElementById('smpStepPin').style.display = 'block';
+            document.getElementById('smpSelectedLabel').textContent = `🔑 "${chosenMasterUrl}" — 6-digit Connect PIN`;
+            showStep('pin');
             document.getElementById('smpPinInput').focus();
         };
 
@@ -404,6 +415,9 @@
             const pin = document.getElementById('smpPinInput').value.trim();
             if (!/^\d{6}$/.test(pin)) return showErr('Sahi 6-digit numeric PIN daalein (e.g. 123456)');
             showErr('');
+            const btn = document.getElementById('smpVerifyPinBtn');
+            btn.disabled = true;
+            btn.textContent = '⏳ PIN Check ho raha hai...';
             try {
                 const r = await originalFetch(`${chosenMasterUrl}/api/sync/pair`, {
                     method: 'POST',
@@ -413,10 +427,13 @@
                 const j = await r.json();
                 if (!r.ok || !j.success) return showErr(j.error || 'Galat 6-digit PIN!');
                 verifiedPin = pin;
-                document.getElementById('smpStepAgentLogin').style.display = 'block';
+                showStep('login');
                 document.getElementById('smpAgentUser').focus();
             } catch (e) {
                 showErr('Main PC se PIN verify nahi ho saka: ' + e.message);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Verify PIN & Continue →';
             }
         };
 
@@ -444,6 +461,7 @@
                 localStorage.setItem('cm_last_active_user', JSON.stringify(j.user));
                 window.currentUser = j.user;
                 ov.remove();
+                window.location.hash = '#dashboard';
                 window.location.reload();
             } catch (e) {
                 showErr('Login error: ' + e.message);

@@ -1,8 +1,8 @@
 {
-  "version": "1.0.103",
+  "version": "1.0.104",
   "critical": true,
   "releasedAt": "2026-12-04",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "v1.0.103: Agent Mode auto-logout to Own PC Server vs Shared Network PC Server picker, Wi-Fi Main PC discovery + 6-digit PIN + Dukaan & Mitra Agent Login"
+  "notes": "v1.0.104: Compact step-by-step Server Mode Picker modal (fits all screens, no overflow)"
 }
