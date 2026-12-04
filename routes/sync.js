@@ -9,11 +9,12 @@
 
 const express = require('express');
 const router = express.Router();
+const os = require('os');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { getDb } = require('../database/db');
 const { ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
-const { processMasterExchange, runAgentSyncCycle, getPendingSnCount, discoverMasterOnLan } = require('../utils/lanSync');
+const { processMasterExchange, runAgentSyncCycle, getPendingSnCount, discoverMasterOnLan, discoverMastersOnLan } = require('../utils/lanSync');
 
 function normalizeUrl(raw) {
     let s = String(raw || '').trim();
@@ -211,10 +212,28 @@ router.get('/beacon', (req, res) => {
         const db = getDb();
         ensureSyncSchema(db);
         const cfg = getSyncConfigSync(db);
+        let shopName = '';
+        try {
+            const u = db.prepare('SELECT "ShopName", "OwnerName" FROM "Users" WHERE "UserID" = ? LIMIT 1').get(cfg.syncUserId || 1);
+            shopName = (u && (u.ShopName || u.OwnerName)) ? String(u.ShopName || u.OwnerName) : '';
+        } catch (_) { }
         res.json({
             success: true,
-            isMaster: Boolean(cfg.syncEnabled && cfg.syncRole === 'MASTER')
+            isMaster: Boolean(cfg.syncEnabled && cfg.syncRole === 'MASTER'),
+            shopName: shopName || 'Main Shop',
+            pcName: os.hostname() || 'Main-PC'
         });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// GET /api/sync/discover - Scan Wi-Fi for available Master PCs
+router.get('/discover', async (req, res) => {
+    try {
+        const port = Number(process.env.PORT || 4000);
+        const masters = await discoverMastersOnLan(port);
+        res.json({ success: true, masters });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }

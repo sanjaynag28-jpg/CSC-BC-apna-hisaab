@@ -1,8 +1,8 @@
 {
-  "version": "1.0.101",
+  "version": "1.0.102",
   "critical": true,
   "releasedAt": "2026-12-04",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "v1.0.101: Wi-Fi Auto-Detect Main PC & 1-Field 6-Digit PIN Agent Pairing, Per-UserID Isolated Agent Login, Project-Linked CSP Extension License"
+  "notes": "v1.0.102: Show discovered Main PC ShopName & PC Name on Agent Wi-Fi scan, then prompt 6-digit PIN on Connect"
 }

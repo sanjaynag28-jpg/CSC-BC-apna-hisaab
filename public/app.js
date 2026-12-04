@@ -30585,12 +30585,61 @@ function onLanSyncRoleChange() {
         const el = document.getElementById(id);
         if (el) el.style.display = vis ? '' : 'none';
     };
-    show('lanSyncKeyGroup', isAgent || isMaster);
+    show('lanSyncKeyGroup', isMaster);
     show('lanSyncMasterUrlGroup', isAgent);
+    show('lanSyncDiscoverBox', isAgent);
     show('lanSyncSaveBtn', !isAgent);
     show('lanSyncAgentBtn', isAgent);
     show('lanSyncMetaRow', isAgent || isMaster);
     show('lanSyncNowBtn', isAgent);
+    if (isAgent) {
+        discoverMastersForAgent();
+    }
+}
+
+async function discoverMastersForAgent() {
+    const listEl = document.getElementById('lanSyncDiscoveredList');
+    if (!listEl) return;
+    listEl.innerHTML = '⏳ Same Wi-Fi par Main PC dhoondh raha hai...';
+    try {
+        const res = await fetch(`${API}/sync/discover`, {
+            headers: typeof getAuthHeaders === 'function' ? getAuthHeaders(false) : {}
+        });
+        const json = await res.json();
+        const masters = Array.isArray(json.masters) ? json.masters : [];
+        if (!masters.length) {
+            listEl.innerHTML = '⚠️ Koi Main PC nahi mila. Check karein ki Main PC par <b>Main Server (Master)</b> ON hai aur dono same Wi-Fi par hain (ya neeche Main PC IP daalein).';
+            return;
+        }
+        listEl.innerHTML = masters.map(m => `
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 12px; margin-bottom:6px; border-radius:9px; background:var(--card-bg, #ffffff); border:1.5px solid rgba(16,185,129,0.45);">
+                <div>
+                    <div style="font-weight:800; font-size:14px; color:var(--text-primary, #0f172a);">👑 ${escapeHtml(m.shopName || 'Main Shop')} <span style="font-weight:600; font-size:12px; color:#64748b;">(${escapeHtml(m.pcName || '')})</span></div>
+                    <div style="font-size:11.5px; font-family:monospace; color:#059669;">${escapeHtml(m.url)}</div>
+                </div>
+                <button type="button" class="btn-success btn-sm" onclick="connectToDiscoveredMaster('${escapeHtml(m.url)}', '${escapeHtml(m.shopName || m.pcName || 'Main PC')}')">
+                    🔗 Connect
+                </button>
+            </div>
+        `).join('');
+    } catch (err) {
+        listEl.innerHTML = '❌ Scan error: ' + escapeHtml(err.message);
+    }
+}
+
+async function connectToDiscoveredMaster(masterUrl, label) {
+    const pin = prompt(`"${label}" se connect karne ke liye 6-digit Connect PIN daalein:`);
+    if (!pin) return;
+    const cleanPin = pin.trim();
+    if (!/^\d{6}$/.test(cleanPin)) {
+        alert('❌ Sahi 6-digit numeric PIN daalein (jaise 123456)');
+        return;
+    }
+    const keyEl = document.getElementById('lanSyncKey');
+    const urlEl = document.getElementById('lanSyncMasterUrl');
+    if (keyEl) keyEl.value = cleanPin;
+    if (urlEl) urlEl.value = masterUrl;
+    await autoConnectAgentWithPin();
 }
 
 function renderLanSyncBadge(cfg, pendingSnCount = 0) {
@@ -30742,4 +30791,6 @@ window.loadLanSyncSettings = loadLanSyncSettings;
 window.saveLanSyncSettings = saveLanSyncSettings;
 window.runLanSyncNow = runLanSyncNow;
 window.autoConnectAgentWithPin = autoConnectAgentWithPin;
+window.discoverMastersForAgent = discoverMastersForAgent;
+window.connectToDiscoveredMaster = connectToDiscoveredMaster;
 

@@ -402,12 +402,18 @@ async function probeMasterBeacon(baseUrl) {
         clearTimeout(t);
         if (!r.ok) return null;
         const j = await r.json().catch(() => null);
-        if (j && j.success && j.isMaster) return baseUrl;
+        if (j && j.success && j.isMaster) {
+            return {
+                url: baseUrl,
+                shopName: j.shopName || 'Main Server',
+                pcName: j.pcName || baseUrl.replace(/^https?:\/\//, '')
+            };
+        }
     } catch (_) { }
     return null;
 }
 
-async function discoverMasterOnLan(port = 4000) {
+async function discoverMastersOnLan(port = 4000) {
     const ifaces = os.networkInterfaces();
     const localIps = new Set();
     const prefixes = new Set();
@@ -429,14 +435,20 @@ async function discoverMasterOnLan(port = 4000) {
         }
     }
 
-    // Probe in batches of 45 so full /24 Wi-Fi scan completes in ~1-2 seconds
+    const masters = [];
     for (let i = 0; i < candidates.length; i += 45) {
         const batch = candidates.slice(i, i + 45);
         const found = await Promise.all(batch.map(probeMasterBeacon));
-        const hit = found.find(Boolean);
-        if (hit) return hit;
+        for (const hit of found) {
+            if (hit) masters.push(hit);
+        }
     }
-    return null;
+    return masters;
+}
+
+async function discoverMasterOnLan(port = 4000) {
+    const list = await discoverMastersOnLan(port);
+    return list.length ? list[0].url : null;
 }
 
 module.exports = {
@@ -444,5 +456,6 @@ module.exports = {
     runAgentSyncCycle,
     getPendingSnCount,
     startLanSyncBackgroundLoop,
-    discoverMasterOnLan
+    discoverMasterOnLan,
+    discoverMastersOnLan
 };
