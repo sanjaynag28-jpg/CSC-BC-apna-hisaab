@@ -1,8 +1,8 @@
 {
-  "version": "1.0.106",
+  "version": "1.0.107",
   "critical": true,
   "releasedAt": "2026-12-04",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "v1.0.106: Connected Agent PCs Live Monitor (PC Name, Agent Username, Entries Count, Online/Offline status) in Settings -> Real-Time Sync"
+  "notes": "v1.0.107: Automatic Extension User-Scoping (Extension automatically follows Own PC vs Shared Network Agent login without needing API token)"
 }

@@ -197,6 +197,27 @@ async function authenticateUser(req, res, next) {
             loopbackAutoLoginWarned = true;
             console.warn('⚠️ [Auth] Loopback auto-login active (UserID 1). Band karne ke liye ALLOW_LOCAL_AUTO_LOGIN=false set karein.');
         }
+        try {
+            const { getDb } = require('../database/db');
+            const { getSyncConfigSync } = require('../database/syncSchema');
+            const db = getDb();
+            const syncCfg = getSyncConfigSync(db);
+            if (syncCfg && syncCfg.syncEnabled && syncCfg.syncRole === 'AGENT' && Number(syncCfg.syncUserId) > 1) {
+                const agUser = db.prepare('SELECT UserID, Username, ShopName, OwnerName, MobileNumber, Role, ParentUserID FROM Users WHERE UserID = ? AND IsActive = 1 LIMIT 1').get(syncCfg.syncUserId);
+                if (agUser) {
+                    req.user = resolveShopScope({
+                        UserID: Number(agUser.UserID),
+                        ActualUserID: Number(agUser.UserID),
+                        Username: agUser.Username,
+                        ShopName: agUser.ShopName || 'Main Shop (Agent)',
+                        OwnerName: agUser.OwnerName || agUser.Username,
+                        MobileNumber: agUser.MobileNumber || '',
+                        Role: agUser.Role || 'User'
+                    });
+                    return next();
+                }
+            }
+        } catch (_) { }
         req.user = resolveShopScope({
             UserID: 1,
             ActualUserID: 1,
