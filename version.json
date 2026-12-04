@@ -1,8 +1,8 @@
 {
-  "version": "1.0.105",
+  "version": "1.0.106",
   "critical": true,
   "releasedAt": "2026-12-04",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "v1.0.105: Fix Agent sync UNIQUE(SourceModule, SourceID, LineType) collision on Transactions, raise sync batch limit, and fix Settings auto-logout loop"
+  "notes": "v1.0.106: Connected Agent PCs Live Monitor (PC Name, Agent Username, Entries Count, Online/Offline status) in Settings -> Real-Time Sync"
 }

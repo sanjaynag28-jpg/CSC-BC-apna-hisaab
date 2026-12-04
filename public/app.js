@@ -30592,6 +30592,8 @@ function onLanSyncRoleChange(fromUserAction = false) {
     show('lanSyncAgentBtn', isAgent);
     show('lanSyncMetaRow', isAgent || isMaster);
     show('lanSyncNowBtn', isAgent);
+    show('lanSyncPeersBox', isMaster);
+    if (isMaster && typeof loadLanSyncPeers === 'function') loadLanSyncPeers();
     if (fromUserAction && isAgent && typeof window.showServerModePickerModal === 'function') {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
@@ -30793,6 +30795,43 @@ async function autoConnectAgentWithPin() {
     }
 }
 
+async function loadLanSyncPeers() {
+    const tbody = document.getElementById('lanSyncPeersTbody');
+    const cntEl = document.getElementById('lanSyncPeersCount');
+    if (!tbody) return;
+    try {
+        const res = await fetch(`${API}/sync/peers`, {
+            headers: typeof getAuthHeaders === 'function' ? getAuthHeaders(false) : {}
+        });
+        const json = await res.json();
+        const peers = Array.isArray(json.peers) ? json.peers : [];
+        if (cntEl) cntEl.textContent = String(peers.length);
+        if (!peers.length) {
+            tbody.innerHTML = '<tr><td colspan="5" style="padding:12px; text-align:center; color:var(--text-muted);">Abhi koi Agent PC connect nahi hua hai</td></tr>';
+            return;
+        }
+        tbody.innerHTML = peers.map(p => `
+            <tr style="border-bottom:1px solid rgba(148,163,184,0.15);">
+                <td style="padding:8px;">
+                    <div style="font-weight:700;">🖥️ ${escapeHtml(p.PcName || 'Agent PC')}</div>
+                    <div style="font-size:11px; color:var(--text-muted); font-family:monospace;">${escapeHtml(p.LastIp || '-')}</div>
+                </td>
+                <td style="padding:8px;">
+                    <b>${escapeHtml(p.Username || '-')}</b>
+                    ${p.AgentCode ? `<span style="font-size:11px; color:#7c3aed; font-weight:700;"> (${escapeHtml(p.AgentCode)})</span>` : ''}
+                </td>
+                <td style="padding:8px; font-weight:800; color:#2563eb;">${p.EntryCount || 0}</td>
+                <td style="padding:8px; font-size:11.5px; color:var(--text-muted);">${escapeHtml(p.LastSyncAt || '-')}</td>
+                <td style="padding:8px;">
+                    ${p.isOnline
+                        ? '<span style="color:#10b981; font-weight:800;">🟢 Online</span>'
+                        : '<span style="color:#d97706; font-weight:700;">🟡 Offline / Idle</span>'}
+                </td>
+            </tr>
+        `).join('');
+    } catch (_) { }
+}
+
 window.onLanSyncRoleChange = onLanSyncRoleChange;
 window.loadLanSyncSettings = loadLanSyncSettings;
 window.saveLanSyncSettings = saveLanSyncSettings;
@@ -30800,4 +30839,5 @@ window.runLanSyncNow = runLanSyncNow;
 window.autoConnectAgentWithPin = autoConnectAgentWithPin;
 window.discoverMastersForAgent = discoverMastersForAgent;
 window.connectToDiscoveredMaster = connectToDiscoveredMaster;
+window.loadLanSyncPeers = loadLanSyncPeers;
 

@@ -540,6 +540,30 @@ router.post('/switch-own-pc', (req, res) => {
     }
 });
 
+// GET /api/sync/peers - List connected Agent PCs, usernames & entry counts
+router.get('/peers', (req, res) => {
+    try {
+        const db = getDb();
+        ensureSyncSchema(db);
+        const peers = db.prepare('SELECT * FROM "LanSyncPeers" ORDER BY "LastSyncAt" DESC').all();
+        const enriched = peers.map(p => {
+            let entryCount = p.EntryCount || 0;
+            if (p.AgentCode) {
+                try {
+                    const r = db.prepare('SELECT COUNT(*) AS cnt FROM "UniversalTxnRegistry" WHERE "AgentCode" = ? AND "IsActive" = 1').get(p.AgentCode);
+                    if (r) entryCount = r.cnt || 0;
+                } catch (_) { }
+            }
+            const lastTs = p.LastSyncAt ? new Date(String(p.LastSyncAt).replace(' ', 'T')).getTime() : 0;
+            const isOnline = lastTs > 0 && (Date.now() - lastTs) < 120000;
+            return { ...p, EntryCount: entryCount, isOnline };
+        });
+        res.json({ success: true, peers: enriched });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 // POST /api/sync/exchange (Master endpoint called by Agent PCs via X-Sync-Key)
 router.post('/exchange', (req, res) => {
     try {
@@ -556,7 +580,7 @@ router.post('/exchange', (req, res) => {
             return res.status(401).json({ success: false, error: 'Galat Sync Key! Master aur Agent me same Sync Key daalein.' });
         }
 
-        const result = processMasterExchange(req.body || {});
+        const result = processMasterExchange(req.body || {}, { ip: req.ip || req.connection?.remoteAddress || '' });
         res.json({ success: true, ...result });
     } catch (err) {
         console.error('[LAN Sync Exchange Error]:', err);

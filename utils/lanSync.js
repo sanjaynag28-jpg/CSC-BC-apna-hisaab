@@ -264,7 +264,7 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1) {
     return { appliedCount, confirmedNumbers };
 }
 
-function processMasterExchange(body) {
+function processMasterExchange(body, meta = {}) {
     const db = getDb();
     ensureSyncSchema(db);
     const cfg = getSyncConfigSync(db);
@@ -279,6 +279,36 @@ function processMasterExchange(body) {
         db.prepare(`UPDATE "LanSyncConfig" SET "LastSyncAt" = ?, "LastPeerStatus" = 'ONLINE', "LastSyncSummary" = ? WHERE "ConfigID" = 1`)
             .run(serverNow, `Synced ${appliedCount} incoming, issued ${confirmedNumbers.length} SNs`);
         invalidateSyncConfigCache();
+
+        const agentCode = String(body?.agentCode || '').trim().toUpperCase();
+        const username = String(body?.username || '').trim();
+        const pcName = String(body?.pcName || '').trim() || 'Agent-PC';
+        const lastIp = String(meta.ip || '').replace(/^::ffff:/, '');
+        const peerKey = `${pcName}::${agentCode || username || lastIp}`;
+        if (agentCode || username || pcName) {
+            let entryCount = 0;
+            try {
+                if (agentCode) {
+                    const r = db.prepare(`SELECT COUNT(*) AS cnt FROM "UniversalTxnRegistry" WHERE "AgentCode" = ? AND "IsActive" = 1`).get(agentCode);
+                    entryCount = r?.cnt || 0;
+                }
+            } catch (_) { }
+            try {
+                db.prepare(`
+                    INSERT INTO "LanSyncPeers" ("PeerKey", "AgentCode", "Username", "PcName", "LastIp", "EntryCount", "LastSyncAt", "UpdatedAt")
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT("PeerKey") DO UPDATE SET
+                        "AgentCode" = excluded."AgentCode",
+                        "Username" = excluded."Username",
+                        "PcName" = excluded."PcName",
+                        "LastIp" = excluded."LastIp",
+                        "EntryCount" = excluded."EntryCount",
+                        "LastSyncAt" = excluded."LastSyncAt",
+                        "UpdatedAt" = excluded."UpdatedAt"
+                `).run(peerKey, agentCode, username, pcName, lastIp, entryCount, serverNow, serverNow);
+            } catch (_) { }
+        }
+
         return { serverNow, appliedCount, confirmedNumbers, serverRows };
     });
 
@@ -338,6 +368,11 @@ async function runAgentSyncCycle() {
     syncInFlight = true;
     try {
         const agentUserId = cfg.syncUserId || 1;
+        let agentUsername = '';
+        try {
+            const u = db.prepare('SELECT "Username" FROM "Users" WHERE "UserID" = ? LIMIT 1').get(agentUserId);
+            agentUsername = u?.Username || '';
+        } catch (_) { }
         const localRows = collectDeltaRows(db, cfg.lastSyncAt, agentUserId, false);
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 7000);
@@ -350,6 +385,8 @@ async function runAgentSyncCycle() {
             },
             body: JSON.stringify({
                 agentCode: cfg.agentCode,
+                username: agentUsername,
+                pcName: os.hostname() || 'Agent-PC',
                 since: cfg.lastSyncAt,
                 rows: localRows
             }),

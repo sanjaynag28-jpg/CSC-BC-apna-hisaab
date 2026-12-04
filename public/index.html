@@ -6105,6 +6105,34 @@
                                     <i data-lucide="refresh-cw"></i> Sync Now (Main PC Se)
                                 </button>
                             </div>
+
+                            <!-- Connected Agent PCs Live Monitor (Master PC View) -->
+                            <div id="lanSyncPeersBox" style="display:none; margin-top: 16px; border-top: 1px solid rgba(148,163,184,0.22); padding-top: 14px;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+                                    <div style="font-weight:800; font-size:13.5px;">
+                                        🖥️ Connected Agent PCs: <span id="lanSyncPeersCount" style="color:#10b981;">0</span>
+                                    </div>
+                                    <button type="button" class="btn-primary btn-sm" onclick="loadLanSyncPeers()" style="padding:4px 10px; font-size:11.5px;">
+                                        🔄 Refresh List
+                                    </button>
+                                </div>
+                                <div style="overflow-x:auto;">
+                                    <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+                                        <thead>
+                                            <tr style="text-align:left; border-bottom:1px solid rgba(148,163,184,0.25); color:var(--text-muted);">
+                                                <th style="padding:7px 8px;">PC Name &amp; IP</th>
+                                                <th style="padding:7px 8px;">Agent Username</th>
+                                                <th style="padding:7px 8px;">Entries</th>
+                                                <th style="padding:7px 8px;">Last Sync</th>
+                                                <th style="padding:7px 8px;">Status</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="lanSyncPeersTbody">
+                                            <tr><td colspan="5" style="padding:12px; text-align:center; color:var(--text-muted);">Abhi koi Agent PC connect nahi hua hai</td></tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>

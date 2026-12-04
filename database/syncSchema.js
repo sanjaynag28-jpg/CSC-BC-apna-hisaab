@@ -90,6 +90,16 @@ function ensureSyncSchema(db) {
     db.exec(`
         INSERT OR IGNORE INTO "LanSyncConfig" ("ConfigID", "SyncEnabled", "SyncRole", "SyncUserId")
         VALUES (1, 0, 'STANDALONE', 1);
+        CREATE TABLE IF NOT EXISTS "LanSyncPeers" (
+            "PeerKey" TEXT PRIMARY KEY,
+            "AgentCode" TEXT DEFAULT '',
+            "Username" TEXT DEFAULT '',
+            "PcName" TEXT DEFAULT '',
+            "LastIp" TEXT DEFAULT '',
+            "EntryCount" INTEGER DEFAULT 0,
+            "LastSyncAt" TEXT DEFAULT NULL,
+            "UpdatedAt" TEXT DEFAULT (datetime('now', 'localtime'))
+        );
     `);
 
     const existingTables = new Set(
