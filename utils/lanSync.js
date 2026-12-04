@@ -39,7 +39,7 @@ function getNowLocalSql(db) {
     return db.prepare("SELECT datetime('now', 'localtime') AS now").get().now;
 }
 
-function collectDeltaRows(db, since, includePendingOnly = false) {
+function collectDeltaRows(db, since, scopeUserId = 1, includePendingOnly = false) {
     const existing = getExistingTablesSet(db);
     const out = {};
 
@@ -47,8 +47,13 @@ function collectDeltaRows(db, since, includePendingOnly = false) {
         if (def.table === 'UniversalTxnRegistry') continue;
         if (!existing.has(def.table)) continue;
 
+        const colsSet = new Set(getTableColumns(db, def.table));
         let sql = `SELECT * FROM "${def.table}" WHERE "SyncUUID" IS NOT NULL AND "SyncUUID" <> ''`;
         const params = [];
+        if (colsSet.has('UserID')) {
+            sql += ` AND "UserID" = ?`;
+            params.push(scopeUserId);
+        }
         if (includePendingOnly) {
             sql += ` AND "SyncStatus" = 'PENDING_SN'`;
         } else if (since) {
@@ -77,26 +82,29 @@ function collectDeltaRows(db, since, includePendingOnly = false) {
     return out;
 }
 
-function findNaturalMatch(db, table, row, colsSet) {
+function findNaturalMatch(db, table, row, colsSet, targetUserId) {
+    const hasUid = colsSet.has('UserID');
+    const uidSql = hasUid ? ' AND "UserID" = ?' : '';
+    const uidArgs = hasUid ? [targetUserId] : [];
     try {
         if (table === 'Categories' && row.CategoryName) {
-            return db.prepare('SELECT "CategoryID" AS id, "SyncUUID" FROM "Categories" WHERE LOWER(TRIM("CategoryName")) = LOWER(TRIM(?)) LIMIT 1').get(row.CategoryName);
+            return db.prepare(`SELECT "CategoryID" AS id, "SyncUUID" FROM "Categories" WHERE LOWER(TRIM("CategoryName")) = LOWER(TRIM(?))${uidSql} LIMIT 1`).get(row.CategoryName, ...uidArgs);
         }
         if (table === 'Accounts' && row.AccountName) {
-            return db.prepare('SELECT "AccountID" AS id, "SyncUUID" FROM "Accounts" WHERE LOWER(TRIM("AccountName")) = LOWER(TRIM(?)) LIMIT 1').get(row.AccountName);
+            return db.prepare(`SELECT "AccountID" AS id, "SyncUUID" FROM "Accounts" WHERE LOWER(TRIM("AccountName")) = LOWER(TRIM(?))${uidSql} LIMIT 1`).get(row.AccountName, ...uidArgs);
         }
         if (table === 'Customers') {
             const aad = String(row.AadhaarNumber || '').replace(/\D/g, '');
             if (aad.length === 12) {
-                const m = db.prepare(`SELECT "CustomerID" AS id, "SyncUUID" FROM "Customers" WHERE REPLACE(REPLACE(IFNULL("AadhaarNumber",''),' ',''),'-','') = ? AND "IsActive" = 1 LIMIT 1`).get(aad);
+                const m = db.prepare(`SELECT "CustomerID" AS id, "SyncUUID" FROM "Customers" WHERE REPLACE(REPLACE(IFNULL("AadhaarNumber",''),' ',''),'-','') = ? AND "IsActive" = 1${uidSql} LIMIT 1`).get(aad, ...uidArgs);
                 if (m) return m;
             }
         }
         if (table === 'Parties' && row.PartyName) {
-            return db.prepare('SELECT "PartyID" AS id, "SyncUUID" FROM "Parties" WHERE LOWER(TRIM("PartyName")) = LOWER(TRIM(?)) LIMIT 1').get(row.PartyName);
+            return db.prepare(`SELECT "PartyID" AS id, "SyncUUID" FROM "Parties" WHERE LOWER(TRIM("PartyName")) = LOWER(TRIM(?))${uidSql} LIMIT 1`).get(row.PartyName, ...uidArgs);
         }
         if (table === 'PACEntries' && row.PACCode && colsSet.has('PACCode')) {
-            return db.prepare('SELECT "PACID" AS id, "SyncUUID" FROM "PACEntries" WHERE "PACCode" = ? AND "IsDeleted" = 0 LIMIT 1').get(row.PACCode);
+            return db.prepare(`SELECT "PACID" AS id, "SyncUUID" FROM "PACEntries" WHERE "PACCode" = ? AND "IsDeleted" = 0${uidSql} LIMIT 1`).get(row.PACCode, ...uidArgs);
         }
     } catch (_) { }
     return null;
@@ -146,7 +154,7 @@ function allocateOfficialSnOnMaster(db, table, localId, row) {
     return { table, syncUUID: row.SyncUUID, globalSerialNo: gsn, snCode, moduleCode };
 }
 
-function upsertIncomingRows(db, incomingMap, isMaster) {
+function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1) {
     const existing = getExistingTablesSet(db);
     const confirmedNumbers = [];
     let appliedCount = 0;
@@ -167,20 +175,26 @@ function upsertIncomingRows(db, incomingMap, isMaster) {
             const mapped = { ...row };
             delete mapped.__fkSyncUUIDs;
             delete mapped[def.pk];
+            if (colsSet.has('UserID')) mapped.UserID = targetUserId;
 
             if (row.__fkSyncUUIDs) {
                 for (const fk of def.fks) {
                     const fkUuid = row.__fkSyncUUIDs[fk.col];
                     if (fkUuid && existing.has(fk.ref)) {
-                        const refMatch = db.prepare(`SELECT "${fk.refPk}" AS id FROM "${fk.ref}" WHERE "SyncUUID" = ? LIMIT 1`).get(fkUuid);
+                        const refCols = new Set(getTableColumns(db, fk.ref));
+                        const refMatch = refCols.has('UserID')
+                            ? db.prepare(`SELECT "${fk.refPk}" AS id FROM "${fk.ref}" WHERE "SyncUUID" = ? AND "UserID" = ? LIMIT 1`).get(fkUuid, targetUserId)
+                            : db.prepare(`SELECT "${fk.refPk}" AS id FROM "${fk.ref}" WHERE "SyncUUID" = ? LIMIT 1`).get(fkUuid);
                         if (refMatch) mapped[fk.col] = refMatch.id;
                     }
                 }
             }
 
-            let existingRow = db.prepare(`SELECT "${def.pk}" AS id, "UpdatedAt", "SyncStatus" FROM "${def.table}" WHERE "SyncUUID" = ? LIMIT 1`).get(syncUUID);
+            const uidCheckSql = colsSet.has('UserID') ? ' AND "UserID" = ?' : '';
+            const uidCheckArgs = colsSet.has('UserID') ? [syncUUID, targetUserId] : [syncUUID];
+            let existingRow = db.prepare(`SELECT "${def.pk}" AS id, "UpdatedAt", "SyncStatus" FROM "${def.table}" WHERE "SyncUUID" = ?${uidCheckSql} LIMIT 1`).get(...uidCheckArgs);
             if (!existingRow) {
-                const nat = findNaturalMatch(db, def.table, mapped, colsSet);
+                const nat = findNaturalMatch(db, def.table, mapped, colsSet, targetUserId);
                 if (nat) {
                     existingRow = { id: nat.id, UpdatedAt: null, SyncStatus: 'SYNCED' };
                     // Link natural match with incoming SyncUUID only if local has none
@@ -234,13 +248,15 @@ function upsertIncomingRows(db, incomingMap, isMaster) {
 function processMasterExchange(body) {
     const db = getDb();
     ensureSyncSchema(db);
+    const cfg = getSyncConfigSync(db);
+    const masterUserId = cfg.syncUserId || 1;
     const serverNow = getNowLocalSql(db);
     const since = body?.since || null;
     const incomingRows = body?.rows || {};
 
     const tx = db.transaction(() => {
-        const { appliedCount, confirmedNumbers } = upsertIncomingRows(db, incomingRows, true);
-        const serverRows = collectDeltaRows(db, since, false);
+        const { appliedCount, confirmedNumbers } = upsertIncomingRows(db, incomingRows, true, masterUserId);
+        const serverRows = collectDeltaRows(db, since, masterUserId, false);
         db.prepare(`UPDATE "LanSyncConfig" SET "LastSyncAt" = ?, "LastPeerStatus" = 'ONLINE', "LastSyncSummary" = ? WHERE "ConfigID" = 1`)
             .run(serverNow, `Synced ${appliedCount} incoming, issued ${confirmedNumbers.length} SNs`);
         invalidateSyncConfigCache();
@@ -302,7 +318,8 @@ async function runAgentSyncCycle() {
 
     syncInFlight = true;
     try {
-        const localRows = collectDeltaRows(db, cfg.lastSyncAt, false);
+        const agentUserId = cfg.syncUserId || 1;
+        const localRows = collectDeltaRows(db, cfg.lastSyncAt, agentUserId, false);
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 7000);
 
@@ -332,7 +349,7 @@ async function runAgentSyncCycle() {
         const payload = await resp.json();
         const applyTx = db.transaction(() => {
             const confirmedCount = applyConfirmedNumbersOnAgent(db, payload.confirmedNumbers || []);
-            const { appliedCount } = upsertIncomingRows(db, payload.serverRows || {}, false);
+            const { appliedCount } = upsertIncomingRows(db, payload.serverRows || {}, false, agentUserId);
             const summary = `Pulled ${appliedCount}, confirmed ${confirmedCount} SNs`;
             db.prepare(`UPDATE "LanSyncConfig" SET "LastSyncAt" = ?, "LastPeerStatus" = 'ONLINE', "LastSyncSummary" = ? WHERE "ConfigID" = 1`)
                 .run(payload.serverNow || getNowLocalSql(db), summary);

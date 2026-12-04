@@ -72,13 +72,24 @@ function ensureSyncSchema(db) {
             "AgentCode" TEXT DEFAULT '',
             "MasterUrl" TEXT DEFAULT '',
             "SyncKey" TEXT DEFAULT '',
+            "SyncUserId" INTEGER NOT NULL DEFAULT 1,
             "LastSyncAt" TEXT DEFAULT NULL,
             "LastPeerStatus" TEXT DEFAULT '',
             "LastSyncSummary" TEXT DEFAULT '',
             "UpdatedAt" TEXT DEFAULT (datetime('now', 'localtime'))
         );
-        INSERT OR IGNORE INTO "LanSyncConfig" ("ConfigID", "SyncEnabled", "SyncRole")
-        VALUES (1, 0, 'STANDALONE');
+    `);
+
+    try {
+        const cfgCols = db.prepare('PRAGMA table_info("LanSyncConfig")').all().map(c => c.name.toLowerCase());
+        if (!cfgCols.includes('syncuserid')) {
+            db.exec('ALTER TABLE "LanSyncConfig" ADD COLUMN "SyncUserId" INTEGER NOT NULL DEFAULT 1');
+        }
+    } catch (_) { }
+
+    db.exec(`
+        INSERT OR IGNORE INTO "LanSyncConfig" ("ConfigID", "SyncEnabled", "SyncRole", "SyncUserId")
+        VALUES (1, 0, 'STANDALONE', 1);
     `);
 
     const existingTables = new Set(
@@ -150,6 +161,7 @@ function getSyncConfigSync(db) {
                 agentCode: String(row.AgentCode || '').trim(),
                 masterUrl: String(row.MasterUrl || '').trim().replace(/\/+$/, ''),
                 syncKey: String(row.SyncKey || '').trim(),
+                syncUserId: Number(row.SyncUserId || 1),
                 lastSyncAt: row.LastSyncAt || null,
                 lastPeerStatus: row.LastPeerStatus || '',
                 lastSyncSummary: row.LastSyncSummary || ''
@@ -163,6 +175,7 @@ function getSyncConfigSync(db) {
         agentCode: '',
         masterUrl: '',
         syncKey: '',
+        syncUserId: 1,
         lastSyncAt: null,
         lastPeerStatus: '',
         lastSyncSummary: ''

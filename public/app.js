@@ -30588,6 +30588,9 @@ function onLanSyncRoleChange() {
     show('lanSyncAgentCodeGroup', isAgent);
     show('lanSyncMasterUrlGroup', isAgent);
     show('lanSyncKeyGroup', isAgent || isMaster);
+    show('lanSyncAgentUserGroup', isAgent);
+    show('lanSyncAgentPassGroup', isAgent);
+    show('lanSyncAgentBtn', isAgent);
     show('lanSyncMetaRow', isAgent || isMaster);
     show('lanSyncNowBtn', isAgent);
 }
@@ -30697,8 +30700,35 @@ async function runLanSyncNow() {
     }
 }
 
+async function setupAgentLoginFromUI() {
+    const payload = {
+        agentUsername: document.getElementById('lanSyncAgentUser')?.value?.trim() || 'ag1',
+        agentPassword: document.getElementById('lanSyncAgentPass')?.value || '',
+        agentCode: document.getElementById('lanSyncAgentCode')?.value?.trim() || 'AG1',
+        masterUrl: document.getElementById('lanSyncMasterUrl')?.value?.trim() || '',
+        syncKey: document.getElementById('lanSyncKey')?.value?.trim() || ''
+    };
+    try {
+        const res = await fetch(`${API}/sync/setup-agent-login`, {
+            method: 'POST',
+            headers: typeof getAuthHeaders === 'function' ? getAuthHeaders(true) : { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const json = await res.json();
+        if (!json.success) {
+            alert('❌ ' + (json.error || 'Agent login setup fail ho gaya'));
+            return;
+        }
+        if (json.config) renderLanSyncBadge(json.config, 0);
+        if (typeof showToast === 'function') showToast(json.message || '✅ Agent Login ready!', 'success');
+    } catch (err) {
+        alert('❌ Error: ' + err.message);
+    }
+}
+
 window.onLanSyncRoleChange = onLanSyncRoleChange;
 window.loadLanSyncSettings = loadLanSyncSettings;
 window.saveLanSyncSettings = saveLanSyncSettings;
 window.runLanSyncNow = runLanSyncNow;
+window.setupAgentLoginFromUI = setupAgentLoginFromUI;
 

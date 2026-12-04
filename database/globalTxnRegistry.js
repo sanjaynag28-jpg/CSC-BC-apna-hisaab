@@ -98,7 +98,11 @@ async function registerGlobalTransaction({ sourceModule, recordId, entityName, a
 
         let syncCfg = { syncEnabled: false, syncRole: 'STANDALONE', agentCode: '' };
         try { syncCfg = getSyncConfigSync(getDb()); } catch (_) { }
-        const isAgentPendingMode = !!(syncCfg.syncEnabled && syncCfg.syncRole === 'AGENT');
+        const isAgentPendingMode = !!(
+            syncCfg.syncEnabled &&
+            syncCfg.syncRole === 'AGENT' &&
+            Number(cleanUser) === Number(syncCfg.syncUserId || 1)
+        );
         const agentTag = isAgentPendingMode
             ? ((syncCfg.agentCode || 'AG').replace(/[^A-Z0-9_-]/gi, '').toUpperCase() || 'AG')
             : (syncCfg.syncEnabled && syncCfg.syncRole === 'MASTER' ? 'MASTER' : null);

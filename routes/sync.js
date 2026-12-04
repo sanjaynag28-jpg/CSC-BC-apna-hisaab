@@ -10,6 +10,7 @@
 const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const { getDb } = require('../database/db');
 const { ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
 const { processMasterExchange, runAgentSyncCycle, getPendingSnCount } = require('../utils/lanSync');
@@ -65,18 +66,98 @@ router.post('/config', (req, res) => {
         if (syncEnabled && !syncKey) {
             syncKey = crypto.randomBytes(6).toString('hex').toUpperCase();
         }
+        let syncUserId = Number(body.syncUserId || getSyncConfigSync(db).syncUserId || 1);
+        if (syncRole === 'MASTER') {
+            if (!req.user || !req.user.UserID) {
+                return res.status(401).json({ success: false, error: 'Authentication required' });
+            }
+            syncUserId = Number(req.user.UserID);
+        }
 
         db.prepare(`
             UPDATE "LanSyncConfig"
-            SET "SyncEnabled" = ?, "SyncRole" = ?, "AgentCode" = ?, "MasterUrl" = ?, "SyncKey" = ?,
+            SET "SyncEnabled" = ?, "SyncRole" = ?, "AgentCode" = ?, "MasterUrl" = ?, "SyncKey" = ?, "SyncUserId" = ?,
                 "UpdatedAt" = datetime('now', 'localtime')
             WHERE "ConfigID" = 1
-        `).run(syncEnabled, syncRole, agentCode, masterUrl, syncKey);
+        `).run(syncEnabled, syncRole, agentCode, masterUrl, syncKey, syncUserId);
         invalidateSyncConfigCache();
 
         const updated = getSyncConfigSync(db);
         res.json({ success: true, config: updated, message: 'LAN Sync settings save ho gayi!' });
     } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// POST /api/sync/setup-agent-login - Auto-create isolated local Agent login linked to Main PC
+router.post('/setup-agent-login', async (req, res) => {
+    try {
+        const db = getDb();
+        ensureSyncSchema(db);
+        const body = req.body || {};
+
+        const username = String(body.agentUsername || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+        const password = String(body.agentPassword || '');
+        const agentCode = String(body.agentCode || username || 'AG1').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 12);
+        const masterUrl = normalizeUrl(body.masterUrl);
+        const syncKey = String(body.syncKey || '').trim();
+
+        if (!username || username.length < 2) {
+            return res.status(400).json({ success: false, error: 'Agent Username kam se kam 2 aksharon ka daalein (e.g. ag1)' });
+        }
+        if (username === 'admin') {
+            return res.status(400).json({ success: false, error: 'admin username local shop ke liye safe rakhein — Agent ke liye alag username daalein (e.g. ag1)' });
+        }
+        if (!password || password.length < 4) {
+            return res.status(400).json({ success: false, error: 'Agent Password kam se kam 4 aksharon ka daalein' });
+        }
+        if (!masterUrl) {
+            return res.status(400).json({ success: false, error: 'Main PC ka sahi Wi-Fi URL daalein (e.g. http://192.168.10.102:4000)' });
+        }
+        if (!syncKey) {
+            return res.status(400).json({ success: false, error: 'Main PC wali Shared Sync Key daalein' });
+        }
+
+        const hash = await bcrypt.hash(password, 10);
+        const existing = db.prepare('SELECT "UserID" FROM "Users" WHERE LOWER("Username") = ? LIMIT 1').get(username);
+        let agentUserId = null;
+
+        if (existing) {
+            agentUserId = Number(existing.UserID);
+            db.prepare(`
+                UPDATE "Users"
+                SET "PasswordHash" = ?, "OwnerName" = ?, "Role" = 'User', "ParentUserID" = NULL, "IsActive" = 1, "UpdatedAt" = datetime('now', 'localtime')
+                WHERE "UserID" = ?
+            `).run(hash, `Agent ${agentCode}`, agentUserId);
+        } else {
+            const apiToken = crypto.randomBytes(24).toString('hex');
+            const ins = db.prepare(`
+                INSERT INTO "Users" ("Username", "PasswordHash", "ShopName", "OwnerName", "Role", "IsActive", "ApiToken", "ParentUserID", "CreatedAt", "UpdatedAt")
+                VALUES (?, ?, ?, ?, 'User', 1, ?, NULL, datetime('now', 'localtime'), datetime('now', 'localtime'))
+            `).run(username, hash, `Main Shop (${agentCode})`, `Agent ${agentCode}`, apiToken);
+            agentUserId = Number(ins.lastInsertRowid);
+        }
+
+        db.prepare(`
+            UPDATE "LanSyncConfig"
+            SET "SyncEnabled" = 1, "SyncRole" = 'AGENT', "AgentCode" = ?, "MasterUrl" = ?, "SyncKey" = ?, "SyncUserId" = ?,
+                "UpdatedAt" = datetime('now', 'localtime')
+            WHERE "ConfigID" = 1
+        `).run(agentCode, masterUrl, syncKey, agentUserId);
+        invalidateSyncConfigCache();
+
+        const syncRes = await runAgentSyncCycle().catch(() => ({ ok: false }));
+        const updated = getSyncConfigSync(db);
+        res.json({
+            success: true,
+            config: updated,
+            agentUsername: username,
+            agentUserId,
+            syncResult: syncRes,
+            message: `✅ Agent Login '${username}' ready hai! Apne data ke liye 'admin' aur Main PC ke liye '${username}' se login karein.`
+        });
+    } catch (err) {
+        console.error('[Setup Agent Login Error]:', err);
         res.status(500).json({ success: false, error: err.message });
     }
 });
