@@ -618,20 +618,22 @@ router.post(['/', '/applications'], async (req, res) => {
         const cleanPhone = (customerPhone || '').replace(/\D/g, '');
         const cleanAadhaar = (customerAadhaar || '').replace(/\D/g, '');
 
-        const numGovtFee = Math.max(0, parseFloat(govtFee) || 0);
-        let numOperatorFee = Math.max(0, parseFloat(operatorFee) || 0);
-        let numTotalFee = Math.max(0, parseFloat(totalFee) || (numGovtFee + numOperatorFee));
+        const round2 = (n) => Math.round(n * 100) / 100;
+        const numGovtFee = Math.max(0, round2(parseFloat(govtFee) || 0));
+        let numOperatorFee = Math.max(0, round2(parseFloat(operatorFee) || 0));
+        const hasExplicitTotal = totalFee !== undefined && totalFee !== null && totalFee !== '' && Number.isFinite(parseFloat(totalFee));
+        let numTotalFee = hasExplicitTotal ? Math.max(0, round2(parseFloat(totalFee))) : round2(numGovtFee + numOperatorFee);
         if (numTotalFee < numGovtFee) {
             return res.status(400).json({ success: false, error: 'Total Fee sarkari shulk (Govt Fee) se kam nahi ho sakti' });
         }
         if (Math.abs(numTotalFee - (numGovtFee + numOperatorFee)) > 0.01) {
-            numOperatorFee = Math.max(0, numTotalFee - numGovtFee);
+            numOperatorFee = Math.max(0, round2(numTotalFee - numGovtFee));
         }
-        const numPaid = Math.max(0, parseFloat(paidAmount) || 0);
+        const numPaid = Math.max(0, round2(parseFloat(paidAmount) || 0));
         if (numPaid > numTotalFee) {
             return res.status(400).json({ success: false, error: `Paid amount kul shulk (₹${numTotalFee}) se zyada nahi ho sakti` });
         }
-        const numDue = Math.max(0, numTotalFee - numPaid);
+        const numDue = Math.max(0, round2(numTotalFee - numPaid));
 
         let payStatus = 'Paid';
         if (numDue > 0 && numPaid > 0) {
@@ -1197,20 +1199,22 @@ router.put('/:id', async (req, res) => {
         const certificateDocNo = pick('CertificateDocNo', 'certificateDocNo', cur.CertificateDocNo);
         const certificateFile = pick('CertificateFile', 'certificateFile', cur.CertificateFile);
 
-        const numGovtFee = Math.max(0, parseFloat(govtFee) || 0);
-        let numOperatorFee = Math.max(0, parseFloat(operatorFee) || 0);
-        let numTotalFee = Math.max(0, parseFloat(totalFee) || (numGovtFee + numOperatorFee));
+        const round2 = (n) => Math.round(n * 100) / 100;
+        const numGovtFee = Math.max(0, round2(parseFloat(govtFee) || 0));
+        let numOperatorFee = Math.max(0, round2(parseFloat(operatorFee) || 0));
+        const hasExplicitTotal = totalFee !== undefined && totalFee !== null && totalFee !== '' && Number.isFinite(parseFloat(totalFee));
+        let numTotalFee = hasExplicitTotal ? Math.max(0, round2(parseFloat(totalFee))) : round2(numGovtFee + numOperatorFee);
         if (numTotalFee < numGovtFee) {
             return res.status(400).json({ success: false, error: 'Total Fee sarkari shulk (Govt Fee) se kam nahi ho sakti' });
         }
         if (Math.abs(numTotalFee - (numGovtFee + numOperatorFee)) > 0.01) {
-            numOperatorFee = Math.max(0, numTotalFee - numGovtFee);
+            numOperatorFee = Math.max(0, round2(numTotalFee - numGovtFee));
         }
-        const numPaid = Math.max(0, parseFloat(paidAmount) || 0);
+        const numPaid = Math.max(0, round2(parseFloat(paidAmount) || 0));
         if (numPaid > numTotalFee) {
             return res.status(400).json({ success: false, error: `Paid amount kul shulk (₹${numTotalFee}) se zyada nahi ho sakti` });
         }
-        const numDue = Math.max(0, numTotalFee - numPaid);
+        const numDue = Math.max(0, round2(numTotalFee - numPaid));
 
         let payStatus = 'Paid';
         if (numDue > 0 && numPaid > 0) payStatus = 'Partial';
@@ -1291,6 +1295,14 @@ router.put('/:id', async (req, res) => {
             });
 
             // === ATOMIC KHATA RE-SYNC + ADVANCE SETTLEMENT ===
+            if (cur.CustomerID && cur.CustomerID !== resolvedCustomerId) {
+                await tQuery(`
+                    UPDATE UniversalTxnRegistry SET IsActive = 0
+                    WHERE SourceModule = 'Khata' AND RecordID IN (SELECT KhataID FROM KhataEntries WHERE CSCAppID = @id AND CustomerID = @oldCustId)
+                `, { id, oldCustId: cur.CustomerID });
+                await tQuery(`DELETE FROM KhataEntries WHERE CSCAppID = @id AND CustomerID = @oldCustId`, { id, oldCustId: cur.CustomerID });
+                await processKhataAfterChange(tQuery, cur.CustomerID);
+            }
             if (resolvedCustomerId) {
                 await syncCSCToKhata(tQuery, {
                     CustomerID: resolvedCustomerId,

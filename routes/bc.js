@@ -464,12 +464,13 @@ router.post(['/', '/transactions'], async (req, res) => {
         });
         const resolvedCustId = customerResolution.customerId;
 
-        const comm = parseFloat(CommissionEarned) || 0;
+        const comm = Math.max(0, Math.round((parseFloat(CommissionEarned) || 0) * 100) / 100);
         const isEligibleCharge = /withdrawal|deposit|transfer|dmt|remittance|aadhaar\s*pay/i.test(ServiceType);
-        const charge = (CustomerCharge !== undefined && CustomerCharge !== null && CustomerCharge !== '')
+        const rawCharge = (CustomerCharge !== undefined && CustomerCharge !== null && CustomerCharge !== '')
             ? (parseFloat(CustomerCharge) || 0)
             : ((isEligibleCharge && parsedAmt > 0) ? Math.ceil(parsedAmt / 1000) * 10 : 0);
-        const profit = comm + charge;
+        const charge = Math.max(0, Math.round(rawCharge * 100) / 100);
+        const profit = Math.round((comm + charge) * 100) / 100;
 
         const result = await withTransaction(async (tQuery) => {
             const insertRes = await tQuery(`
@@ -532,7 +533,7 @@ router.post(['/', '/transactions'], async (req, res) => {
 
             // === KHATA: BC transaction ko customer ke Khatabook me darj karo ===
             let bcKhataSettled = [];
-            if (resolvedCustId) {
+            if (resolvedCustId && (Status || 'Success') === 'Success') {
                 // 1. CASH-FLOW REGISTER (2 balance-neutral lines): "paisa aaya -> cash diya"
                 //    Ye udhaar balance ko chhoote nahi, sirf poori detail/audit ke liye.
                 await syncBCFlowToKhata(tQuery, {
@@ -675,12 +676,13 @@ router.put('/:id', async (req, res) => {
         });
         const resolvedCustId = customerResolution.customerId;
 
-        const comm = parseFloat(CommissionEarned) || 0;
+        const comm = Math.max(0, Math.round((parseFloat(CommissionEarned) || 0) * 100) / 100);
         const isEligibleCharge = /withdrawal|deposit|transfer|dmt|remittance|aadhaar\s*pay/i.test(ServiceType);
-        const charge = (CustomerCharge !== undefined && CustomerCharge !== null && CustomerCharge !== '')
+        const rawCharge = (CustomerCharge !== undefined && CustomerCharge !== null && CustomerCharge !== '')
             ? (parseFloat(CustomerCharge) || 0)
             : ((isEligibleCharge && parsedAmt > 0) ? Math.ceil(parsedAmt / 1000) * 10 : 0);
-        const profit = comm + charge;
+        const charge = Math.max(0, Math.round(rawCharge * 100) / 100);
+        const profit = Math.round((comm + charge) * 100) / 100;
 
         const result = await withTransaction(async (tQuery) => {
             const oldRes = await tQuery('SELECT * FROM BCTransactions WHERE BCID = @id AND UserID = @userId', { id, userId });
@@ -767,6 +769,14 @@ router.put('/:id', async (req, res) => {
 
             // Clean up old khata entries for this BC transaction and re-sync
             const oldCustId = oldRecord.CustomerID;
+            const hadChargeOnKhataRow = await tQuery(
+                "SELECT COUNT(*) AS cnt FROM KhataEntries WHERE BCID = @bcId AND EntryType = 'Gave'",
+                { bcId: id }
+            );
+            const effectiveChargeOnKhata = req.body.ChargeOnKhata !== undefined
+                ? Boolean(ChargeOnKhata)
+                : ((hadChargeOnKhataRow.recordset[0]?.cnt || 0) > 0);
+
             await tQuery(`
                 UPDATE UniversalTxnRegistry
                 SET IsActive = 0
@@ -776,19 +786,19 @@ router.put('/:id', async (req, res) => {
             await tQuery('DELETE FROM KhataEntries WHERE BCID = @bcId', { bcId: id });
 
             let bcKhataSettled = [];
-            if (resolvedCustId) {
+            if (resolvedCustId && (Status || oldRecord.Status || 'Success') === 'Success') {
                 await syncBCFlowToKhata(tQuery, {
                     CustomerID: resolvedCustId,
                     BCID: id,
                     ServiceType,
                     QROperation,
-                    Amount: isNonCashService ? (parseFloat(Amount) || 0) : parseFloat(Amount),
+                    Amount: isNonCashService ? (Math.max(0, Math.round((parseFloat(Amount) || 0) * 100) / 100)) : Math.round(parseFloat(Amount) * 100) / 100,
                     EntryDate: TransDate || oldRecord.TransDate,
                     BankName,
                     RRN_UTR
                 });
 
-                if (ChargeOnKhata && charge > 0) {
+                if (effectiveChargeOnKhata && charge > 0) {
                     await addKhataEntry(tQuery, {
                         CustomerID: resolvedCustId,
                         EntryType: 'Gave',

@@ -564,7 +564,8 @@ router.post('/', async (req, res) => {
                 if (!isNaN(d.getTime())) safeDate = d;
             }
         }
-        const transDateStr = safeDate.toISOString().slice(0, 10);
+        const pad2 = n => String(n).padStart(2, '0');
+        const transDateStr = `${safeDate.getFullYear()}-${pad2(safeDate.getMonth() + 1)}-${pad2(safeDate.getDate())}`;
         const transTimeStr = safeDate.toTimeString().slice(0, 8);
 
         const uclAmts = parseUclAmounts(body);
@@ -723,12 +724,8 @@ router.post('/', async (req, res) => {
                         sn: effSNCode
                     });
 
-                    // Update account balance (scoped to tenant owner)
-                    await tQuery(`
-                        UPDATE Accounts 
-                        SET CurrentBalance = CurrentBalance + @amount, UpdatedAt = GETDATE()
-                        WHERE AccountID = @accId AND UserID = @userId
-                    `, { accId: effAccountId, amount: paidAmount, userId });
+                    // Recalculate account balance from ledger (scoped to tenant owner)
+                    await tQuery('EXEC sp_UpdateAccountBalance @AccountID = @id', { id: effAccountId });
                 }
             }
 
@@ -1013,7 +1010,7 @@ router.put('/:id', async (req, res) => {
                         )
                     `, {
                         userId,
-                        transDate: old.UpdateDate || new Date().toISOString().split('T')[0],
+                        transDate: String(old.UpdateDate || '').slice(0, 10) || new Date().toISOString().split('T')[0],
                         amt: paidAmount,
                         accId: effAccId,
                         desc: `UCL Shulk Jama: ${finalCustName} (${updateType})`,
@@ -1040,11 +1037,15 @@ router.put('/:id', async (req, res) => {
                             });
                         } else if (ke.EntryType === 'Got') {
                             hasGot = true;
-                            await tQuery(`UPDATE KhataEntries SET Amount = @amt, Description = @desc WHERE KhataID = @kid`, {
-                                amt: paidAmount,
-                                desc: `UCL Jama (${paymentMode}) [${old.SerialNo || 'UCL-' + id}]`,
-                                kid: ke.KhataID
-                            });
+                            if (paidAmount <= 0) {
+                                await tQuery(`DELETE FROM KhataEntries WHERE KhataID = @kid`, { kid: ke.KhataID });
+                            } else {
+                                await tQuery(`UPDATE KhataEntries SET Amount = @amt, Description = @desc WHERE KhataID = @kid`, {
+                                    amt: paidAmount,
+                                    desc: `UCL Jama (${paymentMode}) [${old.SerialNo || 'UCL-' + id}]`,
+                                    kid: ke.KhataID
+                                });
+                            }
                         }
                     }
                     if (paidAmount > 0 && !hasGot) {
@@ -1164,6 +1165,13 @@ router.delete('/:id', async (req, res) => {
             await tQuery(`
                 DELETE FROM Transactions
                 WHERE SourceModule = 'UCL' AND SourceID = @id AND UserID = @userId
+            `, { id, userId });
+
+            // Release linked PAC code (if any) back to Available
+            await tQuery(`
+                UPDATE PACEntries
+                SET Status = 'Available', UsedForUCLID = NULL, UsedForCustomerName = NULL, UsedForSID = NULL, UsedDate = NULL
+                WHERE UsedForUCLID = @id AND UserID = @userId
             `, { id, userId });
 
             // Remove Khata entries

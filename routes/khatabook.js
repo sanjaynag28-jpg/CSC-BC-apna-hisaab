@@ -179,7 +179,7 @@ router.get('/statement/:customerId', async (req, res) => {
         // count ho jayega). Yeh bilkul sp_UpdateCustomerBalance jaisa logic hai, taaki
         // ledger ke last row ka balance customer ke CurrentBalance se match kare.
         const hasOpeningEntry = entriesResult.recordset.some(r => r.ReferenceNo === 'OPENING-BAL');
-        let runningBalance = hasOpeningEntry ? 0 : (customer.OpeningBalance || 0);
+        let runningBalance = hasOpeningEntry ? 0 : (parseFloat(customer.OpeningBalance) || 0);
         const formattedEntries = entriesResult.recordset.map(row => {
             const amt = parseFloat(row.Amount) || 0;
             if (row.EntryType === 'Gave') {
@@ -230,8 +230,8 @@ router.post('/entry', async (req, res) => {
             return res.status(400).json({ success: false, error: "Entry Type 'Gave' ya 'Got' hona chahiye" });
         }
 
-        const amt = parseFloat(Amount);
-        if (isNaN(amt) || amt <= 0) {
+        const amt = Math.round(parseFloat(Amount) * 100) / 100;
+        if (!Number.isFinite(amt) || amt <= 0) {
             return res.status(400).json({ success: false, error: 'Valid amount enter karein (greater than 0)' });
         }
 

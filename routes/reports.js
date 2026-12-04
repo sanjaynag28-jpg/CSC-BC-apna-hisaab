@@ -154,7 +154,7 @@ router.get('/kpis', async (req, res) => {
                 COUNT(*) as KhataCount,
                 ISNULL(SUM(CASE WHEN k.EntryType = 'Gave' THEN k.Amount ELSE 0 END), 0) as KhataUdhaarGave,
                 ISNULL(SUM(CASE WHEN k.EntryType = 'Got' THEN k.Amount ELSE 0 END), 0) as KhataJamaGot,
-                ISNULL(SUM(CASE WHEN k.EntryType = 'Got' AND k.AccountID IS NULL AND k.CSCAppID IS NULL AND k.BCID IS NULL AND k.PaymentID IS NULL AND k.InvoiceID IS NULL AND (k.SourceModule IS NULL OR k.SourceModule = '') THEN k.Amount ELSE 0 END), 0) as KhataGotNoAccount
+                ISNULL(SUM(CASE WHEN k.EntryType = 'Got' AND k.AccountID IS NULL AND k.CSCAppID IS NULL AND k.BCID IS NULL AND k.PaymentID IS NULL AND k.InvoiceID IS NULL AND (k.SourceModule IS NULL OR k.SourceModule = '') AND ISNULL(k.ReferenceNo, '') != 'OPENING-BAL' AND ISNULL(k.PaymentMode, '') != 'Opening Balance' THEN k.Amount ELSE 0 END), 0) as KhataGotNoAccount
             FROM KhataEntries k
             WHERE k.UserID = @userId ${dateCondKhata}
         `, params);
@@ -414,7 +414,7 @@ router.get('/master', async (req, res) => {
                 params.accountId = parseInt(accountId, 10) || 0;
             }
             if (categoryId && categoryId !== 'all') {
-                whereClause += ` AND CategoryOrService IN (SELECT CategoryName FROM Categories WHERE CategoryID = @categoryId)`;
+                whereClause += ` AND CategoryOrService IN (SELECT CategoryName FROM Categories WHERE CategoryID = @categoryId AND UserID = @userId)`;
                 params.categoryId = parseInt(categoryId, 10) || 0;
             }
 
@@ -607,7 +607,7 @@ router.get('/master', async (req, res) => {
                         ISNULL(u.PaymentMode, 'Cash') as AccountName,
                         ISNULL(u.UpdateType, 'UCL') as EntryType,
                         u.TotalAmount as Amount,
-                        u.TotalAmount as ProfitOrNet,
+                        ISNULL(u.OperatorFee, 0) as ProfitOrNet,
                         u.CustomerID as CustomerID,
                         u.Status as Status,
                         ISNULL(u.CreatedAt, u.UpdateDate) as SortDate
@@ -1233,13 +1233,13 @@ router.get('/master', async (req, res) => {
                     ISNULL(u.PaymentMode, 'Cash') as AccountName,
                     ISNULL(u.UpdateType, 'UCL') as EntryType,
                     u.TotalAmount as Amount,
-                    u.TotalAmount as ProfitOrNet,
+                    ISNULL(u.OperatorFee, 0) as ProfitOrNet,
                     u.CustomerID,
                     u.Status,
                     u.CreatedAt,
                     COUNT(*) OVER() as TotalRows,
                     SUM(u.TotalAmount) OVER() as AggAmount,
-                    SUM(u.TotalAmount) OVER() as AggProfit
+                    SUM(ISNULL(u.OperatorFee, 0)) OVER() as AggProfit
                 FROM UCLUpdates u
                 ${whereClause}
                 ORDER BY u.UpdateDate DESC, u.UCLID DESC
@@ -1373,11 +1373,20 @@ router.get('/analytics', async (req, res) => {
             ) c ON m.MonthNumber = c.CSCMonth
             LEFT JOIN (
                 SELECT 
-                    MONTH(TransDate) as BCMonth,
-                    SUM(CommissionEarned + CustomerCharge) as BCCommission
-                FROM BCTransactions
-                WHERE TransDate >= @yearStart AND TransDate <= @yearEnd AND Status = 'Success' AND UserID = @userId
-                GROUP BY MONTH(TransDate)
+                    bc.BCMonth,
+                    CASE WHEN bc.RawBCComm - ISNULL(kh.BCKhataCharge, 0) > 0 THEN bc.RawBCComm - ISNULL(kh.BCKhataCharge, 0) ELSE 0 END as BCCommission
+                FROM (
+                    SELECT MONTH(TransDate) as BCMonth, SUM(CommissionEarned + CustomerCharge) as RawBCComm
+                    FROM BCTransactions
+                    WHERE TransDate >= @yearStart AND TransDate <= @yearEnd AND Status = 'Success' AND UserID = @userId
+                    GROUP BY MONTH(TransDate)
+                ) bc
+                LEFT JOIN (
+                    SELECT MONTH(EntryDate) as KhMonth, SUM(Amount) as BCKhataCharge
+                    FROM KhataEntries
+                    WHERE EntryDate >= @yearStart AND EntryDate <= @yearEnd AND EntryType = 'Gave' AND BCID IS NOT NULL AND UserID = @userId
+                    GROUP BY MONTH(EntryDate)
+                ) kh ON bc.BCMonth = kh.KhMonth
             ) b ON m.MonthNumber = b.BCMonth
             LEFT JOIN (
                 SELECT 
@@ -1390,7 +1399,7 @@ router.get('/analytics', async (req, res) => {
             LEFT JOIN (
                 SELECT 
                     MONTH(UpdateDate) as UCLMonth,
-                    SUM(TotalAmount) as UCLProfit
+                    SUM(ISNULL(OperatorFee, 0)) as UCLProfit
                 FROM UCLUpdates
                 WHERE UpdateDate >= @yearStart AND UpdateDate <= @yearEnd AND ISNULL(IsDeleted, 0) = 0 AND UserID = @userId
                 GROUP BY MONTH(UpdateDate)
@@ -1618,7 +1627,7 @@ router.get('/export/excel', async (req, res) => {
 
         // Category filter
         if (categoryId && categoryId !== 'all') {
-            exportFilterCond += ' AND t.CategoryOrService IN (SELECT CategoryName FROM Categories WHERE CategoryID = @categoryId)';
+            exportFilterCond += ' AND t.CategoryOrService IN (SELECT CategoryName FROM Categories WHERE CategoryID = @categoryId AND UserID = @userId)';
             params.categoryId = parseInt(categoryId, 10) || 0;
         }
 
@@ -1690,13 +1699,14 @@ router.get('/export/excel', async (req, res) => {
                     b.CustomerName,
                     ISNULL(b.BankName, 'BC'),
                     b.RRN_UTR,
-                    NULL,
-                    b.QROperation,
+                    ISNULL(ca.AccountName, 'BC Counter'),
+                    ISNULL(b.ServiceType, 'BC Service'),
                     b.Amount,
                     b.Status,
                     b.CustomerID,
                     b.CreatedAt
                 FROM BCTransactions b
+                LEFT JOIN Accounts ca ON b.CashAccountID = ca.AccountID
                 WHERE b.UserID = @userId
 
                 UNION ALL
@@ -1936,7 +1946,7 @@ router.get('/export/csv', async (req, res) => {
         }
         if (customerId && customerId !== 'all') { csvExtraParts.push('t.CustomerID = @customerId'); params.customerId = parseInt(customerId, 10) || 0; }
         if (accountId && accountId !== 'all') { csvExtraParts.push('t.AccountName IN (SELECT AccountName FROM Accounts WHERE AccountID = @accountId AND UserID = @userId)'); params.accountId = parseInt(accountId, 10) || 0; }
-        if (categoryId && categoryId !== 'all') { csvExtraParts.push('t.CategoryOrService IN (SELECT CategoryName FROM Categories WHERE CategoryID = @categoryId)'); params.categoryId = parseInt(categoryId, 10) || 0; }
+        if (categoryId && categoryId !== 'all') { csvExtraParts.push('t.CategoryOrService IN (SELECT CategoryName FROM Categories WHERE CategoryID = @categoryId AND UserID = @userId)'); params.categoryId = parseInt(categoryId, 10) || 0; }
         if (csvExtraParts.length > 0) { csvExtraCond = ' AND ' + csvExtraParts.join(' AND '); }
 
         const data = await query(`
@@ -1990,16 +2000,17 @@ router.get('/export/csv', async (req, res) => {
                     b.TransDate,
                     CAST(ISNULL(b.TransTime, CAST(b.CreatedAt AS TIME)) AS VARCHAR(8)),
                     'BC Banking',
-                    b.QROperation,
+                    ISNULL(b.ServiceType, 'BC Service'),
                     b.Amount,
                     ISNULL(b.ServiceType, 'BC Service'),
                     ISNULL(b.RRN_UTR, ''),
-                    '',
+                    ISNULL(ca.AccountName, 'BC Counter'),
                     ISNULL(b.CustomerName, ''),
                     ISNULL(b.BankName, 'BC'),
                     b.CreatedAt,
                     b.CustomerID
                 FROM BCTransactions b
+                LEFT JOIN Accounts ca ON b.CashAccountID = ca.AccountID
                 WHERE b.UserID = @userId
 
                 UNION ALL

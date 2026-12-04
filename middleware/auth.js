@@ -49,7 +49,9 @@ const PUBLIC_PATHS = [
     '/extension/download',
     '/api/extension/download',
     '/network-info',
-    '/api/network-info'
+    '/api/network-info',
+    '/sync/exchange',
+    '/api/sync/exchange'
 ];
 
 function normalizePath(p) {

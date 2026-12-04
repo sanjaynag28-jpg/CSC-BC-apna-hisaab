@@ -525,12 +525,12 @@ async function autoSettleCustomerDues(tQuery, CustomerID) {
             const newPayStatus = newDue <= 0 ? 'Paid' : 'Partial';
             await tQuery(`
                 UPDATE CSCApplications
-                SET PaidAmount = PaidAmount + @pay,
+                SET PaidAmount = @newPaid,
                     DueAmount = @newDue,
                     PaymentStatus = @payStatus,
                     UpdatedAt = GETDATE()
                 WHERE AppID = @sid AND CustomerID = @custId AND UserID = @userId
-            `, { pay: payNow, newDue, payStatus: newPayStatus, sid: parseInt(due.SourceID), custId: parseInt(CustomerID), userId });
+            `, { newPaid, newDue, payStatus: newPayStatus, sid: parseInt(due.SourceID), custId: parseInt(CustomerID), userId });
 
             // Fetch parent CSC GlobalSerialNo
             let cscGlobSN = null, cscSNCode = null, cscModCode = null;
@@ -573,12 +573,12 @@ async function autoSettleCustomerDues(tQuery, CustomerID) {
             const newPayStatus = newBal <= 0 ? 'Paid' : 'Partial';
             await tQuery(`
                 UPDATE Invoices
-                SET PaidAmount = PaidAmount + @pay,
+                SET PaidAmount = @newPaid,
                     BalanceAmount = @newBal,
                     PaymentStatus = @payStatus,
                     UpdatedAt = GETDATE()
                 WHERE InvoiceID = @sid AND CustomerID = @custId AND UserID = @userId
-            `, { pay: payNow, newBal, payStatus: newPayStatus, sid: parseInt(due.SourceID), custId: parseInt(CustomerID), userId });
+            `, { newPaid, newBal, payStatus: newPayStatus, sid: parseInt(due.SourceID), custId: parseInt(CustomerID), userId });
 
             // Fetch parent Invoice GlobalSerialNo
             let invGlobSN = null, invSNCode = null, invModCode = null;
@@ -616,7 +616,7 @@ async function autoSettleCustomerDues(tQuery, CustomerID) {
         }
 
         budgetCents -= payNowCents;
-        advanceUsed += payNow;
+        advanceUsed = Math.round((advanceUsed + payNow) * 100) / 100;
         settled.push({ source: due.Source, id: due.SourceID, label: due.Label, amount: payNow });
     }
 

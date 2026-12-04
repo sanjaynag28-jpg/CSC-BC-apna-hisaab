@@ -667,12 +667,12 @@
         if (mDDate) result.DueDate = mDDate[1].trim();
 
         // 12. Total Due Amount (कुल देय राशि)
-        const mTotal = text.match(/(?:कुल\s*देय\s*राशि|Total\s*Due(?:\s*Amount)?)[:\s\t]+(?:₹|Rs\.?)?\s*([\d\.]+)/i);
-        if (mTotal) result.TotalBillAmount = parseFloat(mTotal[1]) || 0;
+        const mTotal = text.match(/(?:कुल\s*देय\s*राशि|Total\s*Due(?:\s*Amount)?)[:\s\t]+(?:₹|Rs\.?)?\s*([\d,]+(?:\.\d+)?)/i);
+        if (mTotal) result.TotalBillAmount = cleanAmount(mTotal[1]) || 0;
 
         // 13. Paid Amount (प्राप्त धनराशि)
-        const mPaid = text.match(/(?:प्राप्त\s*धनराशि(?:\s*\(अंकों\s*में\))?|Paid\s*Amount|Amount\s*Paid)[:\s\t]+(?:₹|Rs\.?)?\s*([\d\.]+)/i);
-        if (mPaid) result.PaidAmount = parseFloat(mPaid[1]) || 0;
+        const mPaid = text.match(/(?:प्राप्त\s*धनराशि(?:\s*\(अंकों\s*में\))?|Paid\s*Amount|Amount\s*Paid)[:\s\t]+(?:₹|Rs\.?)?\s*([\d,]+(?:\.\d+)?)/i);
+        if (mPaid) result.PaidAmount = cleanAmount(mPaid[1]) || 0;
 
         // Remaining Bill Calculation
         if (result.TotalBillAmount > 0 && result.PaidAmount > 0) {
@@ -681,11 +681,11 @@
 
         // Status
         const stMatch = text.match(/(?:लेन-देन\s*की\s*स्थिति|Transaction\s*Status|Status)[:\s\t]+([A-Za-z]+)/i);
-        if (stMatch) result.Status = stMatch[1].trim().toUpperCase() === 'SUCCESS' ? 'Delivered' : stMatch[1].trim();
+        if (stMatch) result.Status = /^(?:SUCCESS|SUCCESSFUL|PAID|COMPLETED)$/i.test(stMatch[1].trim()) ? 'Delivered' : stMatch[1].trim();
 
         // Payment Date
         const pDateMatch = text.match(/(?:भुगतान\s*प्राप्त\s*तिथि|Payment\s*Date)[:\s\t]+([\d\-\/\.\s:]+)/i);
-        if (pDateMatch) result.PaymentDate = pDateMatch[1].trim();
+        if (pDateMatch) result.PaymentDate = normalizeDate(pDateMatch[1].trim());
 
         // Financial Commission & Profit
         result.CommissionEarned = calculateElectricityCommission(result.PaidAmount, false);
@@ -1036,7 +1036,13 @@
                 const cleanK = k.toLowerCase().trim();
                 const cleanV = String(v).replace(/^[\s:\-–—#=]+/, '').trim().toLowerCase();
                 if (/^(transaction mode|txn mode|mode|transaction type|txn type|service type|service)$/.test(cleanK)) {
-                    if (/deposit|jama/.test(cleanV) && !/withdrawal|nikasi/.test(cleanV)) {
+                    if (/balance\s*enquir|bal\s*enq|be\b/.test(cleanV)) {
+                        detectedServiceType = 'Balance Enquiry';
+                        break;
+                    } else if (/mini\s*statement|ms\b/.test(cleanV)) {
+                        detectedServiceType = 'Mini Statement';
+                        break;
+                    } else if (/deposit|jama/.test(cleanV) && !/withdrawal|nikasi/.test(cleanV)) {
                         detectedServiceType = 'Cash Deposit';
                         break;
                     } else if (/withdrawal|nikasi|aadhaar\s*pay|cw/.test(cleanV)) {
@@ -1053,10 +1059,14 @@
         // 1.2 Check specific field regex or prominent heading in text (NEVER check full page text for 'balance enquiry' as it exists in sidebar navigation)
         if (!detectedServiceType && text) {
             const typeMatch = text.match(/(?:Transaction\s*Mode|Txn\s*Mode|Transaction\s*Type|Service\s*Type|Txn\s*Type)\s*[:\-]\s*([^\n\r]+)/i);
-            const specificHeading = text.match(/\b(AEPS_CASH_WITHDRAWAL|AEPS_CASH_DEPOSIT|AEPS_DEPOSIT|AEPS_WITHDRAWAL)\b/i);
+            const specificHeading = text.match(/\b(AEPS_CASH_WITHDRAWAL|AEPS_CASH_DEPOSIT|AEPS_DEPOSIT|AEPS_WITHDRAWAL|BALANCE_ENQUIRY|MINI_STATEMENT)\b/i);
             const candidate = (typeMatch ? typeMatch[1] : (specificHeading ? specificHeading[1] : '')).toLowerCase();
 
-            if (/deposit|jama/.test(candidate) && !/withdrawal|nikasi/.test(candidate)) {
+            if (/balance[\s_]*enquir|bal[\s_]*enq/.test(candidate)) {
+                detectedServiceType = 'Balance Enquiry';
+            } else if (/mini[\s_]*statement/.test(candidate)) {
+                detectedServiceType = 'Mini Statement';
+            } else if (/deposit|jama/.test(candidate) && !/withdrawal|nikasi/.test(candidate)) {
                 detectedServiceType = 'Cash Deposit';
             } else if (/withdrawal|nikasi|aadhaar\s*pay/.test(candidate)) {
                 detectedServiceType = 'Cash Withdrawal';
@@ -1211,12 +1221,12 @@
 
         // 7. Aadhaar / Customer ID
         if (!result.Aadhaar) {
-            const custIdMatch = text.match(/(?:Customer\s*ID|Aadhaar|UID|UIDAI|Aadhar)\s*[:\-]\s*([xX\*\d\s\-]{8,20})/i);
+            const custIdMatch = text.match(/(?:Customer\s*ID|Aadhaar(?:\s*(?:No|Num|Number))?|UID|UIDAI|Aadhar(?:\s*(?:No|Num|Number))?)\s*[:\-]\s*([xX\*\d\s\-]{8,20})/i);
             if (custIdMatch) {
                 result.Aadhaar = cleanAadhaar(custIdMatch[1]);
                 result.CustomerAadhaarLast4 = extractAadhaarLast4(custIdMatch[1]);
             } else {
-                const aadhMatch = text.match(/(?:Aadhaar|UID|UIDAI|Aadhar)[:\s\-\#]*([xX\*\d\s]{12,19})/i) ||
+                const aadhMatch = text.match(/(?:Aadhaar|UID|UIDAI|Aadhar)(?:\s*(?:No|Num|Number))?[:\s\-\#]*([xX\*\d\s\-]{12,19})/i) ||
                                   text.match(/([xX\*]{4}[\s\-]?[xX\*]{4}[\s\-]?\d{4})/i) ||
                                   text.match(/([xX\*]{4,8}[\s\-]?\d{4})/i);
                 if (aadhMatch) {
@@ -1308,23 +1318,36 @@
             if (accMatch) result.AccountNumber = accMatch[1].trim();
         }
 
-        // 14. Portal Identification: sirf "Digipay" ya "Digipay Lite" likhna hai (lamba CSC naam nahi)
+        // 14. Portal Identification
         if (/Digipay\s*Lite/i.test(text)) {
             result.PortalName = 'Digipay Lite';
         } else if (/CSC\s*Technology|Unified\s*AEPS|API\s*Tid|AEPS_CASH_WITHDRAWAL|Startek\s*L1/i.test(text)) {
             result.PortalName = 'Digipay Lite';
         } else if (/CSC\s*E-Governance|CSC\s*Logo|Digipay|Indus\s*Bank|IndusInd/i.test(text)) {
             result.PortalName = 'Digipay';
+        } else if (/State\s*Bank\s*of\s*India|Kiosk\s*Banking/i.test(text)) {
+            result.PortalName = 'SBI Kiosk Banking';
+        } else if (/Spice\s*Money/i.test(text)) {
+            result.PortalName = 'Spice Money AEPS';
+        } else if (/PayNearby/i.test(text)) {
+            result.PortalName = 'PayNearby AEPS';
         }
 
-        // 15. Financial Commission & Fee Defaults (AEPS Shulk Slab: Rs 1-1000: 10, 1001-2000: 20, ..., 9001-10000: 100)
-        if (result.Amount && result.Amount > 0) {
+        // 15. Financial Commission & Fee Defaults (AEPS Shulk Slab; Digipay Comm ONLY for Withdrawal/Deposit/AadhaarPay capped at Rs 11.92 for >= 3000)
+        if (/^(Balance Enquiry|Mini Statement)$/i.test(result.ServiceType)) {
+            result.CustomerCharge = 0;
+            result.CommissionEarned = 0;
+        } else if (result.Amount && result.Amount > 0) {
             result.CustomerCharge = Math.ceil(result.Amount / 1000) * 10;
-            const hundreds = Math.floor(result.Amount / 100);
-            if (hundreds >= 1 && hundreds <= 100) {
-                result.CommissionEarned = Number((0.32 + (hundreds - 1) * 0.40).toFixed(2));
-            } else if (hundreds > 100) {
-                result.CommissionEarned = Number((0.32 + 99 * 0.40).toFixed(2));
+            if (/^(Cash Withdrawal|Cash Deposit|Aadhaar Pay)$/i.test(result.ServiceType)) {
+                if (result.Amount < 100) {
+                    result.CommissionEarned = 0;
+                } else if (result.Amount >= 3000) {
+                    result.CommissionEarned = 11.92;
+                } else {
+                    const hundreds = Math.floor(result.Amount / 100);
+                    result.CommissionEarned = Number((0.32 + (hundreds - 1) * 0.40).toFixed(2));
+                }
             } else {
                 result.CommissionEarned = 0;
             }
@@ -2042,6 +2065,7 @@
         const saveBtn = overlay.querySelector('#cm-btn-direct-save');
         if (saveBtn) {
             saveBtn.onclick = async () => {
+                if (saveBtn.dataset.sealed === 'true') return;
                 const currentData = collectDataFromOverlay(type, d);
                 saveBtn.disabled = true;
                 saveBtn.innerText = 'Saving...';
@@ -2122,13 +2146,13 @@
                         method: 'POST',
                         body: body
                     }, (res) => {
-                        saveBtn.disabled = false;
                         if (res && res.success) {
-                            let sealedAfterSubmit = true;
-                            saveBtn.dataset.sealed = String(sealedAfterSubmit);
+                            saveBtn.dataset.sealed = 'true';
+                            saveBtn.disabled = true;
                             showOverlayToast('✅ Database me entry safalta-purvak save ho gayi!');
                             setTimeout(hideOverlay, 1400);
                         } else {
+                            saveBtn.disabled = false;
                             showOverlayToast('❌ Error: ' + ((res && res.error) || 'Save failed'));
                             saveBtn.innerText = '💾 Direct Save';
                         }
@@ -2301,5 +2325,181 @@
 
         return false;
     });
+
+    // ========================================================================
+    // 9. CSC AADHAAR PAC AUTO-SAVE + BEEP NOTIFICATION
+    // ========================================================================
+    (function initCscPacAutoCapture() {
+        const SESSION_KEY = 'cm_saved_csc_pacs_v1';
+        const inFlightPacs = new Set();
+
+        function getSavedPacSet() {
+            try {
+                const raw = sessionStorage.getItem(SESSION_KEY);
+                return new Set(raw ? JSON.parse(raw) : []);
+            } catch (_) {
+                return new Set();
+            }
+        }
+
+        function markPacSaved(pacCode) {
+            try {
+                const s = getSavedPacSet();
+                s.add(pacCode);
+                sessionStorage.setItem(SESSION_KEY, JSON.stringify(Array.from(s)));
+            } catch (_) { }
+        }
+
+        function playPacSuccessBeep() {
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) return;
+                const ctx = new AudioCtx();
+                if (ctx.state === 'suspended') {
+                    ctx.resume().catch(() => { });
+                }
+                const playTone = (freq, startOffset, duration) => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(freq, ctx.currentTime + startOffset);
+                    gain.gain.setValueAtTime(0.001, ctx.currentTime + startOffset);
+                    gain.gain.exponentialRampToValueAtTime(0.55, ctx.currentTime + startOffset + 0.02);
+                    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startOffset + duration);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(ctx.currentTime + startOffset);
+                    osc.stop(ctx.currentTime + startOffset + duration + 0.03);
+                };
+                playTone(880, 0, 0.22);
+                playTone(1174.66, 0.23, 0.38);
+                setTimeout(() => { try { ctx.close(); } catch (_) { } }, 950);
+            } catch (_) { }
+        }
+
+        function showPagePacToast(msg, isError = false) {
+            try {
+                const old = document.getElementById('cm-pac-auto-toast');
+                if (old) old.remove();
+                const toast = document.createElement('div');
+                toast.id = 'cm-pac-auto-toast';
+                toast.style.cssText = `
+                    position: fixed;
+                    top: 18px;
+                    right: 18px;
+                    z-index: 2147483647;
+                    background: ${isError ? 'linear-gradient(135deg,#dc2626,#b91c1c)' : 'linear-gradient(135deg,#16a34a,#15803d)'};
+                    color: #ffffff;
+                    padding: 12px 18px;
+                    border-radius: 10px;
+                    font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+                    font-size: 13.5px;
+                    font-weight: 700;
+                    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+                    display: flex;
+                    align-items: center;
+                    gap: 10px;
+                    max-width: 420px;
+                `;
+                const txt = document.createElement('span');
+                txt.textContent = msg;
+                const closeBtn = document.createElement('button');
+                closeBtn.type = 'button';
+                closeBtn.textContent = '✕';
+                closeBtn.style.cssText = 'background:rgba(255,255,255,0.2);border:none;color:#fff;border-radius:5px;padding:2px 7px;cursor:pointer;font-weight:800;';
+                closeBtn.onclick = () => toast.remove();
+                toast.appendChild(txt);
+                toast.appendChild(closeBtn);
+                document.body.appendChild(toast);
+                setTimeout(() => { try { toast.remove(); } catch (_) { } }, 5500);
+            } catch (_) { }
+        }
+
+        function extractCscPacDetails() {
+            const text = document.body ? (document.body.innerText || '') : '';
+            if (!text) return null;
+            const pacMatch = text.match(/Your\s+PAC\s+Number\s+([A-Z0-9]{5,20})\s+has\s+been\s+generated/i);
+            if (!pacMatch) return null;
+            const pacCode = pacMatch[1].trim();
+            const statusMatch = text.match(/TRANSACTION\s+STATUS\s*[:\n\r\s]+([A-Za-z]+)/i);
+            if (statusMatch && !/^(SUCCESS|COMPLETED|GENERATED)$/i.test(statusMatch[1].trim())) {
+                return null;
+            }
+            const cscTxnMatch = text.match(/CSC\s+TXN\s*[:\n\r\s]+([A-Z0-9]+)/i);
+            const merchTxnMatch = text.match(/MERCHANT\s+TXN\s*[:\n\r\s]+([A-Z0-9]+)/i);
+            const mobileMatch = text.match(/MOBILE\s*[:\n\r\s]+(\d{10})/i);
+            const dateMatch = text.match(/TRANSACTION\s+DATE\s*[:\n\r\s]+([\d\-\/]+)/i);
+            const feeMatch = text.match(/Rs\.?\s*(\d+(?:\.\d+)?)\s+will\s+be\s+deducted/i);
+            const walletDeduction = feeMatch ? parseFloat(feeMatch[1]) : 75;
+            const notesParts = [];
+            if (cscTxnMatch) notesParts.push(`CSC TXN: ${cscTxnMatch[1].trim()}`);
+            if (merchTxnMatch) notesParts.push(`Merchant TXN: ${merchTxnMatch[1].trim()}`);
+            if (mobileMatch) notesParts.push(`Mobile: ${mobileMatch[1].trim()}`);
+            if (dateMatch) notesParts.push(`Date: ${dateMatch[1].trim()}`);
+            return {
+                pacCode,
+                walletDeduction: Number.isFinite(walletDeduction) ? walletDeduction : 75,
+                notes: notesParts.join(' | ') || 'CSC Portal Auto-Capture'
+            };
+        }
+
+        function scanAndSavePac() {
+            const url = (location.href || '').toLowerCase();
+            if (!url.includes('/services/pac') && !(document.body && /Your\s+PAC\s+Number/i.test(document.body.innerText || ''))) {
+                return;
+            }
+            const details = extractCscPacDetails();
+            if (!details) return;
+            const savedSet = getSavedPacSet();
+            if (savedSet.has(details.pacCode) || inFlightPacs.has(details.pacCode)) return;
+
+            inFlightPacs.add(details.pacCode);
+            chrome.runtime.sendMessage({
+                action: 'PROXY_API',
+                path: '/api/pac',
+                method: 'POST',
+                body: {
+                    pacCode: details.pacCode,
+                    walletDeduction: details.walletDeduction,
+                    notes: details.notes
+                }
+            }, (res) => {
+                inFlightPacs.delete(details.pacCode);
+                if (chrome.runtime.lastError) {
+                    showPagePacToast(`❌ PAC ${details.pacCode} auto-save failed: ${chrome.runtime.lastError.message}`, true);
+                    return;
+                }
+                if (res && res.success) {
+                    markPacSaved(details.pacCode);
+                    playPacSuccessBeep();
+                    showPagePacToast(`✅ PAC ${details.pacCode} Local Project mein Auto-Save ho gaya!`);
+                } else {
+                    const errMsg = (res && res.error) ? String(res.error) : 'Save failed';
+                    if (/pehle se darz hai|already/i.test(errMsg)) {
+                        markPacSaved(details.pacCode);
+                    } else {
+                        showPagePacToast(`❌ PAC ${details.pacCode} save error: ${errMsg}`, true);
+                    }
+                }
+            });
+        }
+
+        let scanTimer = null;
+        const scheduleScan = () => {
+            if (scanTimer) clearTimeout(scanTimer);
+            scanTimer = setTimeout(scanAndSavePac, 350);
+        };
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', scheduleScan);
+        } else {
+            scheduleScan();
+        }
+
+        if ((location.href || '').toLowerCase().includes('/services/pac') && document.body) {
+            const obs = new MutationObserver(scheduleScan);
+            obs.observe(document.body, { childList: true, subtree: true });
+        }
+    })();
 
 })();

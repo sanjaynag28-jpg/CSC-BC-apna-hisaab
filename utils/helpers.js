@@ -77,7 +77,7 @@ function yearRange(year) {
 function parseMoney(value, fallback = 0) {
     if (value === undefined || value === null || value === '') return fallback;
     const n = parseFloat(value);
-    return Number.isFinite(n) ? n : fallback;
+    return Number.isFinite(n) ? Math.round(n * 100) / 100 : fallback;
 }
 
 // Clean trimmed string or null

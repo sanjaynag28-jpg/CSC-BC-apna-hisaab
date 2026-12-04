@@ -224,12 +224,13 @@ router.post('/', async (req, res) => {
             };
         });
 
-        const discount = Math.min(subTotal, Math.max(0, parseFloat(DiscountAmount) || 0));
-        const taxable = Math.max(0, subTotal - discount);
+        subTotal = Math.round(subTotal * 100) / 100;
+        const discount = Math.round(Math.min(subTotal, Math.max(0, parseFloat(DiscountAmount) || 0)) * 100) / 100;
+        const taxable = Math.round(Math.max(0, subTotal - discount) * 100) / 100;
         const taxPct = Math.max(0, parseFloat(TaxPercent) || 0);
         const taxAmt = parseFloat(((taxable * taxPct) / 100).toFixed(2));
         const grandTotal = parseFloat((taxable + taxAmt).toFixed(2));
-        const rawPaid = Math.max(0, parseFloat(PaidAmount) || 0);
+        const rawPaid = Math.round(Math.max(0, parseFloat(PaidAmount) || 0) * 100) / 100;
         if (rawPaid > grandTotal) {
             return res.status(400).json({ success: false, error: `Paid amount bill ke kul jod (₹${grandTotal}) se zyada nahi ho sakti` });
         }
@@ -565,7 +566,7 @@ router.put('/:id/pay', async (req, res) => {
         const userId = req.user.UserID;
         const { PaidAmount, PaymentMode, AccountID, PaymentDate, Notes } = req.body;
 
-        const payAmt = Math.max(0, parseFloat(PaidAmount) || 0);
+        const payAmt = Math.round(Math.max(0, parseFloat(PaidAmount) || 0) * 100) / 100;
         if (payAmt <= 0) {
             return res.status(400).json({ success: false, error: 'Payment amount zero se zyada hona chahiye' });
         }
@@ -685,13 +686,14 @@ router.put('/:id/pay', async (req, res) => {
             // payments retain their own dates and amounts in KhataEntries.
             if (existingMirror.recordset.length > 0) {
                 const old = existingMirror.recordset[0];
+                const updatedMirrorAmt = Math.round((parseFloat(old.Amount || 0) + payAmt) * 100) / 100;
                 await tQuery(`
                     UPDATE Transactions
                     SET Amount = @amount, AccountID = @accId,
                         Description = @desc, Reference = @ref, UpdatedAt = GETDATE()
                     WHERE TransactionID = @txnId
                 `, {
-                    amount: newPaidTotal,
+                    amount: updatedMirrorAmt,
                     accId: effAccId,
                     desc: `Bill #${invoice.InvoiceNumber} Payment from ${invoice.CustomerName}`,
                     ref: invoice.InvoiceNumber,
@@ -713,7 +715,7 @@ router.put('/:id/pay', async (req, res) => {
                     )
                 `, {
                     date: PaymentDate || todayLocal(),
-                    amount: newPaidTotal,
+                    amount: payAmt,
                     accId: effAccId,
                     desc: `Bill #${invoice.InvoiceNumber} Payment from ${invoice.CustomerName}`,
                     ref: invoice.InvoiceNumber,

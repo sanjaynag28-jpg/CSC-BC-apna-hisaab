@@ -340,6 +340,10 @@ router.put('/:id', async (req, res) => {
                 throw Object.assign(new Error('Transaction nahi mila'), { status: 404 });
             }
             const oldRecord = oldTrans.recordset[0];
+            const srcModEdit = String(oldRecord.SourceModule || '');
+            if (srcModEdit && srcModEdit !== 'Cashbook') {
+                throw Object.assign(new Error(`${srcModEdit} se auto-linked transaction direct edit nahi ho sakta - isko uske module se manage karein.`), { status: 400 });
+            }
 
             // Body ke saath merge karo - partial edit pe NOT NULL violation hota tha
             const transDate = TransDate !== undefined && TransDate !== null && TransDate !== ''
@@ -532,7 +536,7 @@ router.delete('/:id', async (req, res) => {
             if (srcMod === 'UCL' || refStr.startsWith('UCL-') || modCode.startsWith('UCL-')) {
                 throw Object.assign(new Error('Aadhaar UCL se linked transaction direct delete nahi ho sakta - isko Aadhaar UCL module se manage karein.'), { status: 400 });
             }
-            if (srcMod === 'ServiceRecords' || refStr.startsWith('SR-')) {
+            if (srcMod === 'ServiceRecords' || refStr.startsWith('SR-') || (srcMod && !['Cashbook', 'Manual', 'BillPay', 'CSC', 'Invoices', 'BC', 'Khata', 'UCL'].includes(srcMod))) {
                 throw Object.assign(new Error('Service Records se linked transaction direct delete nahi ho sakta - isko Service module se manage karein.'), { status: 400 });
             }
 

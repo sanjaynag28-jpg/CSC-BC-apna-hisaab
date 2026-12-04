@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agri Stack Farmer Registry Card</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #f0fdf4;
+            color: #0f172a;
+        }
+        .gov-banner {
+            background: linear-gradient(90deg, #dcfce7 0%, #bbf7d0 100%);
+            border-bottom: 3px solid #005a2b;
+            padding: 10px 20px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+        .gov-left { display: flex; align-items: center; gap: 10px; }
+        .emblem {
+            width: 38px; height: 38px; border-radius: 50%;
+            background: #005a2b; color: #fff; font-size: 20px;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .gov-title { font-size: 11px; font-weight: 800; color: #064e3b; line-height: 1.3; }
+        .agri-logo {
+            background: #005a2b; color: #ffffff; border-radius: 8px;
+            padding: 6px 14px; text-align: center; font-weight: 900; font-size: 14px;
+        }
+        .agri-logo small { display: block; font-size: 9px; font-weight: 600; letter-spacing: 0.08em; color: #bbf7d0; }
+        .nic-badge {
+            background: #1e3a8a; color: #ffffff; font-weight: 900; font-size: 12px;
+            padding: 6px 12px; border-radius: 6px; letter-spacing: 0.08em;
+        }
+        .main-grid {
+            display: grid;
+            grid-template-columns: 1.08fr 0.92fr;
+            gap: 18px;
+            padding: 16px 20px;
+            align-items: start;
+        }
+        .form-card {
+            background: #ffffff;
+            border: 2px solid #005a2b;
+            border-radius: 12px;
+            padding: 16px;
+        }
+        .import-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-bottom: 14px;
+        }
+        .import-box {
+            background: #005a2b;
+            color: #ffffff;
+            border-radius: 9px;
+            padding: 10px 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            font-size: 12px;
+            font-weight: 700;
+        }
+        .btn-white {
+            background: #ffffff; color: #005a2b; border: none; border-radius: 6px;
+            padding: 6px 10px; font-weight: 800; font-size: 11.5px; cursor: pointer;
+            text-align: center;
+        }
+        h3 {
+            margin: 12px 0 8px;
+            font-size: 13.5px;
+            color: #005a2b;
+            border-bottom: 1.5px solid #bbf7d0;
+            padding-bottom: 4px;
+        }
+        .fields-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+        .fg label {
+            display: block; font-size: 10.5px; font-weight: 700; color: #334155; margin-bottom: 2px;
+        }
+        .fg input, .fg select, .fg textarea {
+            width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px;
+            font-size: 12px; background: #ffffff; color: #0f172a;
+        }
+        .fg.full { grid-column: 1 / -1; }
+        .land-row-inputs {
+            display: grid; grid-template-columns: 52px 1fr 1fr 1fr auto; gap: 6px; margin-bottom: 8px;
+        }
+        .btn-green-full {
+            width: 100%; background: #005a2b; color: #ffffff; border: none; border-radius: 8px;
+            padding: 10px; font-size: 14px; font-weight: 800; cursor: pointer; margin-bottom: 14px;
+        }
+        .preview-col {
+            position: sticky;
+            top: 12px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .pvc-card {
+            width: 340px;
+            min-height: 214px;
+            background: #ffffff;
+            border: 1.5px solid #005a2b;
+            border-radius: 10px;
+            overflow: hidden;
+            box-shadow: 0 6px 18px rgba(0, 90, 43, 0.16);
+            margin-bottom: 14px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+        .pvc-hdr {
+            background: linear-gradient(90deg, #dcfce7, #bbf7d0);
+            border-bottom: 2px solid #005a2b;
+            padding: 5px 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 9px;
+            font-weight: 800;
+            color: #064e3b;
+        }
+        .pvc-body {
+            padding: 8px 10px;
+            display: grid;
+            grid-template-columns: 62px 1fr 56px;
+            gap: 8px;
+            align-items: start;
+            font-size: 9.5px;
+        }
+        .pvc-photo {
+            width: 62px; height: 74px; border: 1px solid #94a3b8; border-radius: 4px;
+            background: #f1f5f9; overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: 9px; color: #64748b;
+        }
+        .pvc-photo img { width: 100%; height: 100%; object-fit: cover; }
+        .pvc-meta div { margin-bottom: 2px; line-height: 1.25; }
+        .pvc-ftr {
+            background: #005a2b; color: #ffffff; font-size: 8.5px; font-weight: 700;
+            text-align: center; padding: 4px 6px;
+        }
+        .land-tbl { width: 100%; border-collapse: collapse; font-size: 9px; margin-top: 4px; }
+        .land-tbl th, .land-tbl td { border: 1px solid #cbd5e1; padding: 2px 4px; text-align: left; }
+        .land-tbl th { background: #ecfdf5; color: #065f46; }
+        @media (max-width: 920px) {
+            .main-grid { grid-template-columns: 1fr; }
+        }
+        @media print {
+            body { background: #ffffff; }
+            .gov-banner, .form-card, .btn-green-full { display: none !important; }
+            .main-grid { display: block; padding: 0; }
+            .preview-col { position: static; flex-direction: row; gap: 12px; justify-content: center; flex-wrap: wrap; }
+            .pvc-card { box-shadow: none; break-inside: avoid; }
+        }
+    </style>
+</head>
+<body>
+    <header class="gov-banner">
+        <div class="gov-left">
+            <div class="emblem">🏛️</div>
+            <div class="gov-title">
+                भारत सरकार / GOVERNMENT OF INDIA<br>
+                MINISTRY OF AGRICULTURE &amp; FARMERS WELFARE
+            </div>
+        </div>
+        <div class="agri-logo">Agri Stack<small>DIGITAL AGRICULTURE MISSION</small></div>
+        <div class="nic-badge">NIC</div>
+    </header>
+
+    <div class="main-grid">
+        <section class="form-card">
+            <div class="import-row">
+                <div class="import-box">
+                    <span>Use Farmer PDF</span>
+                    <label class="btn-white">Upload PDF<input type="file" accept="application/pdf" hidden onchange="parseFarmerPdf(this)"></label>
+                </div>
+                <div class="import-box">
+                    <span>Or Paste From AgriStack Web</span>
+                    <button type="button" class="btn-white" onclick="promptPasteWebData()">Paste Web Data</button>
+                </div>
+            </div>
+
+            <h3>Farmer Details (Front Side)</h3>
+            <div class="fields-grid">
+                <div class="fg"><label>Farmer ID</label><input id="fId" value="" placeholder="UP-123456789" oninput="syncPreview()"></div>
+                <div class="fg"><label>Name (English)</label><input id="fName" value="" placeholder="Farmer Name" oninput="syncPreview()"></div>
+                <div class="fg"><label>Father / Husband Name (English)</label><input id="fFather" value="" oninput="syncPreview()"></div>
+                <div class="fg"><label>Date of Birth</label><input id="fDob" placeholder="DD-MM-YYYY" oninput="syncPreview()"></div>
+                <div class="fg"><label>Approval Date</label><input id="fAppr" placeholder="DD-MM-YYYY" oninput="syncPreview()"></div>
+                <div class="fg"><label>Gender</label><select id="fGender" onchange="syncPreview()"><option>Male</option><option>Female</option><option>Other</option></select></div>
+                <div class="fg"><label>Aadhar No</label><input id="fAadhaar" placeholder="XXXX XXXX 1234" oninput="syncPreview()"></div>
+                <div class="fg"><label>Mobile Number</label><input id="fMobile" placeholder="9876543210" oninput="syncPreview()"></div>
+                <div class="fg"><label>State</label><input id="fState" value="Uttar Pradesh" oninput="syncPreview()"></div>
+                <div class="fg"><label>District</label><input id="fDistrict" placeholder="District" oninput="syncPreview()"></div>
+                <div class="fg"><label>Sub District</label><input id="fSubDist" placeholder="Tehsil" oninput="syncPreview()"></div>
+                <div class="fg"><label>Village</label><input id="fVillage" placeholder="Village" oninput="syncPreview()"></div>
+                <div class="fg"><label>PIN Code</label><input id="fPin" placeholder="226001" oninput="syncPreview()"></div>
+                <div class="fg"><label>Category</label><input id="fCat" value="General" oninput="syncPreview()"></div>
+                <div class="fg"><label>Farmer Type</label><input id="fType" value="Owner" oninput="syncPreview()"></div>
+                <div class="fg"><label>Occupation</label><input id="fOcc" value="Farmer" oninput="syncPreview()"></div>
+                <div class="fg full"><label>Full Address</label><input id="fAddr" placeholder="Village, Post, District, State, PIN" oninput="syncPreview()"></div>
+                <div class="fg full"><label>Farmer Photo</label><input type="file" accept="image/*" onchange="loadFarmerPhoto(this)"></div>
+            </div>
+
+            <h3>Land Details (Back Side)</h3>
+            <div class="fields-grid" style="margin-bottom:8px;">
+                <div class="fg"><label>Total Land (Ha)</label><input id="fTotalLand" value="0" oninput="syncPreview()"></div>
+                <div class="fg"><label>Land Location</label><input id="fLandLoc" placeholder="Village / Tehsil" oninput="syncPreview()"></div>
+            </div>
+            <div class="land-row-inputs">
+                <input id="lSno" placeholder="S.No" value="1">
+                <input id="lKhata" placeholder="Khata">
+                <input id="lKhasra" placeholder="Khasra">
+                <input id="lArea" placeholder="Area (Ha)">
+                <button type="button" class="btn-white" style="background:#005a2b;color:#fff;" onclick="addLandRow()">+ Add</button>
+            </div>
+            <div class="fg full">
+                <textarea id="lRaw" rows="2" placeholder="Enter Khasra No & Area (Ha) or use + Add above..." oninput="syncPreview()"></textarea>
+            </div>
+        </section>
+
+        <aside class="preview-col">
+            <button type="button" class="btn-green-full" onclick="window.print()">🖨️ Print Card</button>
+
+            <!-- Front Card -->
+            <div class="pvc-card">
+                <div class="pvc-hdr">
+                    <span>GOVERNMENT OF INDIA</span>
+                    <span style="color:#005a2b;">Agri Stack</span>
+                    <span>NIC</span>
+                </div>
+                <div class="pvc-body">
+                    <div class="pvc-photo" id="pvPhoto">Photo</div>
+                    <div class="pvc-meta">
+                        <div><b>Name:</b> <span id="pvName">-</span></div>
+                        <div><b>DOB:</b> <span id="pvDob">-</span></div>
+                        <div><b>Mobile:</b> <span id="pvMobile">-</span></div>
+                        <div><b>Category:</b> <span id="pvCat">General</span> | <span id="pvGender">Male</span></div>
+                        <div><b>Aadhar:</b> <span id="pvAadhaar">-</span></div>
+                        <div><b>Total Land:</b> <span id="pvTotalLand">0</span> Ha</div>
+                        <div style="color:#005a2b;font-weight:800;margin-top:2px;">ID: <span id="pvId">-</span></div>
+                    </div>
+                    <div id="pvQr" style="width:54px;height:54px;"></div>
+                </div>
+                <div class="pvc-ftr" id="pvFrontFooter">Uttar Pradesh Farmer Registry | Digital Agriculture Mission</div>
+            </div>
+
+            <!-- Back Card -->
+            <div class="pvc-card">
+                <div class="pvc-hdr">
+                    <span id="pvBackState">UP GOVERNMENT</span>
+                    <span style="color:#005a2b;">LAND DETAILS</span>
+                    <span id="pvGenOn">-</span>
+                </div>
+                <div style="padding:7px 10px;font-size:9px;flex:1 1 auto;">
+                    <div><b>ADDRESS:</b> <span id="pvAddr">-</span></div>
+                    <table class="land-tbl">
+                        <thead><tr><th>#</th><th>Khata</th><th>Khasra</th><th>Area (Ha)</th></tr></thead>
+                        <tbody id="pvLandBody"><tr><td colspan="4" style="text-align:center;color:#94a3b8;">No land rows added</td></tr></tbody>
+                    </table>
+                </div>
+                <div class="pvc-ftr">Digital Agriculture Mission | Land Record Details</div>
+            </div>
+        </aside>
+    </div>
+
+    <script>
+        const landRows = [];
+        let qrInstance = null;
+
+        function loadFarmerPhoto(input) {
+            const f = input.files && input.files[0];
+            if (!f) return;
+            const r = new FileReader();
+            r.onload = () => {
+                document.getElementById('pvPhoto').innerHTML = '<img src="' + r.result + '" alt="Farmer">';
+            };
+            r.readAsDataURL(f);
+        }
+
+        function addLandRow() {
+            const sno = document.getElementById('lSno').value.trim() || String(landRows.length + 1);
+            const khata = document.getElementById('lKhata').value.trim();
+            const khasra = document.getElementById('lKhasra').value.trim();
+            const area = document.getElementById('lArea').value.trim();
+            if (!khata && !khasra && !area) return;
+            landRows.push({ sno, khata, khasra, area });
+            document.getElementById('lSno').value = String(landRows.length + 1);
+            document.getElementById('lKhata').value = '';
+            document.getElementById('lKhasra').value = '';
+            document.getElementById('lArea').value = '';
+            const total = landRows.reduce((s, r) => s + (parseFloat(r.area) || 0), 0);
+            if (total > 0) document.getElementById('fTotalLand').value = total.toFixed(4);
+            syncPreview();
+        }
+
+        function parseRawLand(text) {
+            const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            return lines.map((line, i) => {
+                const parts = line.split(/[,\s|]+/).filter(Boolean);
+                return { sno: String(i + 1), khata: parts[0] || '-', khasra: parts[1] || '-', area: parts[2] || '0' };
+            });
+        }
+
+        async function parseFarmerPdf(input) {
+            const file = input.files && input.files[0];
+            if (!file || !window.pdfjsLib) return;
+            try {
+                pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+                const buf = await file.arrayBuffer();
+                const doc = await pdfjsLib.getDocument({ data: buf }).promise;
+                let text = '';
+                for (let p = 1; p <= doc.numPages; p++) {
+                    const page = await doc.getPage(p);
+                    const tc = await page.getTextContent();
+                    text += tc.items.map(i => i.str).join(' ') + '\n';
+                }
+                applyExtractedText(text);
+            } catch (e) {
+                alert('PDF parse error: ' + e.message);
+            }
+            input.value = '';
+        }
+
+        function promptPasteWebData() {
+            const txt = prompt('AgriStack page se copied text yahan paste karein:');
+            if (txt) applyExtractedText(txt);
+        }
+
+        function applyExtractedText(txt) {
+            const pick = (rx) => { const m = txt.match(rx); return m ? m[1].trim() : ''; };
+            const fid = pick(/Farmer\s*ID\s*[:\-]?\s*([A-Z0-9\-\/]{6,30})/i);
+            const name = pick(/(?:Farmer\s*Name|Name)\s*[:\-]?\s*([A-Za-z\s]{2,45})/i);
+            const dob = pick(/(?:DOB|Date\s*of\s*Birth)\s*[:\-]?\s*(\d{2}[\/\-]\d{2}[\/\-]\d{4})/i);
+            const mob = pick(/(?:Mobile|Phone)\s*[:\-]?\s*([6-9]\d{9})/i);
+            const aadh = pick(/(?:Aadhaar|Aadhar)\s*[:\-]?\s*([X\d\s\-]{8,16})/i);
+            if (fid) document.getElementById('fId').value = fid;
+            if (name) document.getElementById('fName').value = name;
+            if (dob) document.getElementById('fDob').value = dob;
+            if (mob) document.getElementById('fMobile').value = mob;
+            if (aadh) document.getElementById('fAadhaar').value = aadh;
+            syncPreview();
+        }
+
+        function syncPreview() {
+            const v = (id) => document.getElementById(id).value.trim();
+            const fId = v('fId') || '-';
+            const fName = v('fName') || '-';
+            const fState = v('fState') || 'Uttar Pradesh';
+            document.getElementById('pvId').textContent = fId;
+            document.getElementById('pvName').textContent = fName;
+            document.getElementById('pvDob').textContent = v('fDob') || '-';
+            document.getElementById('pvMobile').textContent = v('fMobile') || '-';
+            document.getElementById('pvCat').textContent = v('fCat') || 'General';
+            document.getElementById('pvGender').textContent = v('fGender') || 'Male';
+            document.getElementById('pvAadhaar').textContent = v('fAadhaar') || '-';
+            document.getElementById('pvTotalLand').textContent = v('fTotalLand') || '0';
+            document.getElementById('pvFrontFooter').textContent = `${fState} Farmer Registry | Digital Agriculture Mission`;
+            document.getElementById('pvBackState').textContent = `${fState.toUpperCase()} GOVERNMENT`;
+            document.getElementById('pvGenOn').textContent = new Date().toLocaleDateString('en-GB');
+            const builtAddr = [v('fVillage'), v('fSubDist'), v('fDistrict'), fState, v('fPin')].filter(Boolean).join(', ');
+            document.getElementById('pvAddr').textContent = v('fAddr') || builtAddr || '-';
+
+            const rows = landRows.length ? landRows : parseRawLand(v('lRaw'));
+            const tbody = document.getElementById('pvLandBody');
+            tbody.innerHTML = rows.length
+                ? rows.map(r => `<tr><td>${escapeT(r.sno)}</td><td>${escapeT(r.khata)}</td><td>${escapeT(r.khasra)}</td><td>${escapeT(r.area)}</td></tr>`).join('')
+                : '<tr><td colspan="4" style="text-align:center;color:#94a3b8;">No land rows added</td></tr>';
+
+            const qrEl = document.getElementById('pvQr');
+            qrEl.innerHTML = '';
+            if (window.QRCode) {
+                qrInstance = new QRCode(qrEl, { text: `FarmerID:${fId}|Name:${fName}`, width: 54, height: 54 });
+            }
+        }
+
+        function escapeT(s) {
+            return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+
+        syncPreview();
+    </script>
+</body>
+</html>

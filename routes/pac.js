@@ -22,7 +22,7 @@ const { escapeLike } = require('../utils/helpers');
 router.get('/', async (req, res) => {
     try {
         const userId = req.user.UserID;
-        const { search, status } = req.query;
+        const { search, status, startDate, endDate } = req.query;
 
         let whereClause = 'WHERE IsDeleted = 0 AND UserID = @userId';
         const params = { userId };
@@ -32,26 +32,46 @@ router.get('/', async (req, res) => {
             params.status = status;
         }
 
+        if (startDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+            whereClause += ' AND CAST(GenerationDate AS DATE) >= @startDate';
+            params.startDate = startDate;
+        }
+        if (endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+            whereClause += ' AND CAST(GenerationDate AS DATE) <= @endDate';
+            params.endDate = endDate;
+        }
+
         if (search && search.trim()) {
             params.search = `%${escapeLike(search.trim())}%`;
             whereClause += ` AND (
-                PACCode LIKE @search OR
-                OperatorID LIKE @search OR
-                UsedForCustomerName LIKE @search OR
-                UsedForSID LIKE @search
+                PACCode LIKE @search ESCAPE '\\' OR
+                OperatorID LIKE @search ESCAPE '\\' OR
+                UsedForCustomerName LIKE @search ESCAPE '\\' OR
+                UsedForSID LIKE @search ESCAPE '\\' OR
+                Notes LIKE @search ESCAPE '\\'
             )`;
         }
 
-        // KPI Counts
+        // KPI Counts (including Today & This Month report breakdown)
+        const now = new Date();
+        const pad2 = n => String(n).padStart(2, '0');
+        const todayStr = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+        const monthStartStr = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-01`;
         const kpiRes = await query(`
             SELECT
                 SUM(CASE WHEN Status = 'Available' THEN 1 ELSE 0 END) AS AvailableCount,
+                SUM(CASE WHEN Status = 'Hold' THEN 1 ELSE 0 END) AS HoldCount,
                 COUNT(*) AS TotalCount,
                 SUM(CASE WHEN Status = 'Used' THEN 1 ELSE 0 END) AS UsedCount,
-                ISNULL(SUM(CASE WHEN Status = 'Used' THEN WalletDeduction ELSE 0 END), 0) AS WalletSpent
+                ISNULL(SUM(CASE WHEN Status = 'Used' THEN WalletDeduction ELSE 0 END), 0) AS WalletSpent,
+                ISNULL(SUM(WalletDeduction), 0) AS TotalWalletDeducted,
+                SUM(CASE WHEN CAST(GenerationDate AS DATE) = @todayStr THEN 1 ELSE 0 END) AS TodayGenerated,
+                SUM(CASE WHEN Status = 'Used' AND CAST(ISNULL(UsedDate, ISNULL(UpdatedAt, GenerationDate)) AS DATE) = @todayStr THEN 1 ELSE 0 END) AS TodayUsed,
+                SUM(CASE WHEN CAST(GenerationDate AS DATE) >= @monthStartStr THEN 1 ELSE 0 END) AS MonthGenerated,
+                SUM(CASE WHEN Status = 'Used' AND CAST(ISNULL(UsedDate, ISNULL(UpdatedAt, GenerationDate)) AS DATE) >= @monthStartStr THEN 1 ELSE 0 END) AS MonthUsed
             FROM PACEntries
             WHERE IsDeleted = 0 AND UserID = @userId
-        `, { userId });
+        `, { userId, todayStr, monthStartStr });
         const kpi = kpiRes.recordset[0] || {};
 
         const listRes = await query(`
@@ -66,9 +86,15 @@ router.get('/', async (req, res) => {
             data: listRes.recordset,
             stats: {
                 available: kpi.AvailableCount || 0,
+                hold: kpi.HoldCount || 0,
                 total: kpi.TotalCount || 0,
                 used: kpi.UsedCount || 0,
-                walletSpent: parseFloat(kpi.WalletSpent || 0)
+                walletSpent: parseFloat(kpi.WalletSpent || 0),
+                totalWalletDeducted: parseFloat(kpi.TotalWalletDeducted || 0),
+                todayGenerated: kpi.TodayGenerated || 0,
+                todayUsed: kpi.TodayUsed || 0,
+                monthGenerated: kpi.MonthGenerated || 0,
+                monthUsed: kpi.MonthUsed || 0
             }
         });
     } catch (err) {
@@ -92,6 +118,9 @@ router.post('/', async (req, res) => {
 
         const operatorId = (body.operatorId || body.OperatorID || '').trim();
         const walletDeduction = parseFloat(body.walletDeduction ?? body.WalletDeduction ?? 50.00);
+        if (!Number.isFinite(walletDeduction) || walletDeduction < 0) {
+            return res.status(400).json({ success: false, error: 'Wallet deduction 0 ya usse zyada valid number hona chahiye' });
+        }
         const expiryDate = body.expiryDate || body.ExpiryDate || null;
         const notes = body.notes || body.Notes || null;
 
@@ -149,6 +178,67 @@ router.post('/', async (req, res) => {
 });
 
 // ============================================================================
+// 2B. POST /api/pac/bulk - Bulk Extract & Add PAC Codes
+// ============================================================================
+router.post('/bulk', async (req, res) => {
+    try {
+        const userId = req.user.UserID;
+        const { rawText, pacCodes, walletDeduction } = req.body || {};
+        const ded = parseFloat(walletDeduction ?? 75.00);
+        if (!Number.isFinite(ded) || ded < 0) {
+            return res.status(400).json({ success: false, error: 'Wallet deduction valid hona chahiye' });
+        }
+        let codes = Array.isArray(pacCodes) ? pacCodes : [];
+        if (rawText) {
+            const matches = String(rawText).match(/\b\d{8}\b/g) || [];
+            codes = codes.concat(matches);
+        }
+        const unique = [...new Set(codes.map(c => String(c).trim()).filter(Boolean))];
+        if (!unique.length) {
+            return res.status(400).json({ success: false, error: 'Koi valid 8-digit PAC code nahi mila' });
+        }
+        let savedCount = 0;
+        let skippedCount = 0;
+        for (const code of unique) {
+            const dup = await query(`SELECT PACID FROM PACEntries WHERE PACCode = @code AND UserID = @userId AND IsDeleted = 0`, { code, userId });
+            if (dup.recordset?.length) {
+                skippedCount++;
+                continue;
+            }
+            await query(`
+                INSERT INTO PACEntries (UserID, PACCode, WalletDeduction, GenerationDate, Status, Notes, IsActive, IsDeleted, CreatedAt, UpdatedAt)
+                VALUES (@userId, @code, @ded, GETDATE(), 'Available', 'Bulk Added', 1, 0, GETDATE(), GETDATE())
+            `, { userId, code, ded });
+            savedCount++;
+        }
+        res.json({ success: true, savedCount, skippedCount, message: `${savedCount} PAC add hue (${skippedCount} duplicate skip)` });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// ============================================================================
+// 2C. DELETE /api/pac/old-used - Delete Used PACs from previous months
+// ============================================================================
+router.delete('/old-used', async (req, res) => {
+    try {
+        const userId = req.user.UserID;
+        const now = new Date();
+        const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+        const delRes = await query(`
+            UPDATE PACEntries
+            SET IsDeleted = 1, UpdatedAt = GETDATE()
+            WHERE UserID = @userId AND IsDeleted = 0 AND Status = 'Used'
+              AND CAST(ISNULL(UsedDate, ISNULL(UpdatedAt, GenerationDate)) AS DATE) < @monthStart
+        `, { userId, monthStart });
+        const affected = delRes.rowsAffected?.[0] || 0;
+        res.json({ success: true, deletedCount: affected, message: `${affected} purane Used PAC delete kiye gaye` });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// ============================================================================
 // 3. PUT /api/pac/:id - Update PAC Status / Details
 // ============================================================================
 router.put('/:id', async (req, res) => {
@@ -161,8 +251,9 @@ router.put('/:id', async (req, res) => {
             UPDATE PACEntries
             SET Status = ISNULL(@status, Status),
                 Notes = ISNULL(@notes, Notes),
-                UsedForCustomerName = ISNULL(@usedForCustomerName, UsedForCustomerName),
-                UsedForSID = ISNULL(@usedForSID, UsedForSID),
+                UsedForCustomerName = CASE WHEN @status = 'Available' THEN NULL ELSE ISNULL(@usedForCustomerName, UsedForCustomerName) END,
+                UsedForSID = CASE WHEN @status = 'Available' THEN NULL ELSE ISNULL(@usedForSID, UsedForSID) END,
+                UsedDate = CASE WHEN @status = 'Used' THEN GETDATE() WHEN @status = 'Available' THEN NULL ELSE UsedDate END,
                 UpdatedAt = GETDATE()
             WHERE PACID = @id AND UserID = @userId AND IsDeleted = 0
         `, {

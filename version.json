@@ -1,8 +1,8 @@
 {
-  "version": "1.0.99",
+  "version": "1.0.100",
   "critical": true,
-  "releasedAt": "2026-11-28",
+  "releasedAt": "2026-12-04",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Security, Stability & Accuracy Hardening: Idempotency SQL types, BC Khata & KPI double-counting fixes, Staff Shared Shop (Model A), RecordEngine/BillPay ledger sync, XSS hardening, Passbook layout restore & Extension Aadhaar/UPPCL fixes"
+  "notes": "v1.0.100: PAC Generated Popup, Aadhaar Print SNCRM Studio + PDF Password Modal, Unified Extension (DigiPay Web/Lite CRM Search & Autofill + Project-Linked License + Full Control Center), Opt-in Multi-PC 2-Way LAN Sync (Master/Agent PENDING SN)"
 }

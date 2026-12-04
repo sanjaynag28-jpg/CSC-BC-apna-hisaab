@@ -1,5 +1,6 @@
-const { query, withTransaction } = require('./db');
+const { query, withTransaction, getDb } = require('./db');
 const { resolveModule, upsertModule } = require('./moduleRegistry');
+const { getSyncConfigSync } = require('./syncSchema');
 const moment = require('moment');
 
 const MODULE_PREFIXES = {
@@ -94,18 +95,36 @@ async function registerGlobalTransaction({ sourceModule, recordId, entityName, a
 
         const inserted = insertRes.recordset?.[0] || {};
         const GlobalSerialNo = parseInt(inserted.GlobalSerialNo || insertRes.insertId || 1, 10);
-        const SNCode = (inserted.SNCode && !inserted.SNCode.startsWith('TXN-'))
-            ? inserted.SNCode
-            : `SN-${GlobalSerialNo}`;
-        const ModuleCode = inserted.ModuleCode || moduleCode;
 
-        // Ensure UniversalTxnRegistry has SNCode populated as SN-XXXX
+        let syncCfg = { syncEnabled: false, syncRole: 'STANDALONE', agentCode: '' };
+        try { syncCfg = getSyncConfigSync(getDb()); } catch (_) { }
+        const isAgentPendingMode = !!(syncCfg.syncEnabled && syncCfg.syncRole === 'AGENT');
+        const agentTag = isAgentPendingMode
+            ? ((syncCfg.agentCode || 'AG').replace(/[^A-Z0-9_-]/gi, '').toUpperCase() || 'AG')
+            : (syncCfg.syncEnabled && syncCfg.syncRole === 'MASTER' ? 'MASTER' : null);
+
+        const SNCode = isAgentPendingMode
+            ? `PENDING-${agentTag}-${GlobalSerialNo}`
+            : ((inserted.SNCode && !inserted.SNCode.startsWith('TXN-')) ? inserted.SNCode : `SN-${GlobalSerialNo}`);
+        const ModuleCode = isAgentPendingMode
+            ? `PENDING-${prefix}-${agentTag}-${nextMod}`
+            : (inserted.ModuleCode || moduleCode);
+
+        // Ensure UniversalTxnRegistry has SNCode / ModuleCode / SyncStatus populated
         try {
-            await tQ(`
-                UPDATE UniversalTxnRegistry 
-                SET SNCode = @snCode 
-                WHERE GlobalSerialNo = @gsn AND (SNCode IS NULL OR SNCode = '' OR SNCode LIKE 'TXN-%')
-            `, { snCode: SNCode, gsn: GlobalSerialNo });
+            if (isAgentPendingMode) {
+                await tQ(`
+                    UPDATE UniversalTxnRegistry 
+                    SET SNCode = @snCode, ModuleCode = @modCode, SyncStatus = 'PENDING_SN', AgentCode = @agentTag
+                    WHERE GlobalSerialNo = @gsn
+                `, { snCode: SNCode, modCode: ModuleCode, agentTag, gsn: GlobalSerialNo });
+            } else {
+                await tQ(`
+                    UPDATE UniversalTxnRegistry 
+                    SET SNCode = @snCode${agentTag ? ', AgentCode = @agentTag' : ''}
+                    WHERE GlobalSerialNo = @gsn AND (SNCode IS NULL OR SNCode = '' OR SNCode LIKE 'TXN-%')
+                `, { snCode: SNCode, agentTag, gsn: GlobalSerialNo });
+            }
         } catch (_) { }
 
         // Update source table (if dedicated table configured or dynamic ServiceRecords)
@@ -117,14 +136,18 @@ async function registerGlobalTransaction({ sourceModule, recordId, entityName, a
                 const serialCol = (targetTable === 'ServiceRecords') ? 'DocCode = @ModuleCode, ModuleCodeSerial = @ModuleCode' : 'ModuleCode = @ModuleCode';
                 const hasSerialNo = (targetTable === 'UCLUpdates');
                 const extraSerialNo = hasSerialNo ? ', SerialNo = @SNCode' : '';
+                const extraSyncCols = isAgentPendingMode
+                    ? `, SyncStatus = 'PENDING_SN', AgentCode = @agentTag`
+                    : (agentTag ? `, AgentCode = COALESCE(AgentCode, @agentTag)` : '');
                 await tQ(`
                     UPDATE ${targetTable} 
-                    SET GlobalSerialNo = @GlobalSerialNo, SNCode = @SNCode, ${serialCol}${extraSerialNo}
+                    SET GlobalSerialNo = @GlobalSerialNo, SNCode = @SNCode, ${serialCol}${extraSerialNo}${extraSyncCols}
                     WHERE ${pkCol} = @recordId
                 `, {
                     GlobalSerialNo,
                     SNCode,
                     ModuleCode,
+                    agentTag,
                     recordId
                 });
             } catch (updErr) {

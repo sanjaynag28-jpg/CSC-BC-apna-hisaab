@@ -2,122 +2,368 @@
 <html lang="hi">
 <head>
   <meta charset="UTF-8">
-  <title>Cash Management BC - Extension Settings</title>
+  <title>Cash Management &amp; CSP Automation — Control Center</title>
   <style>
+    :root {
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --blue: #2563eb;
+      --purple: #7c3aed;
+      --green: #16a34a;
+      --red: #dc2626;
+    }
+    * { box-sizing: border-box; }
     body {
-      font-family: 'Segoe UI', system-ui, sans-serif;
-      background: #0f172a;
-      color: #f8fafc;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
       margin: 0;
-      padding: 40px 20px;
-      display: flex;
-      justify-content: center;
+      padding: 28px 18px 60px;
     }
-    .card {
-      background: #1e293b;
-      border: 1px solid rgba(255, 255, 255, 0.1);
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    .topbar {
+      background: linear-gradient(135deg, #1e293b 0%, #2563eb 55%, #7c3aed 100%);
+      color: #ffffff;
       border-radius: 16px;
-      width: 100%;
-      max-width: 520px;
-      padding: 30px;
-      box-shadow: 0 20px 40px rgba(0,0,0,0.4);
-    }
-    h2 {
-      margin: 0 0 8px 0;
-      font-size: 20px;
-      color: #34d399;
+      padding: 20px 24px;
       display: flex;
       align-items: center;
-      gap: 10px;
-    }
-    p {
-      color: #94a3b8;
-      font-size: 13px;
-      line-height: 1.5;
-      margin: 0 0 24px 0;
-    }
-    .form-group {
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 14px;
+      box-shadow: 0 12px 30px rgba(37, 99, 235, 0.22);
       margin-bottom: 20px;
     }
-    label {
+    .topbar h1 {
+      margin: 0 0 4px;
+      font-size: 20px;
+      font-weight: 800;
+    }
+    .topbar p {
+      margin: 0;
+      font-size: 13px;
+      color: rgba(255, 255, 255, 0.85);
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.18);
+      border: 1px solid rgba(255, 255, 255, 0.35);
+    }
+    .pill.online { background: #16a34a; border-color: #86efac; }
+    .pill.offline { background: #dc2626; border-color: #fca5a5; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 780px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+    }
+    .card.full { grid-column: 1 / -1; }
+    .card h2 {
+      margin: 0 0 14px;
+      font-size: 15.5px;
+      font-weight: 800;
+      color: #1e293b;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    .fg { margin-bottom: 14px; }
+    .fg:last-child { margin-bottom: 0; }
+    .fg label.lbl {
       display: block;
       font-size: 12px;
       font-weight: 700;
+      color: #475569;
+      margin-bottom: 5px;
       text-transform: uppercase;
-      color: #94a3b8;
-      margin-bottom: 6px;
+      letter-spacing: 0.03em;
     }
-    input {
+    input[type="text"], input[type="password"], select {
       width: 100%;
-      box-sizing: border-box;
-      background: #0f172a;
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      border-radius: 8px;
-      padding: 12px;
-      color: white;
-      font-size: 14px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      border: 1.5px solid #cbd5e1;
+      background: #f8fafc;
+      color: var(--text);
+      font-size: 13.5px;
+      font-weight: 600;
       outline: none;
     }
-    input:focus {
-      border-color: #10b981;
-      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+    input[type="text"]:focus, input[type="password"]:focus, select:focus {
+      border-color: var(--blue);
+      background: #ffffff;
     }
     .hint {
-      font-size: 11px;
-      color: #64748b;
+      font-size: 11.5px;
+      color: var(--muted);
       margin-top: 4px;
+      line-height: 1.4;
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      margin-bottom: 10px;
+    }
+    .toggle-row:last-child { margin-bottom: 0; }
+    .toggle-title { font-size: 13.5px; font-weight: 700; color: #0f172a; }
+    .toggle-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+    input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--blue);
+      cursor: pointer;
+      flex-shrink: 0;
     }
     .btn {
-      background: linear-gradient(135deg, #10b981, #059669);
-      color: white;
       border: none;
-      border-radius: 8px;
-      padding: 12px 20px;
-      font-size: 14px;
+      border-radius: 9px;
+      padding: 9px 15px;
+      font-size: 13px;
       font-weight: 700;
       cursor: pointer;
-      width: 100%;
-      box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
     }
-    .btn:hover {
-      opacity: 0.95;
+    .btn-white { background: rgba(255,255,255,0.2); color: #fff; border: 1px solid rgba(255,255,255,0.35); }
+    .btn-white:hover { background: rgba(255,255,255,0.3); }
+    .btn-primary { background: linear-gradient(135deg, #2563eb, #7c3aed); color: #fff; }
+    .btn-green { background: #16a34a; color: #fff; }
+    .btn-red { background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; }
+    .btn-gray { background: #e2e8f0; color: #1e293b; }
+    .mem-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 640px) {
+      .mem-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    .mem-box {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 9px;
+      padding: 9px 11px;
+    }
+    .mem-box span { display: block; font-size: 10.5px; font-weight: 700; color: #64748b; text-transform: uppercase; }
+    .mem-box strong { display: block; font-size: 13.5px; color: #0f172a; margin-top: 2px; word-break: break-all; }
+    .sc-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 8px;
+    }
+    .sc-item {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12.5px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .kbd {
+      background: #1e293b;
+      color: #fff;
+      font-family: monospace;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+    }
+    .save-bar {
+      margin-top: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 18px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
     }
     .status-msg {
-      display: none;
-      padding: 10px;
-      border-radius: 8px;
       font-size: 13px;
-      margin-top: 16px;
-      text-align: center;
-    }
-    .status-success {
-      background: rgba(16, 185, 129, 0.15);
-      border: 1px solid #10b981;
-      color: #34d399;
+      font-weight: 700;
+      color: #15803d;
+      display: none;
     }
   </style>
 </head>
 <body>
-  <div class="card">
-    <h2>💰 Cash Management Extension Settings</h2>
-    <p>Apni dukan ke remote access ke liye Central Server URL aur apna Shop API Token darz karein.</p>
-
-    <div class="form-group">
-      <label>Central Server URL (सर्वर पता)</label>
-      <input type="text" id="serverUrl" placeholder="http://localhost:4000 ya http://localhost:3000">
-      <div class="hint">Local PC ke liye <code>http://localhost:4000</code> chhod dein (agar Port 3000 chalana ho to 3000 daalein). Remote dukaan ke liye diya gaya link paste karein.</div>
+  <div class="wrap">
+    <div class="topbar">
+      <div>
+        <h1>⚙️ Cash Management &amp; CSP Automation — Control Center</h1>
+        <p>Yahan se CRM Server, DigiPay Auto-Fill, Shortcuts, Fallback Mobile aur Debug Logs sab manage karein.</p>
+      </div>
+      <div class="top-actions">
+        <span class="pill" id="serverPill">🟡 Checking Server...</span>
+        <button type="button" class="btn btn-white" id="testConnBtn">🔄 Test Server</button>
+        <button type="button" class="btn btn-white" id="openCrmBtn">🌐 Open CRM</button>
+      </div>
     </div>
 
-    <div class="form-group">
-      <label>Shop API Token (दुकान टोकन)</label>
-      <input type="text" id="apiToken" placeholder="e.g. tok_xxxxxxxxxxxxxxxx">
-      <div class="hint">Sanjay ke system se aapko mila hua 32-akshar ka API token yahan daalein taaki auto-capture entry aapki hi dukan me darz ho.</div>
+    <div class="grid">
+      <div class="card">
+        <h2>🌐 Local CRM Server &amp; Grabber</h2>
+        <div class="fg">
+          <label class="lbl" for="serverUrl">CRM Server URL</label>
+          <input type="text" id="serverUrl" placeholder="http://localhost:4000" />
+          <div class="hint">Local PC ke liye <code>http://localhost:4000</code> rakhein. LAN/other PC ke liye host IP daalein.</div>
+        </div>
+        <div class="fg">
+          <label class="lbl" for="apiToken">Shop API Token (Optional)</label>
+          <input type="password" id="apiToken" placeholder="Settings -> Extension Token se copy karein" />
+          <div class="hint">Single-PC auto-login me khali chhod sakte hain.</div>
+        </div>
+        <div class="fg">
+          <label class="lbl" for="grabberMode">Transaction Grabber Mode (Alt+C)</label>
+          <select id="grabberMode">
+            <option value="project_tab">Open in Cash Management Tab (Tarika B)</option>
+            <option value="in_page">In-Page Mirror Overlay (Tarika C)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>⚡ DigiPay CSP Auto-Fill Controls</h2>
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-title">Auto-Fill Mode (Automatic vs Manual)</div>
+            <div class="toggle-sub">ON rakhne par tab switch par form apne aap bhar jayega</div>
+          </div>
+          <input type="checkbox" id="cspExtEnabled" />
+        </div>
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-title">Auto-Close Login / Device Popups</div>
+            <div class="toggle-sub">DigiPay login ke baad aane wale extra popups band karein</div>
+          </div>
+          <input type="checkbox" id="cspAutoSkipPopups" />
+        </div>
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-title">Keyboard 'Q' Shortcut (CRM Search)</div>
+            <div class="toggle-sub">Keyboard par Q dabane se CRM Customer Search khule/band ho</div>
+          </div>
+          <input type="checkbox" id="cspQShortcut" />
+        </div>
+        <div class="fg" style="margin-top: 12px;">
+          <label class="lbl" for="cspPanelMode">CSP Bar Layout</label>
+          <select id="cspPanelMode">
+            <option value="bar">Bottom Floating Bar (Compact)</option>
+            <option value="panel">Draggable Box Panel</option>
+          </select>
+        </div>
+        <div class="fg">
+          <label class="lbl" for="cspAutoSaveDelay">Auto-Save Delay (Form Typing)</label>
+          <select id="cspAutoSaveDelay">
+            <option value="0">Band (Sirf 'याद रखें' button se)</option>
+            <option value="1000">1 Second</option>
+            <option value="2000">2 Seconds (Default)</option>
+            <option value="3000">3 Seconds</option>
+            <option value="4000">4 Seconds</option>
+          </select>
+        </div>
+        <div class="fg">
+          <label class="lbl" for="cspFontSize">CSP Bar Font Size: <span id="cspFontVal">14px</span></label>
+          <input type="range" id="cspFontSize" min="12" max="19" step="1" style="width:100%;" />
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>📱 Fallback Mobile &amp; Keyboard Shortcuts</h2>
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-title">Missing Mobile par Default Number Fill Karein</div>
+            <div class="toggle-sub">Sirf DigiPay form me fill hoga (CRM database me save nahi hoga)</div>
+          </div>
+          <input type="checkbox" id="cspFallbackEnabled" />
+        </div>
+        <div class="fg" style="margin-top: 10px;">
+          <label class="lbl" for="cspFallbackMobile">Fallback Mobile Number (10 Digits)</label>
+          <input type="text" id="cspFallbackMobile" maxlength="10" placeholder="9400000000" />
+        </div>
+        <div class="fg" style="margin-top: 14px;">
+          <label class="lbl">Keyboard Shortcuts</label>
+          <div class="sc-list">
+            <div class="sc-item"><span>CRM Search Popup</span><span class="kbd">Q</span></div>
+            <div class="sc-item"><span>Balance Enquiry</span><span class="kbd">Alt + 1</span></div>
+            <div class="sc-item"><span>Cash Withdrawal</span><span class="kbd">Alt + 2</span></div>
+            <div class="sc-item"><span>Grab Transaction</span><span class="kbd">Alt + C</span></div>
+            <div class="sc-item"><span>In-Page Overlay</span><span class="kbd">Alt+Shift+C</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>👤 Current Customer Memory &amp; Logs</h2>
+        <div class="mem-grid">
+          <div class="mem-box"><span>Mobile</span><strong id="memMob">-</strong></div>
+          <div class="mem-box"><span>Aadhaar</span><strong id="memAad">-</strong></div>
+          <div class="mem-box"><span>Bank Mode</span><strong id="memMode">-</strong></div>
+          <div class="mem-box"><span>Bank Name</span><strong id="memBank">-</strong></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
+          <button type="button" class="btn btn-gray" id="refreshMemBtn">🔄 Refresh Memory</button>
+          <button type="button" class="btn btn-red" id="clearMemBtn">🗑️ Clear Customer Memory</button>
+        </div>
+
+        <label class="lbl" style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;text-transform:uppercase;">🛠️ Debug Logs (<span id="logCount">0</span>)</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-gray" id="copyLogsBtn">📋 Copy Logs</button>
+          <button type="button" class="btn btn-red" id="clearLogsBtn">🗑️ Clear Logs</button>
+          <button type="button" class="btn btn-red" id="resetAllBtn">⚠️ Reset All Settings</button>
+        </div>
+      </div>
     </div>
 
-    <button class="btn" id="saveBtn">Settings Save Karein</button>
-
-    <div class="status-msg status-success" id="statusMsg">
-      ✅ Settings kamyabi se save ho gayi!
+    <div class="save-bar">
+      <div class="status-msg" id="statusMsg">✅ Saari settings save ho gayi hain!</div>
+      <div style="margin-left:auto;display:flex;gap:10px;">
+        <button type="button" class="btn btn-primary" id="saveBtn">💾 Save All Settings</button>
+      </div>
     </div>
   </div>
 

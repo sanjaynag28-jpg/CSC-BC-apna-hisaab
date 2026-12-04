@@ -336,6 +336,12 @@ function finalizeSeedData(db, hasExistingTables) {
 
         // 5. Starter CSC Services
         try {
+            const { ensureSyncSchema } = require('./syncSchema');
+            ensureSyncSchema(db);
+        } catch (syncErr) {
+            console.warn('⚠️ Sync schema setup skipped:', syncErr.message);
+        }
+        try {
             db.exec(`
                 CREATE TABLE IF NOT EXISTS "CSCServices" (
                     "ServiceID" INTEGER PRIMARY KEY AUTOINCREMENT,

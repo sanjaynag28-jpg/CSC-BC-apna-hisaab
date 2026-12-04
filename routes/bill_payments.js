@@ -512,28 +512,34 @@ router.post('/', async (req, res) => {
             return res.status(400).json({ success: false, error: accErr.message });
         }
 
-        const numBillAmount = parseFloat(BillAmount) || 0;
-        const numTotalBillAmount = parseFloat(req.body.TotalBillAmount) || numBillAmount;
+        const round2 = (n) => Math.round(n * 100) / 100;
+        const numBillAmount = Math.max(0, round2(parseFloat(BillAmount) || 0));
+        const rawTotalBill = req.body.TotalBillAmount;
+        const numTotalBillAmount = (rawTotalBill !== undefined && rawTotalBill !== null && rawTotalBill !== '' && Number.isFinite(parseFloat(rawTotalBill)))
+            ? Math.max(0, round2(parseFloat(rawTotalBill)))
+            : numBillAmount;
         const defaultCharge = calculateBillCustomerCharge(BillCategory, numBillAmount);
-        const numCustomerCharge = !isNaN(parseFloat(CustomerCharge)) ? parseFloat(CustomerCharge) : defaultCharge;
-        const numCommission = CommissionEarned !== undefined ? (parseFloat(CommissionEarned) || 0) : calculateCommission(BillCategory, numBillAmount);
+        const numCustomerCharge = !isNaN(parseFloat(CustomerCharge)) ? Math.max(0, round2(parseFloat(CustomerCharge))) : defaultCharge;
+        const numCommission = CommissionEarned !== undefined ? Math.max(0, round2(parseFloat(CommissionEarned) || 0)) : calculateCommission(BillCategory, numBillAmount);
         const numRecoveredPastDue = req.body.RecoveredPastDue !== undefined && !isNaN(parseFloat(req.body.RecoveredPastDue))
-            ? Math.max(0, parseFloat(req.body.RecoveredPastDue))
+            ? Math.max(0, round2(parseFloat(req.body.RecoveredPastDue)))
             : 0;
-        const numPayable = parseFloat((numBillAmount + numCustomerCharge + numRecoveredPastDue).toFixed(2));
+        const numPayable = round2(numBillAmount + numCustomerCharge + numRecoveredPastDue);
         let numTotalCollected = parseFloat(req.body.TotalCollected);
-        if (isNaN(numTotalCollected) || (numTotalCollected <= 0 && parseFloat(req.body.CustomerDue || 0) <= 0 && numPayable > 0)) {
-            numTotalCollected = parseFloat(req.body.CashReceived) || numPayable;
+        if (req.body.TotalCollected === undefined || req.body.TotalCollected === null || req.body.TotalCollected === '' || isNaN(numTotalCollected)) {
+            const cashRec = parseFloat(req.body.CashReceived);
+            numTotalCollected = Number.isFinite(cashRec) ? cashRec : numPayable;
         }
+        numTotalCollected = Math.max(0, round2(numTotalCollected));
         const numCustomerDue = req.body.CustomerDue !== undefined && !isNaN(parseFloat(req.body.CustomerDue))
-            ? parseFloat(req.body.CustomerDue)
-            : Math.max(0, parseFloat((numPayable - numTotalCollected).toFixed(2)));
-        const numNetProfit = parseFloat((numCustomerCharge + numCommission).toFixed(2));
+            ? Math.max(0, round2(parseFloat(req.body.CustomerDue)))
+            : Math.max(0, round2(numPayable - numTotalCollected));
+        const numNetProfit = round2(numCustomerCharge + numCommission);
         const numRemainingArrear = req.body.RemainingArrear !== undefined && !isNaN(parseFloat(req.body.RemainingArrear))
-            ? parseFloat(req.body.RemainingArrear)
-            : Math.max(0, parseFloat((numTotalBillAmount - numBillAmount).toFixed(2)));
+            ? Math.max(0, round2(parseFloat(req.body.RemainingArrear)))
+            : Math.max(0, round2(numTotalBillAmount - numBillAmount));
 
-        const resolvedStatus = numCustomerDue > 0 ? 'Partial' : (Status === 'Failed' ? 'Failed' : 'Success');
+        const resolvedStatus = Status === 'Failed' ? 'Failed' : (numCustomerDue > 0 ? 'Partial' : 'Success');
 
         // Auto-Register or resolve Customer in Customers table
         let resolvedCustomerId = null;
@@ -640,41 +646,43 @@ router.post('/', async (req, res) => {
                 throw new Error('Universal SN Registry me BillPay register nahi ho saka: ' + gErr.message);
             }
 
-            // 3. Dual-Entry Accounting via Rule 1 Single Helper (BILL_OUT + CASH_IN)
-            await writeBillPayLedger(tQuery, {
-                PaymentID: newPaymentId,
-                UserID: userId,
-                WalletAccountID: effWalletId,
-                CashAccountID: effCashId,
-                BillAmount: numBillAmount,
-                TotalCollected: numTotalCollected,
-                PaymentDate: payDate,
-                CustomerName: cleanCustName,
-                BillCategory,
-                ProviderName,
-                ConsumerNumber,
-                CustomerCharge: numCustomerCharge,
-                GlobalSerialNo: globalTxn?.globalSerialNo,
-                SNCode: globalTxn?.snCode,
-                ModuleCode: globalTxn?.moduleCode
-            }, 'CREATE');
-
-            // 4. Khatabook Ledger Integration (Idempotent: Gave + Got entries in Khata for complete audit passbook)
-            if (resolvedCustomerId) {
-                await syncBillPaymentToKhata(tQuery, {
-                    CustomerID: resolvedCustomerId,
+            if (resolvedStatus !== 'Failed') {
+                // 3. Dual-Entry Accounting via Rule 1 Single Helper (BILL_OUT + CASH_IN)
+                await writeBillPayLedger(tQuery, {
                     PaymentID: newPaymentId,
+                    UserID: userId,
+                    WalletAccountID: effWalletId,
+                    CashAccountID: effCashId,
+                    BillAmount: numBillAmount,
+                    TotalCollected: numTotalCollected,
+                    PaymentDate: payDate,
+                    CustomerName: cleanCustName,
                     BillCategory,
                     ProviderName,
                     ConsumerNumber,
-                    TotalPayable: numPayable,
-                    TotalCollected: numTotalCollected,
-                    EntryDate: payDate,
-                    EntryTime: payTime,
-                    PaymentMode: PaymentMode || 'Cash',
+                    CustomerCharge: numCustomerCharge,
+                    GlobalSerialNo: globalTxn?.globalSerialNo,
+                    SNCode: globalTxn?.snCode,
+                    ModuleCode: globalTxn?.moduleCode
+                }, 'CREATE');
+
+                // 4. Khatabook Ledger Integration (Idempotent: Gave + Got entries in Khata for complete audit passbook)
+                if (resolvedCustomerId) {
+                    await syncBillPaymentToKhata(tQuery, {
+                        CustomerID: resolvedCustomerId,
+                        PaymentID: newPaymentId,
+                        BillCategory,
+                        ProviderName,
+                        ConsumerNumber,
+                        TotalPayable: numPayable,
+                        TotalCollected: numTotalCollected,
+                        EntryDate: payDate,
+                        EntryTime: payTime,
+                        PaymentMode: PaymentMode || 'Cash',
                     UserID: userId,
                     TxnReference: TxnReference || bpRef
                 });
+            }
             }
         });
 
@@ -802,29 +810,39 @@ router.put('/:id', async (req, res) => {
             return res.status(400).json({ success: false, error: accErr.message });
         }
 
-        const numBillAmount = parseFloat(BillAmount) || 0;
-        const numTotalBillAmount = parseFloat(req.body.TotalBillAmount) || numBillAmount;
-        const defaultCharge = calculateBillCustomerCharge(BillCategory, numBillAmount);
-        const numCustomerCharge = !isNaN(parseFloat(CustomerCharge)) ? parseFloat(CustomerCharge) : defaultCharge;
-        const numCommission = CommissionEarned !== undefined ? (parseFloat(CommissionEarned) || 0) : calculateCommission(BillCategory, numBillAmount);
+        const round2 = (n) => Math.round(n * 100) / 100;
+        const numBillAmount = Math.max(0, round2(BillAmount !== undefined ? (parseFloat(BillAmount) || 0) : (parseFloat(oldBp.BillAmount) || 0)));
+        const rawTotalBill = req.body.TotalBillAmount;
+        const numTotalBillAmount = (rawTotalBill !== undefined && rawTotalBill !== null && rawTotalBill !== '' && Number.isFinite(parseFloat(rawTotalBill)))
+            ? Math.max(0, round2(parseFloat(rawTotalBill)))
+            : numBillAmount;
+        const defaultCharge = calculateBillCustomerCharge(BillCategory || oldBp.BillCategory, numBillAmount);
+        const numCustomerCharge = CustomerCharge !== undefined && !isNaN(parseFloat(CustomerCharge))
+            ? Math.max(0, round2(parseFloat(CustomerCharge)))
+            : (oldBp.CustomerCharge !== undefined && CustomerCharge === undefined ? Math.max(0, round2(parseFloat(oldBp.CustomerCharge) || 0)) : defaultCharge);
+        const numCommission = CommissionEarned !== undefined
+            ? Math.max(0, round2(parseFloat(CommissionEarned) || 0))
+            : (oldBp.CommissionEarned !== undefined ? Math.max(0, round2(parseFloat(oldBp.CommissionEarned) || 0)) : calculateCommission(BillCategory || oldBp.BillCategory, numBillAmount));
         const numRecoveredPastDue = req.body.RecoveredPastDue !== undefined && !isNaN(parseFloat(req.body.RecoveredPastDue))
-            ? Math.max(0, parseFloat(req.body.RecoveredPastDue))
+            ? Math.max(0, round2(parseFloat(req.body.RecoveredPastDue)))
             : 0;
-        const numPayable = parseFloat((numBillAmount + numCustomerCharge + numRecoveredPastDue).toFixed(2));
+        const numPayable = round2(numBillAmount + numCustomerCharge + numRecoveredPastDue);
 
         let numTotalCollected = parseFloat(req.body.TotalCollected);
-        if (isNaN(numTotalCollected) || (numTotalCollected <= 0 && parseFloat(req.body.CustomerDue || 0) <= 0 && numPayable > 0)) {
-            numTotalCollected = parseFloat(req.body.CashReceived) || numPayable;
+        if (req.body.TotalCollected === undefined || req.body.TotalCollected === null || req.body.TotalCollected === '' || isNaN(numTotalCollected)) {
+            const cashRec = parseFloat(req.body.CashReceived);
+            numTotalCollected = Number.isFinite(cashRec) ? cashRec : numPayable;
         }
+        numTotalCollected = Math.max(0, round2(numTotalCollected));
         const numCustomerDue = req.body.CustomerDue !== undefined && !isNaN(parseFloat(req.body.CustomerDue))
-            ? parseFloat(req.body.CustomerDue)
-            : Math.max(0, parseFloat((numPayable - numTotalCollected).toFixed(2)));
-        const numNetProfit = parseFloat((numCustomerCharge + numCommission).toFixed(2));
+            ? Math.max(0, round2(parseFloat(req.body.CustomerDue)))
+            : Math.max(0, round2(numPayable - numTotalCollected));
+        const numNetProfit = round2(numCustomerCharge + numCommission);
         const numRemainingArrear = req.body.RemainingArrear !== undefined && !isNaN(parseFloat(req.body.RemainingArrear))
-            ? parseFloat(req.body.RemainingArrear)
-            : Math.max(0, parseFloat((numTotalBillAmount - numBillAmount).toFixed(2)));
+            ? Math.max(0, round2(parseFloat(req.body.RemainingArrear)))
+            : Math.max(0, round2(numTotalBillAmount - numBillAmount));
 
-        const resolvedStatus = numCustomerDue > 0 ? 'Partial' : (Status === 'Failed' ? 'Failed' : 'Success');
+        const resolvedStatus = Status === 'Failed' ? 'Failed' : (numCustomerDue > 0 ? 'Partial' : 'Success');
 
         // Auto-Register or resolve Customer in Customers table
         let resolvedCustomerId = oldBp.CustomerID;
@@ -878,7 +896,7 @@ router.put('/:id', async (req, res) => {
                 GlobalSerialNo: oldBp.GlobalSerialNo,
                 SNCode: oldBp.SNCode,
                 ModuleCode: oldBp.ModuleCode
-            }, 'UPDATE', { oldWalletId, oldCashId });
+            }, resolvedStatus === 'Failed' ? 'DELETE' : 'UPDATE', { oldWalletId, oldCashId });
 
             // -------------------------------------------------------------
             // IMPACT 3: Customer Udhaar / Khatabook Recalculation (KhataEntries)
@@ -902,7 +920,7 @@ router.put('/:id', async (req, res) => {
                 await refreshCustomerBalance(tQuery, oldCustomerId);
             }
 
-            if (resolvedCustomerId) {
+            if (resolvedStatus !== 'Failed' && resolvedCustomerId) {
                 await syncBillPaymentToKhata(tQuery, {
                     CustomerID: resolvedCustomerId,
                     PaymentID: id,

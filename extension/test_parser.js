@@ -351,14 +351,21 @@ function parseAEPSReceiptText(rawText) {
         result.PortalName = 'PayNearby AEPS';
     }
 
-    // 14. Customer Charge & Commission defaults (aligned with extension/content.js AEPS slab)
-    if (result.Amount && result.Amount > 0) {
+    // 14. Customer Charge & Commission defaults (aligned with extension/content.js & public/app.js Digipay AEPS slab)
+    if (/^(Balance Enquiry|Mini Statement)$/i.test(result.ServiceType)) {
+        result.CustomerCharge = 0;
+        result.CommissionEarned = 0;
+    } else if (result.Amount && result.Amount > 0) {
         result.CustomerCharge = Math.ceil(result.Amount / 1000) * 10;
-        const hundreds = Math.floor(result.Amount / 100);
-        if (hundreds >= 1 && hundreds <= 100) {
-            result.CommissionEarned = Number((0.32 + (hundreds - 1) * 0.40).toFixed(2));
-        } else if (hundreds > 100) {
-            result.CommissionEarned = Number((0.32 + 99 * 0.40).toFixed(2));
+        if (/^(Cash Withdrawal|Cash Deposit|Aadhaar Pay)$/i.test(result.ServiceType)) {
+            if (result.Amount < 100) {
+                result.CommissionEarned = 0;
+            } else if (result.Amount >= 3000) {
+                result.CommissionEarned = 11.92;
+            } else {
+                const hundreds = Math.floor(result.Amount / 100);
+                result.CommissionEarned = Number((0.32 + (hundreds - 1) * 0.40).toFixed(2));
+            }
         } else {
             result.CommissionEarned = 0;
         }

@@ -732,4 +732,277 @@ chrome.commands.onCommand.addListener((command) => {
     );
 });
 
+// ============================================================================
+// 12. MERGED CSP AUTOMATION MODULE (DigiPay Web & DigiPay Lite + CRM Autofill)
+// ============================================================================
+async function cspFillAadhaarInMainWorld(tabId, digits) {
+    const results = await chrome.scripting.executeScript({
+        target: { tabId },
+        world: 'MAIN',
+        args: [String(digits || '')],
+        func: async (value) => {
+            const visible = (el) => {
+                if (!el || !(el.offsetWidth || el.offsetHeight || el.getClientRects().length)) return false;
+                const cs = getComputedStyle(el);
+                return cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity || '1') > 0.05;
+            };
+            const inputs = [...document.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])')].filter(visible);
+            const el = inputs.find(i => /aadhaar|aadhar|\bvid\b/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '') + ' ' + (i.name || '') + ' ' + (i.id || '')));
+            if (!el) return { ok: false, reason: 'notFound' };
+
+            const propsKey = Object.keys(el).find(k => k.startsWith('__reactProps$'));
+            const getProps = () => (propsKey ? el[propsKey] : null);
+            const rProps0 = getProps();
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+            const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+            const want = value.replace(/\D/g, '');
+            const reactValueLen = () => {
+                const p = getProps();
+                if (p && typeof p.value === 'string') return p.value.length;
+                return (el.value || '').length;
+            };
+
+            el.focus();
+            if (rProps0 && (typeof rProps0.onChange === 'function' || typeof rProps0.onBeforeInput === 'function' || typeof rProps0.onKeyDown === 'function')) {
+                for (let b = 0; b < 24; b++) {
+                    const curP = getProps();
+                    const curStr = (curP && typeof curP.value === 'string') ? curP.value : (el.value || '');
+                    if (!curStr) break;
+                    const nextStr = curStr.slice(0, -1);
+                    let bPrev = false;
+                    const mkB = (type, extra = {}) => ({
+                        target: el, currentTarget: el, type, bubbles: true, cancelable: true, defaultPrevented: false,
+                        preventDefault() { bPrev = true; this.defaultPrevented = true; },
+                        stopPropagation() {}, persist() {}, ...extra
+                    });
+                    try {
+                        curP?.onKeyDown?.(mkB('keydown', {
+                            key: 'Backspace', code: 'Backspace', keyCode: 8, which: 8, charCode: 0,
+                            ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+                            nativeEvent: { key: 'Backspace', code: 'Backspace', keyCode: 8, which: 8 }
+                        }));
+                    } catch (_) {}
+                    try {
+                        curP?.onBeforeInput?.(mkB('beforeinput', {
+                            data: null, inputType: 'deleteContentBackward',
+                            nativeEvent: { data: null, inputType: 'deleteContentBackward' }
+                        }));
+                    } catch (_) {}
+                    if (!bPrev) {
+                        if (setter) setter.call(el, nextStr); else el.value = nextStr;
+                        try { el._valueTracker?.setValue(curStr); } catch (_) {}
+                        try {
+                            curP?.onChange?.(mkB('change', { nativeEvent: { inputType: 'deleteContentBackward', data: null } }));
+                        } catch (_) {}
+                    }
+                    await sleep(10);
+                }
+                if (!want) {
+                    return { ok: true, method: 'cleared', reactLen: reactValueLen(), afterLen: (el.value || '').length };
+                }
+
+                for (let idx = 0; idx < want.length; idx++) {
+                    const ch = want[idx];
+                    const curProps = getProps();
+                    if (!curProps) break;
+                    const curVal = typeof curProps.value === 'string' ? curProps.value : (el.value || '');
+                    const keyCode = ch.charCodeAt(0);
+                    const code = `Digit${ch}`;
+                    let prevented = false;
+                    const mkEvt = (type, extra = {}) => ({
+                        target: el, currentTarget: el, type, bubbles: true, cancelable: true, defaultPrevented: false,
+                        preventDefault() { prevented = true; this.defaultPrevented = true; },
+                        stopPropagation() {}, persist() {}, ...extra
+                    });
+                    try {
+                        curProps.onKeyDown?.(mkEvt('keydown', {
+                            key: ch, code, keyCode, which: keyCode, charCode: keyCode,
+                            ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+                            nativeEvent: { key: ch, code, keyCode, which: keyCode }
+                        }));
+                    } catch (_) {}
+                    try {
+                        curProps.onBeforeInput?.(mkEvt('beforeinput', {
+                            data: ch, inputType: 'insertText',
+                            nativeEvent: { data: ch, inputType: 'insertText' }
+                        }));
+                    } catch (_) {}
+                    if (!prevented) {
+                        const nextVal = curVal + ch;
+                        if (setter) setter.call(el, nextVal); else el.value = nextVal;
+                        try { el._valueTracker?.setValue(curVal); } catch (_) {}
+                        try {
+                            curProps.onChange?.(mkEvt('change', { nativeEvent: { inputType: 'insertText', data: ch } }));
+                        } catch (_) {}
+                    }
+                    await sleep(20);
+                }
+                await sleep(50);
+                if (reactValueLen() >= want.length) {
+                    return { ok: true, method: 'reactFreshProps', reactLen: reactValueLen(), afterLen: (el.value || '').length };
+                }
+            }
+
+            if (setter) setter.call(el, ''); else el.value = '';
+            try { el._valueTracker?.setValue('x'); } catch (_) {}
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            await sleep(30);
+            for (const ch of want) {
+                const keyCode = ch.charCodeAt(0);
+                const keyOpts = { bubbles: true, cancelable: true, key: ch, code: `Digit${ch}`, keyCode, which: keyCode };
+                const kdOk = el.dispatchEvent(new KeyboardEvent('keydown', keyOpts));
+                if (kdOk) {
+                    const prev = el.value || '';
+                    const nextVal = prev + ch;
+                    const biOk = el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, data: ch, inputType: 'insertText' }));
+                    if (biOk) {
+                        if (setter) setter.call(el, nextVal); else el.value = nextVal;
+                        try { el._valueTracker?.setValue(prev); } catch (_) {}
+                        el.dispatchEvent(new InputEvent('input', { bubbles: true, data: ch, inputType: 'insertText' }));
+                    }
+                }
+                el.dispatchEvent(new KeyboardEvent('keyup', keyOpts));
+                await sleep(15);
+            }
+            return { ok: reactValueLen() >= want.length, method: 'mainDom', reactLen: reactValueLen(), afterLen: (el.value || '').length };
+        }
+    }).catch(err => [{ result: { ok: false, reason: String(err?.message || err) } }]);
+    return results?.[0]?.result || { ok: false, reason: 'noResult' };
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    const handled = [
+        'CSP_SESSION_SAVE', 'CSP_SESSION_GET', 'CSP_SESSION_CLEAR',
+        'CSP_LOG_PUSH', 'CSP_LOG_EXPORT_NOW', 'CSP_LOG_CLEAR',
+        'CSP_LICENSE_GET', 'CSP_LICENSE_SET_KEY', 'CSP_LICENSE_CHECK_NOW', 'CSP_LICENSE_CLEAR_KEY', 'CSP_LICENSE_SET_CSCID',
+        'CSP_FILL_AADHAAR_MAIN', 'CRM_SEARCH_CUSTOMER'
+    ];
+    if (!handled.includes(msg?.type)) return false;
+
+    (async () => {
+        if (msg.type === 'CSP_SESSION_SAVE') {
+            await chrome.storage.session.set({ cspCustomerSession: msg.data || {} });
+            sendResponse({ ok: true });
+        } else if (msg.type === 'CSP_SESSION_GET') {
+            const r = await chrome.storage.session.get('cspCustomerSession');
+            sendResponse({ ok: true, data: r.cspCustomerSession || null });
+        } else if (msg.type === 'CSP_SESSION_CLEAR') {
+            await chrome.storage.session.remove('cspCustomerSession');
+            sendResponse({ ok: true });
+        } else if (msg.type === 'CSP_LOG_PUSH') {
+            const entries = Array.isArray(msg.data?.entries) ? msg.data.entries : [];
+            if (entries.length) {
+                const { cspDebugLogs } = await chrome.storage.local.get('cspDebugLogs');
+                const list = Array.isArray(cspDebugLogs) ? cspDebugLogs : [];
+                list.push(...entries);
+                if (list.length > 500) list.splice(0, list.length - 500);
+                await chrome.storage.local.set({ cspDebugLogs: list });
+            }
+            sendResponse({ ok: true });
+        } else if (msg.type === 'CSP_LOG_EXPORT_NOW') {
+            sendResponse({ ok: true });
+        } else if (msg.type === 'CSP_LOG_CLEAR') {
+            await chrome.storage.local.remove('cspDebugLogs');
+            sendResponse({ ok: true });
+        } else if (
+            msg.type === 'CSP_LICENSE_GET' || msg.type === 'CSP_LICENSE_SET_KEY' ||
+            msg.type === 'CSP_LICENSE_CHECK_NOW' || msg.type === 'CSP_LICENSE_CLEAR_KEY' ||
+            msg.type === 'CSP_LICENSE_SET_CSCID'
+        ) {
+            const cfg = await chrome.storage.local.get(['cm_server_url', 'cm_api_token', 'cspLicenseStatus']);
+            const bases = [];
+            if (cfg?.cm_server_url) bases.push(String(cfg.cm_server_url).replace(/\/+$/, ''));
+            for (const h of API_SERVERS) {
+                if (!bases.includes(h)) bases.push(h);
+            }
+            const headers = { Accept: 'application/json' };
+            if (cfg?.cm_api_token) headers['X-Api-Token'] = cfg.cm_api_token;
+
+            let syncedStatus = null;
+            for (const base of bases) {
+                try {
+                    const resp = await fetch(`${base}/api/license/status`, { method: 'GET', headers, cache: 'no-store' });
+                    if (!resp.ok) continue;
+                    const json = await resp.json();
+                    if (json && json.success && json.license) {
+                        const lic = json.license;
+                        const allowed = !lic.isExpired && lic.isLicensed !== false;
+                        const daysTxt = typeof lic.daysRemaining === 'number' ? ` (${lic.daysRemaining} din bache)` : '';
+                        syncedStatus = {
+                            allowed,
+                            configured: true,
+                            reason: allowed ? 'project_license_active' : 'project_license_expired',
+                            name: lic.ownerName || lic.shopName || 'Cash Management',
+                            key: lic.licenseKey || 'PROJECT',
+                            plan: lic.plan || 'Project License',
+                            expires: lic.expiryDate ? `${lic.expiryDate}${daysTxt}` : (allowed ? 'Active' : 'Expired'),
+                            daysRemaining: lic.daysRemaining,
+                            message: allowed
+                                ? `✅ Project License Active (${lic.expiryDate || ''}${daysTxt})`
+                                : '⛔ Project License Expire ho gaya hai! Local CRM me renew karein.',
+                            checkedAt: Date.now()
+                        };
+                        await chrome.storage.local.set({ cspLicenseStatus: syncedStatus });
+                        break;
+                    }
+                } catch (_) { }
+            }
+
+            if (!syncedStatus) {
+                const cached = cfg?.cspLicenseStatus;
+                syncedStatus = (cached && typeof cached === 'object')
+                    ? cached
+                    : {
+                        allowed: true,
+                        configured: true,
+                        reason: 'project_offline_grace',
+                        name: 'Cash Management (Offline Grace)',
+                        plan: 'Project Linked',
+                        expires: 'Server Offline'
+                    };
+            }
+            sendResponse({ ok: true, status: syncedStatus });
+        } else if (msg.type === 'CSP_FILL_AADHAAR_MAIN') {
+            const tabId = sender?.tab?.id;
+            if (!tabId) return sendResponse({ ok: false, reason: 'noTab' });
+            const res = await cspFillAadhaarInMainWorld(tabId, msg.data?.digits || '');
+            sendResponse(res);
+        } else if (msg.type === 'CRM_SEARCH_CUSTOMER') {
+            const q = String(msg.data?.query || '').trim();
+            const cfg = await chrome.storage.local.get(['cm_server_url', 'cm_api_token']);
+            const bases = [];
+            if (cfg?.cm_server_url) bases.push(String(cfg.cm_server_url).replace(/\/+$/, ''));
+            for (const h of API_SERVERS) {
+                if (!bases.includes(h)) bases.push(h);
+            }
+            const headers = { Accept: 'application/json' };
+            if (cfg?.cm_api_token) headers['X-Api-Token'] = cfg.cm_api_token;
+
+            let lastErr = 'Local CRM server (http://localhost:4000) se connect nahi ho saka';
+            for (const base of bases) {
+                try {
+                    const url = `${base}/api/customers/autofill-search?q=${encodeURIComponent(q)}&limit=15`;
+                    const resp = await fetch(url, { method: 'GET', headers, cache: 'no-store' });
+                    if (resp.status === 401 || resp.status === 403) {
+                        return sendResponse({
+                            ok: false,
+                            needLogin: true,
+                            error: 'Local CRM me login karein ya Options me API Token set karein.'
+                        });
+                    }
+                    const json = await resp.json();
+                    if (json && json.success) {
+                        return sendResponse({ ok: true, data: json.data || [] });
+                    }
+                    lastErr = json?.error || `HTTP ${resp.status}`;
+                } catch (e) {
+                    lastErr = String(e?.message || e);
+                }
+            }
+            sendResponse({ ok: false, error: lastErr });
+        }
+    })().catch(err => sendResponse({ ok: false, error: String(err?.message || err) }));
+    return true;
+});
+
 

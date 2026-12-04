@@ -87,8 +87,7 @@ process.on('uncaughtException', (err) => {
         });
     } catch (_) { }
     // SSE clients ko close karo
-    try { for (const c of sseClients) { try { c.end(); } catch (_) {} } } catch (_) {}
-    sseClients.clear();
+    try { for (const c of sseClients) { try { c.end(); } catch (_) {} } sseClients.clear(); } catch (_) {}
     setTimeout(() => process.exit(1), 1000);
 });
 
@@ -1066,6 +1065,12 @@ async function mountDeferredRoutesAndFinalize() {
     app.use('/api/recurring', require('./routes/recurring'));
     app.use('/api/settings', require('./routes/settings'));
     app.use('/api/history', require('./routes/history'));
+    app.use('/api/sync', require('./routes/sync'));
+    try {
+        require('./utils/lanSync').startLanSyncBackgroundLoop();
+    } catch (syncStartErr) {
+        console.warn('⚠️ LAN Sync background loop skipped:', syncStartErr.message);
+    }
     startupProgressPct = 94;
     startupDetail = 'OCR, Utility Bill aur Settings active ho rahe hain...';
     writeStartupStatus({ pct: 94, step: 5, stage: 'routes', title: 'Services Activate Ho Rahi Hain...', detail: startupDetail, port: PORT, version: getAppVersion() });
@@ -1078,11 +1083,11 @@ async function mountDeferredRoutesAndFinalize() {
             const userId = req.user.UserID;
             const sql = `
                 SELECT 
-                    (SELECT COUNT(*) FROM Transactions WHERE UserID = @userId) AS transactions,
+                    (SELECT COUNT(*) FROM Transactions WHERE UserID = @userId AND IsDeleted = 0) AS transactions,
                     (SELECT COUNT(*) FROM Accounts WHERE IsActive = 1 AND UserID = @userId) AS accounts,
                     (SELECT COUNT(*) FROM Parties WHERE UserID = @userId) AS parties,
                     (SELECT COUNT(*) FROM Customers WHERE IsActive = 1 AND UserID = @userId) AS customers,
-                    (SELECT COUNT(*) FROM Invoices WHERE UserID = @userId) AS invoices,
+                    (SELECT COUNT(*) FROM Invoices WHERE UserID = @userId AND Status != 'Cancelled') AS invoices,
                     (SELECT COUNT(*) FROM KhataEntries WHERE UserID = @userId) AS khatabook,
                     (SELECT COUNT(*) FROM Documents WHERE UserID = @userId) AS documents,
                     (SELECT COUNT(*) FROM CSCApplications WHERE IsActive = 1 AND UserID = @userId) AS csc,

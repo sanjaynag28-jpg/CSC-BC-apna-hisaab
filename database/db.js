@@ -494,7 +494,7 @@ async function handleStoredProcedure(execSql, rawParams) {
         `).get({ id: accId });
         const bcPortal = Number(bcPortalRow?.NetBCPortal || 0);
 
-        const currentBal = opening + ledger + bcCash + bcPortal;
+        const currentBal = Math.round((opening + ledger + bcCash + bcPortal) * 100) / 100;
         d.prepare("UPDATE Accounts SET CurrentBalance = @bal, UpdatedAt = datetime('now', 'localtime') WHERE AccountID = @id").run({ bal: currentBal, id: accId });
         return { recordset: [{ CurrentBalance: currentBal }], rowsAffected: [1] };
     }
@@ -519,7 +519,7 @@ async function handleStoredProcedure(execSql, rawParams) {
 
         const totalGave = Number(balRow?.TotalGave || 0);
         const totalGot = Number(balRow?.TotalGot || 0);
-        const bal = hasOpening ? (totalGave - totalGot) : (opening + totalGave - totalGot);
+        const bal = Math.round((hasOpening ? (totalGave - totalGot) : (opening + totalGave - totalGot)) * 100) / 100;
         const balType = bal > 0 ? 'ToReceive' : (bal < 0 ? 'ToPay' : 'Settled');
 
         const custCols = d.prepare('PRAGMA table_info(Customers)').all().map(c => c.name);

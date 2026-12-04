@@ -3416,6 +3416,7 @@ function showPage(page, navEl) {
         billpayments: loadBillPaymentsPage,
         ucl: loadUCLPage,
         pac: loadPACPage,
+        tolls: typeof loadTollsPage === 'function' ? loadTollsPage : (() => {}),
         history: loadHistoryPage,
         settings: loadSettingsPage
     };
@@ -3426,6 +3427,7 @@ function showPage(page, navEl) {
         billpayments: 'Bill & EMI Payments Load Ho Rahi Hain...',
         ucl: 'Aadhaar UCL Update Service Load Ho Rahi Hai...',
         pac: 'PAC Code Management Load Ho Raha Hai...',
+        tolls: 'Tolls Suite Load Ho Rahi Hai...',
         transactions: 'Transactions & Rokad Bahi Load Ho Rahi Hai...',
         reports: 'Reports & Analytics Load Ho Rahi Hain...',
         daybook: 'Day Book Load Ho Rahi Hai...',
@@ -14177,15 +14179,14 @@ function calculateInvoiceTotals() {
         if (cell) cell.textContent = formatMoney(total);
     });
 
-    const discount = Math.max(0, parseFloat(document.getElementById('invDiscountInput')?.value) || 0);
-    const taxable = Math.max(0, subTotal - discount);
+    const discount = Math.round(Math.min(subTotal, Math.max(0, parseFloat(document.getElementById('invDiscountInput')?.value) || 0)) * 100) / 100;
+    const taxable = Math.round(Math.max(0, subTotal - discount) * 100) / 100;
     const taxPct = Math.max(0, parseFloat(document.getElementById('invTaxInput')?.value) || 0);
     const taxAmt = parseFloat(((taxable * taxPct) / 100).toFixed(2));
     const grandTotal = parseFloat((taxable + taxAmt).toFixed(2));
 
     const paidInput = document.getElementById('invPaidInput');
-    let paid = parseFloat(paidInput?.value);
-    if (isNaN(paid)) paid = 0;
+    let paid = Math.max(0, parseFloat(paidInput?.value) || 0);
 
     const balanceDue = Math.max(0, parseFloat((grandTotal - paid).toFixed(2)));
 
@@ -14240,8 +14241,8 @@ async function saveInvoice() {
     const accId = document.getElementById('invAccountSelect')?.value || null;
     const notes = document.getElementById('invNotesInput').value.trim();
 
-    const subTotal = invoiceItemsList.reduce((sum, item) => sum + ((parseFloat(item.Quantity) || 0) * (parseFloat(item.UnitPrice) || 0)), 0);
-    const taxable = Math.max(0, subTotal - discount);
+    const subTotal = Math.round(invoiceItemsList.reduce((sum, item) => sum + parseFloat((((parseFloat(item.Quantity) || 0) * (parseFloat(item.UnitPrice) || 0))).toFixed(2)), 0) * 100) / 100;
+    const taxable = Math.round(Math.max(0, subTotal - Math.min(subTotal, discount)) * 100) / 100;
     const taxAmt = parseFloat(((taxable * taxPct) / 100).toFixed(2));
     const grandTotal = parseFloat((taxable + taxAmt).toFixed(2));
     const dueAmt = Math.max(0, grandTotal - paid);
@@ -18389,6 +18390,8 @@ function switchSettingsTab(tabKey) {
         }
     } else if (tabKey === 'extension') {
         try { if (typeof lucide !== 'undefined') lucide.createIcons(); } catch (e) { }
+    } else if (tabKey === 'sync') {
+        if (typeof loadLanSyncSettings === 'function') loadLanSyncSettings();
     } else if (tabKey === 'tenants') {
         if (typeof loadTenantShops === 'function') loadTenantShops();
     } else if (tabKey === 'errors') {
@@ -20859,20 +20862,24 @@ function onCSCServiceTypeChange() {
 }
 
 function calculateCSCFees(fromTotal = false) {
-    const gFee = parseFloat(document.getElementById('cscGovtFee').value) || 0;
-    const opFee = parseFloat(document.getElementById('cscOperatorFee').value) || 0;
+    const gFee = Math.max(0, Math.round((parseFloat(document.getElementById('cscGovtFee').value) || 0) * 100) / 100);
+    const opEl = document.getElementById('cscOperatorFee');
+    let opFee = Math.max(0, Math.round((parseFloat(opEl.value) || 0) * 100) / 100);
     const totalEl = document.getElementById('cscTotalFee');
     const paidEl = document.getElementById('cscPaidAmount');
     const dueEl = document.getElementById('cscDueAmountDisplay');
 
-    let total = parseFloat(totalEl.value) || 0;
+    let total = Math.max(0, Math.round((parseFloat(totalEl.value) || 0) * 100) / 100);
     if (!fromTotal) {
-        total = gFee + opFee;
+        total = Math.round((gFee + opFee) * 100) / 100;
         totalEl.value = total;
+    } else if (total >= gFee) {
+        opFee = Math.round((total - gFee) * 100) / 100;
+        if (opEl) opEl.value = opFee;
     }
 
-    const paid = parseFloat(paidEl.value) || 0;
-    const due = Math.max(0, total - paid);
+    const paid = Math.max(0, Math.round((parseFloat(paidEl.value) || 0) * 100) / 100);
+    const due = Math.max(0, parseFloat((total - paid).toFixed(2)));
 
     if (dueEl) {
         dueEl.textContent = `₹${due.toLocaleString('en-IN')}`;
@@ -22934,7 +22941,7 @@ function calculateBPProfitInModal() {
     }
 
     const currentComm = parseFloat(commInput?.value) || 0;
-    const netProfit = charge + currentComm;
+    const netProfit = Math.round((charge + currentComm) * 100) / 100;
 
     const dispTotal = document.getElementById('bpModalDisplayTotal');
     const dispProfit = document.getElementById('bpModalDisplayProfit');
@@ -22969,7 +22976,12 @@ function renderUniversalDueAlert(custOrId, containerId, moduleType = 'GEN') {
         return;
     }
 
-    const due = parseFloat(cust.CurrentBalance || 0);
+    let rawBal = cust.CurrentBalance;
+    if ((rawBal === undefined || rawBal === null) && cust.CustomerID && typeof allCustomersData !== 'undefined' && Array.isArray(allCustomersData)) {
+        const cached = allCustomersData.find(x => x.CustomerID === parseInt(cust.CustomerID, 10));
+        if (cached && cached.CurrentBalance !== undefined) rawBal = cached.CurrentBalance;
+    }
+    const due = parseFloat(rawBal || 0);
     if (due <= 0) {
         container.innerHTML = '';
         container.style.display = 'none';
@@ -23003,7 +23015,12 @@ function renderUniversalDueAlert(custOrId, containerId, moduleType = 'GEN') {
                     style="background: #059669; color: #fff; border: none; font-weight: 700; padding: 6px 12px; border-radius: 6px; font-size: 11.5px; cursor: pointer; display: flex; align-items: center; gap: 4px; box-shadow: 0 1px 4px rgba(5, 150, 105, 0.3);">
                     <i data-lucide="plus-circle" style="width: 13px; height: 13px;"></i> आज के बिल में जोड़ें
                 </button>
-                ` : ''}
+                ` : `
+                <button type="button" class="btn btn-xs" onclick="openKhataEntryModal('Got', ${cust.CustomerID})"
+                    style="background: #059669; color: #fff; border: none; font-weight: 700; padding: 6px 12px; border-radius: 6px; font-size: 11.5px; cursor: pointer; display: flex; align-items: center; gap: 4px; box-shadow: 0 1px 4px rgba(5, 150, 105, 0.3);">
+                    <i data-lucide="indian-rupee" style="width: 13px; height: 13px;"></i> बकाया जमा करें
+                </button>
+                `}
             </div>
         </div>
     `;
@@ -23891,9 +23908,9 @@ async function handleBillPaymentFormSubmit(event) {
             if (typeof showToast === 'function') showToast(toastMsg, 'success');
 
             loadBillPaymentsPage(currentBPPage || 1);
-            if (typeof loadAccountsOverview === 'function') loadAccountsOverview();
-            if (typeof loadDashboardStats === 'function') loadDashboardStats();
-            if (typeof refreshAccounts === 'function') refreshAccounts();
+            if (typeof loadDashboard === 'function') loadDashboard();
+            if (typeof loadAccounts === 'function') loadAccounts();
+            if (typeof updateSidebarBalance === 'function') updateSidebarBalance();
 
             // Auto-open printable receipt modal if checked and not in edit mode
             const autoSlip = document.getElementById('bpAutoPrintSlip')?.checked !== false;
@@ -24854,8 +24871,8 @@ function calculateUCLFees() {
     document.getElementById('uclTotalAmt').value = total;
 
     const paidInput = document.getElementById('uclPaidAmt');
-    const paid = parseFloat(paidInput?.value) || 0;
-    const due = Math.max(0, total - paid);
+    const paid = Math.max(0, parseFloat(paidInput?.value) || 0);
+    const due = Math.max(0, parseFloat((total - paid).toFixed(2)));
 
     const badge = document.getElementById('uclDueStatusBadge');
     const alertBox = document.getElementById('uclKhataAlert');
@@ -24889,7 +24906,8 @@ function onUCLPayModeChange() {
     if (mode === 'Khata') {
         document.getElementById('uclPaidAmt').value = 0;
     } else if (mode === 'Cash' || mode === 'Online') {
-        const total = parseFloat(document.getElementById('uclTotalAmt')?.value) || 50;
+        const rawTotal = document.getElementById('uclTotalAmt')?.value;
+        const total = (rawTotal !== undefined && rawTotal !== '' && !isNaN(parseFloat(rawTotal))) ? parseFloat(rawTotal) : 50;
         document.getElementById('uclPaidAmt').value = total;
     }
     calculateUCLFees();
@@ -24931,9 +24949,12 @@ async function saveUCLUpdate(printSlip = false) {
         updateType: document.getElementById('uclUpdateType')?.value || 'Demographics Update',
         pacCode: document.getElementById('uclPACSelect')?.value || null,
         biometricsUpdate: document.getElementById('uclBiometrics')?.value || 'No',
-        totalFee: parseFloat(document.getElementById('uclFee')?.value) || 50,
-        operatorFee: parseFloat(document.getElementById('uclOpFee')?.value) || 0,
-        paidAmount: parseFloat(document.getElementById('uclPaidAmt')?.value) || 0,
+        totalFee: (() => {
+            const v = document.getElementById('uclFee')?.value;
+            return (v !== undefined && v !== '' && !isNaN(parseFloat(v))) ? Math.max(0, parseFloat(v)) : 50;
+        })(),
+        operatorFee: Math.max(0, parseFloat(document.getElementById('uclOpFee')?.value) || 0),
+        paidAmount: Math.max(0, parseFloat(document.getElementById('uclPaidAmt')?.value) || 0),
         paymentMode: document.getElementById('uclPayMode')?.value || 'Cash',
         accountId: document.getElementById('uclAccountSelect')?.value || null,
         status: document.getElementById('uclStatus')?.value || 'Generated',
@@ -25093,6 +25114,13 @@ window.printUCLSlipElement = printUCLSlipElement;
 // PAC Code Management Logic
 // --------------------------------------------------------------------------
 async function loadPACPage() {
+    const host = document.getElementById('pacUniverseHost');
+    if (host && window.TollsApp && typeof window.TollsApp.mountPacInto === 'function') {
+        await window.TollsApp.mountPacInto(host);
+        allPACEntries = window.TollsApp.getPacData();
+        if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
+        return;
+    }
     const tbody = document.getElementById('pacTableBody');
     if (tbody && (!allPACEntries || allPACEntries.length === 0)) {
         if (typeof renderTableSkeleton === 'function') renderTableSkeleton(tbody, 8, 4);
@@ -25100,11 +25128,15 @@ async function loadPACPage() {
 
     const searchVal = document.getElementById('pacSearchInput')?.value?.trim() || '';
     const statusVal = document.getElementById('pacStatusFilter')?.value || currentPACStatus || 'all';
+    const startDateVal = document.getElementById('pacStartDate')?.value || '';
+    const endDateVal = document.getElementById('pacEndDate')?.value || '';
 
     try {
         const queryParams = new URLSearchParams({
             status: statusVal,
             search: searchVal,
+            startDate: startDateVal,
+            endDate: endDateVal,
             _t: Date.now()
         });
 
@@ -25119,6 +25151,12 @@ async function loadPACPage() {
             setTxt('pacKpiTotal', stats.total ?? 0);
             setTxt('pacKpiUsed', stats.used ?? 0);
             setTxt('pacKpiWallet', `₹${formatNumber(stats.walletSpent || 0)}`);
+            setTxt('pacRepTodayGen', stats.todayGenerated ?? 0);
+            setTxt('pacRepTodayUsed', stats.todayUsed ?? 0);
+            setTxt('pacRepMonthGen', stats.monthGenerated ?? 0);
+            setTxt('pacRepMonthUsed', stats.monthUsed ?? 0);
+            setTxt('pacRepTotalWallet', `₹${formatNumber(stats.totalWalletDeducted || 0)}`);
+            setTxt('pacRepFilteredCount', `${allPACEntries.length} record(s)`);
 
             renderPACTable(allPACEntries);
         }
@@ -25137,7 +25175,7 @@ function renderPACTable(rows) {
     if (!rows || rows.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="8" style="text-align: center; padding: 40px; color: var(--text-muted);">
+                <td colspan="5" style="text-align: center; padding: 40px; color: var(--text-muted);">
                     <div style="font-size: 28px; margin-bottom: 6px;">🔑</div>
                     <div style="font-weight: 700; margin-bottom: 4px;">Koi PAC Code Nahi Mila</div>
                     <div style="font-size: 13px; margin-bottom: 12px;">Digital Seva portal se generate hua PAC code add karein.</div>
@@ -25172,13 +25210,20 @@ function renderPACTable(rows) {
         html += `
             <tr>
                 <td style="font-weight: 800; font-family: monospace; color: #7c3aed; font-size: 14px;">${escapeHtml(row.PACCode)}</td>
-                <td style="font-size: 12.5px;">${escapeHtml(row.OperatorID || '-')}</td>
                 <td style="font-weight: 700;">₹${formatNumber(row.WalletDeduction || 50)}</td>
                 <td style="font-size: 12px;">${dateStr}</td>
-                <td style="font-size: 12px;">${expiryStr}</td>
                 <td>${statusBadge}</td>
-                <td>${usedFor}</td>
-                <td style="text-align: right;">
+                <td style="text-align: right; white-space: nowrap;">
+                    <button class="btn-ghost btn-sm" onclick="copyPACCode('${escapeHtml(row.PACCode)}')" title="Copy PAC Code" style="color: #2563eb; padding: 4px 7px;">
+                        <i data-lucide="copy" style="width: 14px; height: 14px;"></i>
+                    </button>
+                    ${row.Status === 'Available' ? `
+                    <button class="btn-ghost btn-sm" onclick="togglePACStatus(${row.PACID}, 'Used')" title="Used Mark Karein" style="color: #059669; padding: 4px 7px;">
+                        <i data-lucide="check-circle" style="width: 14px; height: 14px;"></i>
+                    </button>` : `
+                    <button class="btn-ghost btn-sm" onclick="togglePACStatus(${row.PACID}, 'Available')" title="Available Restore Karein" style="color: #d97706; padding: 4px 7px;">
+                        <i data-lucide="rotate-ccw" style="width: 14px; height: 14px;"></i>
+                    </button>`}
                     <button class="btn-ghost btn-sm" onclick="deletePACCode(${row.PACID})" title="Delete Karein" style="color: #ef4444; padding: 4px 7px;">
                         <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
                     </button>
@@ -25251,6 +25296,7 @@ async function handlePACFormSubmit(e) {
             if (typeof showToast === 'function') showToast(`✅ ${json.message || 'PAC Code darz ho gaya!'}`, 'success');
             closeModal('pacModal');
             loadPACPage();
+            if (window.TollsApp && TollsApp.notifyPacSync) TollsApp.notifyPacSync();
             if (typeof updateSidebarBadges === 'function') updateSidebarBadges();
         } else {
             alert('❌ ' + (json.error || 'PAC Code save nahi ho saka'));
@@ -25272,6 +25318,7 @@ async function deletePACCode(id) {
         if (json.success) {
             if (typeof showToast === 'function') showToast('🗑️ PAC Code hata diya gaya', 'info');
             loadPACPage();
+            if (window.TollsApp && TollsApp.notifyPacSync) TollsApp.notifyPacSync();
             if (typeof updateSidebarBadges === 'function') updateSidebarBadges();
         } else {
             alert(json.error || 'Delete nahi ho saka');
@@ -25281,6 +25328,217 @@ async function deletePACCode(id) {
     }
 }
 window.deletePACCode = deletePACCode;
+
+function copyPACCode(code) {
+    if (!code) return;
+    navigator.clipboard?.writeText(code).catch(() => {});
+    if (typeof showToast === 'function') showToast(`📋 PAC ${code} copy ho gaya!`, 'success');
+}
+window.copyPACCode = copyPACCode;
+
+async function togglePACStatus(id, nextStatus) {
+    try {
+        const res = await fetch(`${API}/pac/${id}`, {
+            method: 'PUT',
+            headers: typeof getAuthHeaders === 'function' ? getAuthHeaders(true) : { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: nextStatus })
+        });
+        const json = await res.json();
+        if (json.success) {
+            if (typeof showToast === 'function') showToast(`✅ PAC status '${nextStatus}' set ho gaya`, 'success');
+            loadPACPage();
+        } else {
+            alert(json.error || 'Status update failed');
+        }
+    } catch (e) {
+        alert('Error: ' + e.message);
+    }
+}
+window.togglePACStatus = togglePACStatus;
+
+async function copyNextAvailablePAC() {
+    try {
+        const res = await fetch(`${API}/pac?status=Available&_t=${Date.now()}`);
+        const json = await res.json();
+        const list = (json && json.success && Array.isArray(json.data)) ? json.data : [];
+        if (!list.length) {
+            if (typeof showToast === 'function') showToast('⚠️ Koi Available PAC nahi bacha — CSC Portal se generate karein!', 'warning');
+            else alert('Koi Available PAC nahi bacha!');
+            return;
+        }
+        const next = list[list.length - 1] || list[0];
+        await navigator.clipboard?.writeText(next.PACCode).catch(() => {});
+        await fetch(`${API}/pac/${next.PACID}`, {
+            method: 'PUT',
+            headers: typeof getAuthHeaders === 'function' ? getAuthHeaders(true) : { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: 'Used', usedForCustomerName: 'Quick Copy' })
+        });
+        if (typeof showToast === 'function') showToast(`⚡ PAC ${next.PACCode} copy aur Used mark ho gaya!`, 'success');
+        loadPACPage();
+    } catch (e) {
+        alert('Error: ' + e.message);
+    }
+}
+window.copyNextAvailablePAC = copyNextAvailablePAC;
+
+function setPACDatePreset(preset) {
+    const startEl = document.getElementById('pacStartDate');
+    const endEl = document.getElementById('pacEndDate');
+    if (!startEl || !endEl) return;
+    const pad2 = n => String(n).padStart(2, '0');
+    const ymd = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+    const now = new Date();
+    if (preset === 'today') {
+        startEl.value = ymd(now);
+        endEl.value = ymd(now);
+    } else if (preset === 'yesterday') {
+        const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+        startEl.value = ymd(y);
+        endEl.value = ymd(y);
+    } else if (preset === 'month') {
+        startEl.value = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-01`;
+        endEl.value = ymd(now);
+    } else {
+        startEl.value = '';
+        endEl.value = '';
+    }
+    loadPACPage();
+}
+window.setPACDatePreset = setPACDatePreset;
+
+function exportPACReportCSV() {
+    const rows = allPACEntries || [];
+    if (!rows.length) return alert('Export karne ke liye koi PAC record nahi hai');
+    const headers = ['PAC Code', 'Wallet Katoti (Rs)', 'Generation Date', 'Status', 'Notes'];
+    const csvRows = [headers.join(',')].concat(rows.map(r => [
+        `"${String(r.PACCode || '').replace(/"/g, '""')}"`,
+        Number(r.WalletDeduction || 0).toFixed(2),
+        `"${String(r.GenerationDate || '').replace(/"/g, '""')}"`,
+        `"${String(r.Status || '').replace(/"/g, '""')}"`,
+        `"${String(r.Notes || '').replace(/"/g, '""')}"`
+    ].join(',')));
+    const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `PAC_Report_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+}
+window.exportPACReportCSV = exportPACReportCSV;
+
+function printPACReport() {
+    const rows = allPACEntries || [];
+    const totalWallet = rows.reduce((s, r) => s + (parseFloat(r.WalletDeduction) || 0), 0);
+    const availCnt = rows.filter(r => r.Status === 'Available').length;
+    const usedCnt = rows.filter(r => r.Status === 'Used').length;
+    const w = window.open('', '_blank', 'width=900,height=900');
+    if (!w) return;
+    const trs = rows.map((r, i) => `<tr><td>${i + 1}</td><td style="font-family:monospace;font-weight:700;">${escapeHtml(r.PACCode)}</td><td>₹${Number(r.WalletDeduction || 0).toFixed(2)}</td><td>${r.GenerationDate ? formatDate(r.GenerationDate) : '-'}</td><td>${escapeHtml(r.Status)}</td></tr>`).join('');
+    w.document.write(`<!DOCTYPE html><html><head><title>CSC PAC Report</title><style>
+        @page{size:A4;margin:12mm;} body{font-family:Arial,sans-serif;color:#0f172a;margin:0;}
+        h2{margin:0 0 6px;} .meta{font-size:12.5px;color:#475569;margin-bottom:14px;}
+        .sum{display:flex;gap:16px;margin-bottom:14px;font-size:13px;background:#f8fafc;padding:10px;border:1px solid #cbd5e1;border-radius:6px;}
+        table{width:100%;border-collapse:collapse;font-size:12.5px;} th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;} th{background:#f1f5f9;}
+    </style></head><body>
+        <h2>🔑 CSC Aadhaar PAC Stock &amp; Usage Report</h2>
+        <div class="meta">Printed: ${new Date().toLocaleString('en-IN')}</div>
+        <div class="sum"><span><b>Total:</b> ${rows.length}</span><span><b>Available:</b> ${availCnt}</span><span><b>Used:</b> ${usedCnt}</span><span><b>Total Wallet Katoti:</b> ₹${totalWallet.toFixed(2)}</span></div>
+        <table><thead><tr><th>#</th><th>PAC Code</th><th>Wallet Katoti</th><th>Generation Date</th><th>Status</th></tr></thead><tbody>${trs || '<tr><td colspan="5">No records</td></tr>'}</tbody></table>
+        <script>window.onload=function(){window.print();};</script>
+    </body></html>`);
+    w.document.close();
+}
+window.printPACReport = printPACReport;
+
+async function openLocalPACGenerateModal() {
+    const custEl = document.getElementById('localPacGenCust');
+    const refEl = document.getElementById('localPacGenRef');
+    const resBox = document.getElementById('localPacGenResultBox');
+    const stockEl = document.getElementById('localPacGenStockCount');
+    const btn = document.getElementById('btnIssueLocalPac');
+    if (custEl) custEl.value = '';
+    if (refEl) refEl.value = '';
+    if (resBox) resBox.style.display = 'none';
+    if (btn) btn.disabled = false;
+    openModal('localPacGenModal');
+    try {
+        const res = await fetch(`${API}/pac?status=Available&_t=${Date.now()}`);
+        const json = await res.json();
+        const cnt = (json && json.success && Array.isArray(json.data)) ? json.data.length : 0;
+        if (stockEl) stockEl.textContent = `${cnt} Available`;
+        if (btn) btn.disabled = cnt === 0;
+    } catch (_) {
+        if (stockEl) stockEl.textContent = '-';
+    }
+    if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
+}
+window.openLocalPACGenerateModal = openLocalPACGenerateModal;
+
+async function issueLocalPACFromStock() {
+    const btn = document.getElementById('btnIssueLocalPac');
+    const stockEl = document.getElementById('localPacGenStockCount');
+    const resBox = document.getElementById('localPacGenResultBox');
+    const codeEl = document.getElementById('localPacGenCodeVal');
+    const custName = document.getElementById('localPacGenCust')?.value?.trim() || 'Local PAC Generate';
+    const refVal = document.getElementById('localPacGenRef')?.value?.trim() || null;
+    if (btn) btn.disabled = true;
+    try {
+        const res = await fetch(`${API}/pac?status=Available&_t=${Date.now()}`);
+        const json = await res.json();
+        const list = (json && json.success && Array.isArray(json.data)) ? json.data : [];
+        if (!list.length) {
+            alert('Stock mein koi Available PAC nahi bacha hai!');
+            return;
+        }
+        const next = list[list.length - 1] || list[0];
+        const updRes = await fetch(`${API}/pac/${next.PACID}`, {
+            method: 'PUT',
+            headers: typeof getAuthHeaders === 'function' ? getAuthHeaders(true) : { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: 'Used', usedForCustomerName: custName, usedForSID: refVal })
+        });
+        const updJson = await updRes.json();
+        if (!updJson.success) {
+            alert(updJson.error || 'PAC issue nahi ho saka');
+            return;
+        }
+        await navigator.clipboard?.writeText(next.PACCode).catch(() => {});
+        if (codeEl) codeEl.textContent = next.PACCode;
+        if (resBox) resBox.style.display = 'block';
+        const rem = Math.max(0, list.length - 1);
+        if (stockEl) stockEl.textContent = `${rem} Available`;
+        if (btn) btn.disabled = rem === 0;
+        if (typeof showToast === 'function') showToast(`⚡ PAC ${next.PACCode} generate & copy ho gaya!`, 'success');
+        loadPACPage();
+    } catch (e) {
+        alert('Error: ' + e.message);
+    } finally {
+        if (btn && stockEl && !stockEl.textContent.startsWith('0 ')) btn.disabled = false;
+        if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
+    }
+}
+window.issueLocalPACFromStock = issueLocalPACFromStock;
+
+function printIssuedPACSlip() {
+    const code = document.getElementById('localPacGenCodeVal')?.textContent?.trim();
+    const cust = document.getElementById('localPacGenCust')?.value?.trim() || 'Walk-in';
+    const ref = document.getElementById('localPacGenRef')?.value?.trim() || '-';
+    if (!code || code === '-') return;
+    const w = window.open('', '_blank', 'width=420,height=520');
+    if (!w) return;
+    w.document.write(`<!DOCTYPE html><html><head><title>PAC Slip</title><style>body{font-family:monospace;padding:16px;text-align:center;} .box{border:2px dashed #000;padding:14px;border-radius:8px;} .code{font-size:26px;font-weight:900;letter-spacing:2px;margin:10px 0;}</style></head><body>
+        <div class="box">
+            <div><b>CSC AADHAAR PAC SLIP</b></div>
+            <div style="font-size:12px;margin-top:4px;">${new Date().toLocaleString('en-IN')}</div>
+            <div class="code">${escapeHtml(code)}</div>
+            <div style="font-size:12px;">Customer: ${escapeHtml(cust)}</div>
+            <div style="font-size:12px;">Ref/SID: ${escapeHtml(ref)}</div>
+        </div>
+        <script>window.onload=function(){window.print();};</script>
+    </body></html>`);
+    w.document.close();
+}
+window.printIssuedPACSlip = printIssuedPACSlip;
 
 window.onBPModalCategoryChange = onBPModalCategoryChange;
 window.calculateBPProfitInModal = calculateBPProfitInModal;
@@ -30315,4 +30573,132 @@ window.activateLicenseKey = activateLicenseKey;
 window.activateLicenseKeyFromLockModal = activateLicenseKeyFromLockModal;
 window.syncLicenseWithCloud = syncLicenseWithCloud;
 window.loadLicenseSettingsUI = loadLicenseSettingsUI;
+
+// ---------------------------------------------------------------------------
+// MULTI-PC 2-WAY LAN SYNC SETTINGS (Optional Master / Agent)
+// ---------------------------------------------------------------------------
+function onLanSyncRoleChange() {
+    const role = document.getElementById('lanSyncRole')?.value || 'STANDALONE';
+    const isAgent = role === 'AGENT';
+    const isMaster = role === 'MASTER';
+    const show = (id, vis) => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = vis ? '' : 'none';
+    };
+    show('lanSyncAgentCodeGroup', isAgent);
+    show('lanSyncMasterUrlGroup', isAgent);
+    show('lanSyncKeyGroup', isAgent || isMaster);
+    show('lanSyncMetaRow', isAgent || isMaster);
+    show('lanSyncNowBtn', isAgent);
+}
+
+function renderLanSyncBadge(cfg, pendingSnCount = 0) {
+    const badge = document.getElementById('lanSyncBadge');
+    const lastEl = document.getElementById('lanSyncLastInfo');
+    const pendEl = document.getElementById('lanSyncPendingInfo');
+    if (badge) {
+        if (!cfg || !cfg.syncEnabled || cfg.syncRole === 'STANDALONE') {
+            badge.textContent = 'Standalone (OFF)';
+            badge.style.background = 'rgba(100,116,139,0.18)';
+            badge.style.color = '#94a3b8';
+        } else if (cfg.syncRole === 'MASTER') {
+            badge.textContent = '👑 Main Server (Master)';
+            badge.style.background = 'rgba(16,185,129,0.18)';
+            badge.style.color = '#10b981';
+        } else {
+            const st = cfg.lastPeerStatus === 'ONLINE' ? '🟢 Connected' : '🟡 Pending / Offline';
+            badge.textContent = `👤 Agent (${cfg.agentCode || 'AG'}) • ${st}`;
+            badge.style.background = cfg.lastPeerStatus === 'ONLINE' ? 'rgba(16,185,129,0.18)' : 'rgba(245,158,11,0.18)';
+            badge.style.color = cfg.lastPeerStatus === 'ONLINE' ? '#10b981' : '#d97706';
+        }
+    }
+    if (lastEl) {
+        lastEl.textContent = `Last Sync: ${cfg?.lastSyncAt || 'Never'}${cfg?.lastSyncSummary ? ' (' + cfg.lastSyncSummary + ')' : ''}`;
+    }
+    if (pendEl) {
+        pendEl.textContent = pendingSnCount > 0 ? `⏳ ${pendingSnCount} Pending SN` : '';
+    }
+}
+
+async function loadLanSyncSettings() {
+    try {
+        const res = await fetch(`${API}/sync/config`, {
+            headers: typeof getAuthHeaders === 'function' ? getAuthHeaders(false) : {}
+        });
+        const json = await res.json();
+        if (!json.success) return;
+        const cfg = json.config || {};
+        const roleEl = document.getElementById('lanSyncRole');
+        const agEl = document.getElementById('lanSyncAgentCode');
+        const urlEl = document.getElementById('lanSyncMasterUrl');
+        const keyEl = document.getElementById('lanSyncKey');
+        if (roleEl) roleEl.value = cfg.syncEnabled ? (cfg.syncRole || 'STANDALONE') : 'STANDALONE';
+        if (agEl) agEl.value = cfg.agentCode || '';
+        if (urlEl) urlEl.value = cfg.masterUrl || '';
+        if (keyEl) keyEl.value = cfg.syncKey || '';
+        onLanSyncRoleChange();
+        renderLanSyncBadge(cfg, json.pendingSnCount || 0);
+        if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
+    } catch (_) { }
+}
+
+async function saveLanSyncSettings() {
+    const role = document.getElementById('lanSyncRole')?.value || 'STANDALONE';
+    const syncEnabled = role !== 'STANDALONE';
+    const payload = {
+        syncEnabled,
+        syncRole: role,
+        agentCode: document.getElementById('lanSyncAgentCode')?.value?.trim() || '',
+        masterUrl: document.getElementById('lanSyncMasterUrl')?.value?.trim() || '',
+        syncKey: document.getElementById('lanSyncKey')?.value?.trim() || ''
+    };
+    try {
+        const res = await fetch(`${API}/sync/config`, {
+            method: 'POST',
+            headers: typeof getAuthHeaders === 'function' ? getAuthHeaders(true) : { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const json = await res.json();
+        if (!json.success) {
+            alert('❌ ' + (json.error || 'Sync settings save nahi ho saki'));
+            return;
+        }
+        const cfg = json.config || {};
+        const keyEl = document.getElementById('lanSyncKey');
+        if (keyEl && cfg.syncKey) keyEl.value = cfg.syncKey;
+        onLanSyncRoleChange();
+        renderLanSyncBadge(cfg, 0);
+        if (typeof showToast === 'function') showToast('✅ ' + (json.message || 'LAN Sync settings saved!'), 'success');
+    } catch (err) {
+        alert('❌ Error: ' + err.message);
+    }
+}
+
+async function runLanSyncNow() {
+    try {
+        const res = await fetch(`${API}/sync/run-now`, {
+            method: 'POST',
+            headers: typeof getAuthHeaders === 'function' ? getAuthHeaders(true) : { 'Content-Type': 'application/json' }
+        });
+        const json = await res.json();
+        if (json.config) renderLanSyncBadge(json.config, json.pendingSnCount || 0);
+        if (json.success) {
+            const r = json.result || {};
+            if (typeof showToast === 'function') {
+                showToast(`✅ Sync Done! Pulled: ${r.appliedCount || 0}, Confirmed SNs: ${r.confirmedCount || 0}`, 'success');
+            }
+        } else {
+            if (typeof showToast === 'function') {
+                showToast('⚠️ Main Server offline ya connect nahi hua', 'warning');
+            }
+        }
+    } catch (err) {
+        if (typeof showToast === 'function') showToast('❌ Sync error: ' + err.message, 'error');
+    }
+}
+
+window.onLanSyncRoleChange = onLanSyncRoleChange;
+window.loadLanSyncSettings = loadLanSyncSettings;
+window.saveLanSyncSettings = saveLanSyncSettings;
+window.runLanSyncNow = runLanSyncNow;
 

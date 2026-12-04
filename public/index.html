@@ -182,6 +182,7 @@
 
     <!-- Cache-busted Stylesheet -->
     <link rel="stylesheet" href="style.css?v=1795110000000">
+    <link rel="stylesheet" href="tolls.css?v=13">
 
     <!-- Embedded Vibrant Tab Selected Colors -->
     <style id="active-tab-colors">
@@ -1616,6 +1617,11 @@
                 <span>PAC Code</span>
                 <span class="nav-badge" id="badge-pac"
                     style="background: rgba(139, 92, 246, 0.18); color: #7c3aed; font-weight: 700;">0</span>
+            </a>
+            <a href="tolls.html" target="_blank" rel="noopener" class="nav-item" id="nav-tolls"
+                title="Tolls — PDF, Photo Print, Aadhaar/PAN Tools & Agri Card">
+                <i data-lucide="wrench" style="color: #16a34a;"></i>
+                <span>Tolls</span>
             </a>
 
             <div class="nav-section-title">Planning</div>
@@ -4567,120 +4573,17 @@
         </div><!-- /page-ucl -->
 
         <!-- ============================================================== -->
+        <!-- TOLLS WORKSPACE PAGE (PDF, PHOTO, PWD, PAC, AGRI CARD)         -->
+        <!-- ============================================================== -->
+        <div id="page-tolls" class="page"></div>
+
+        <!-- ============================================================== -->
         <!-- CSC PAC CODE MANAGEMENT PAGE (ऑपरेटर पीएसी कोड)                  -->
         <!-- ============================================================== -->
         <div id="page-pac" class="page">
-            <div class="page-header"
-                style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 20px;">
-                <div class="page-header-info">
-                    <div class="page-header-badge"
-                        style="background: rgba(139, 92, 246, 0.12); color: #7c3aed; border-color: rgba(139, 92, 246, 0.3);">
-                        <i data-lucide="key"></i> CSC AADHAAR PAC SYSTEM
-                    </div>
-                    <h1 style="display: flex; align-items: center; gap: 10px; margin: 4px 0;">
-                        <span>PAC Code (Packet Authentication Code)</span>
-                    </h1>
-                    <p class="page-header-sub">CSC UCL Operator PAC Code Generation, Wallet Deduction Tracking, Stock &
-                        Used Packets</p>
-                </div>
-                <div class="page-header-actions"
-                    style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                    <button class="btn-ghost" onclick="loadPACPage()" title="List refresh karein">
-                        <i data-lucide="refresh-cw"></i> Refresh
-                    </button>
-                    <button class="btn-primary" id="btn-pac-new" onclick="openNewPACModal()"
-                        style="background: linear-gradient(135deg, #7c3aed, #6d28d9); box-shadow: 0 4px 14px rgba(124, 58, 237, 0.35);"
-                        title="Naya PAC Code Darz Karein">
-                        <i data-lucide="plus-circle"></i> + Naya PAC Code
-                    </button>
-                </div>
-            </div>
-
-            <!-- PAC KPI Summary Cards -->
-            <div class="csc-stats-grid" id="pacStatsGrid"
-                style="grid-template-columns: repeat(4, minmax(0, 1fr)) !important;">
-                <div class="csc-stat-card total active-card" onclick="filterPACStatus('Available', this)">
-                    <div class="csc-stat-icon" style="background: #10b981; color: #fff;"><i data-lucide="key"></i></div>
-                    <div class="csc-stat-info">
-                        <div class="csc-stat-label">Available (Unused) PAC</div>
-                        <div class="csc-stat-val" id="pacKpiAvailable">0</div>
-                        <div class="csc-stat-sub">Ready to use in UCL</div>
-                    </div>
-                </div>
-                <div class="csc-stat-card pending" onclick="filterPACStatus('all', this)">
-                    <div class="csc-stat-icon" style="background: #3b82f6; color: #fff;"><i data-lucide="list"></i>
-                    </div>
-                    <div class="csc-stat-info">
-                        <div class="csc-stat-label">Total Generated</div>
-                        <div class="csc-stat-val" id="pacKpiTotal">0</div>
-                        <div class="csc-stat-sub">All PAC codes</div>
-                    </div>
-                </div>
-                <div class="csc-stat-card approved" onclick="filterPACStatus('Used', this)">
-                    <div class="csc-stat-icon" style="background: #8b5cf6; color: #fff;"><i
-                            data-lucide="check-circle-2"></i></div>
-                    <div class="csc-stat-info">
-                        <div class="csc-stat-label">Used / Consumed</div>
-                        <div class="csc-stat-val" id="pacKpiUsed">0</div>
-                        <div class="csc-stat-sub">Attached to packets</div>
-                    </div>
-                </div>
-                <div class="csc-stat-card delivered">
-                    <div class="csc-stat-icon" style="background: #f43f5e; color: #fff;"><i
-                            data-lucide="credit-card"></i></div>
-                    <div class="csc-stat-info">
-                        <div class="csc-stat-label">CSC Wallet Spent</div>
-                        <div class="csc-stat-val" id="pacKpiWallet">₹0</div>
-                        <div class="csc-stat-sub">Wallet deduction hisaab</div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- PAC Filter Toolbar -->
-            <div class="table-toolbar"
-                style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; background: var(--bg-card); padding: 12px 16px; border-radius: 10px; border: 1px solid var(--border);">
-                <div style="display: flex; align-items: center; gap: 10px; flex: 1; min-width: 260px;">
-                    <div class="search-box" style="position: relative; width: 100%; max-width: 380px;">
-                        <i data-lucide="search"
-                            style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--text-muted);"></i>
-                        <input type="text" id="pacSearchInput" class="form-control"
-                            placeholder="PAC Code, Operator, Grahak..." oninput="debouncePACSearch()"
-                            style="padding-left: 36px; height: 38px; border-radius: 8px;">
-                    </div>
-                    <select id="pacStatusFilter" class="form-control" onchange="loadPACPage()"
-                        style="width: auto; min-width: 150px; height: 38px; border-radius: 8px;">
-                        <option value="all">Sabhi Status</option>
-                        <option value="Available" selected>Available (Unused Stock)</option>
-                        <option value="Used">Used (Consumed)</option>
-                        <option value="Expired">Expired</option>
-                    </select>
-                </div>
-            </div>
-
-            <!-- PAC Table View -->
-            <div class="table-responsive"
-                style="background: var(--bg-card); border-radius: 12px; border: 1px solid var(--border); overflow: hidden;">
-                <table class="table" style="width: 100%; margin-bottom: 0;">
-                    <thead>
-                        <tr>
-                            <th>PAC Code</th>
-                            <th>Operator ID</th>
-                            <th>Wallet Katoti (₹)</th>
-                            <th>Generation Date</th>
-                            <th>Expiry Date</th>
-                            <th>Status</th>
-                            <th>Used For (Grahak / SID)</th>
-                            <th style="text-align: right; width: 110px;">Action</th>
-                        </tr>
-                    </thead>
-                    <tbody id="pacTableBody">
-                        <tr>
-                            <td colspan="8" style="text-align: center; padding: 40px; color: var(--text-muted);">
-                                PAC data load ho raha hai...
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
+            <!-- Unified Universe PAC v2.0 Pro (Synced Live with Tolls PAC CODE) -->
+            <div id="pacUniverseHost" class="pac-universe-host">
+                <div style="padding: 40px; text-align: center; color: var(--text-muted);">Universe PAC v2.0 Pro load ho raha hai...</div>
             </div>
         </div><!-- /page-pac -->
 
@@ -6140,6 +6043,57 @@
                             <i data-lucide="check-circle-2"></i>
                             <div>Billing invoice banne par, transaction add hone par ya BC receipt cut hone par
                                 real-time broadcast automatic fire hota hai.</div>
+                        </div>
+
+                        <!-- Multi-PC 2-Way LAN Sync (Optional Master / Agent) -->
+                        <div class="settings-feat-card" style="margin-top: 20px; border: 1.5px solid rgba(59, 130, 246, 0.35);">
+                            <div class="sfc-header" style="justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                                <div style="display:flex; align-items:center; gap:12px;">
+                                    <div class="sfc-icon" style="background: rgba(59, 130, 246, 0.15); color: #3b82f6;"><i data-lucide="laptop-2"></i></div>
+                                    <div>
+                                        <div class="sfc-title">Multi-PC 2-Way LAN Sync (Optional — 2/3+ Dukaan)</div>
+                                        <div class="sfc-desc">Single-user PCs par ye OFF rehta hai. Agar aap 2 ya zyada PCs ko ek hi Wi-Fi par sync rakhna chahte hain (Main PC + Agent PCs with PENDING SN) to ise ON karein.</div>
+                                    </div>
+                                </div>
+                                <span class="rb-pill-status" id="lanSyncBadge" style="background: rgba(100,116,139,0.18); color: #94a3b8;">Standalone (OFF)</span>
+                            </div>
+
+                            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 14px;">
+                                <div class="form-group" style="margin-bottom:0;">
+                                    <label style="font-size:11.5px; font-weight:700;">Multi-PC Sync Mode</label>
+                                    <select id="lanSyncRole" onchange="onLanSyncRoleChange()" style="width:100%;">
+                                        <option value="STANDALONE">Standalone (OFF — Single PC Default)</option>
+                                        <option value="MASTER">👑 Main Server (Master — Official SN)</option>
+                                        <option value="AGENT">👤 Agent PC (2nd/3rd Shop — PENDING SN)</option>
+                                    </select>
+                                </div>
+                                <div class="form-group" id="lanSyncAgentCodeGroup" style="margin-bottom:0; display:none;">
+                                    <label style="font-size:11.5px; font-weight:700;">Agent Code (e.g. AG1, AG2)</label>
+                                    <input type="text" id="lanSyncAgentCode" placeholder="AG1" maxlength="12" style="width:100%; text-transform:uppercase;" />
+                                </div>
+                                <div class="form-group" id="lanSyncMasterUrlGroup" style="margin-bottom:0; display:none;">
+                                    <label style="font-size:11.5px; font-weight:700;">Main PC URL (Wi-Fi IP)</label>
+                                    <input type="text" id="lanSyncMasterUrl" placeholder="http://192.168.10.102:4000" style="width:100%;" />
+                                </div>
+                                <div class="form-group" id="lanSyncKeyGroup" style="margin-bottom:0; display:none;">
+                                    <label style="font-size:11.5px; font-weight:700;">Shared Sync Key (Dono PC me Same)</label>
+                                    <input type="text" id="lanSyncKey" placeholder="Auto-generate ya apna key likhein" style="width:100%;" />
+                                </div>
+                            </div>
+
+                            <div id="lanSyncMetaRow" style="display:none; margin-top: 12px; font-size: 12px; color: var(--text-muted); padding: 8px 10px; border-radius: 8px; background: rgba(15,23,42,0.06);">
+                                <span id="lanSyncLastInfo">Last Sync: Never</span>
+                                <span id="lanSyncPendingInfo" style="margin-left: 12px; font-weight: 700; color: #d97706;"></span>
+                            </div>
+
+                            <div class="sfc-footer" style="margin-top: 14px;">
+                                <button type="button" class="btn-primary btn-sm" onclick="saveLanSyncSettings()">
+                                    <i data-lucide="save"></i> Sync Settings Save Karein
+                                </button>
+                                <button type="button" class="btn-success btn-sm" id="lanSyncNowBtn" onclick="runLanSyncNow()" style="display:none;">
+                                    <i data-lucide="refresh-cw"></i> Sync Now (Main PC Se)
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -13337,6 +13291,7 @@
     <script src="offline-sync.js?v=1795452000000"></script>
     <script src="auth.js?v=1795452000000"></script>
     <script src="app.js?v=1795452000000"></script>
+    <script src="tolls.js?v=14"></script>
 
     <!-- LIVE BROADCAST POPUP MODAL DIALOG -->
     <div class="modal-overlay" id="announcementPopupModal" style="display: none; z-index: 9999999; backdrop-filter: blur(10px); background: rgba(0,0,0,0.65);">

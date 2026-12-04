@@ -205,10 +205,7 @@ async function writeMirrors(tQuery, rec) {
             });
         }
         await refreshCustomerBalance(tQuery, customerId);
-        // Advance ho to baaki purane dues auto-settle
-        if (balanceAmount <= 0) {
-            await processKhataAfterChange(tQuery, customerId);
-        }
+        await processKhataAfterChange(tQuery, customerId);
     }
 
     return ref;
@@ -250,8 +247,8 @@ async function createServiceRecord(input, userId) {
         if (!custRes.recordset.length) throw new Error('Customer nahi mila ya doosre user ka hai');
         const cust = custRes.recordset[0];
 
-        const govtFee = money(input.govtFee !== undefined ? input.govtFee : svc.GovtFee);
-        const operatorFee = money(input.operatorFee !== undefined ? input.operatorFee : svc.OperatorFee);
+        const govtFee = Math.max(0, money(input.govtFee !== undefined ? input.govtFee : svc.GovtFee));
+        const operatorFee = Math.max(0, money(input.operatorFee !== undefined ? input.operatorFee : svc.OperatorFee));
         const totalFee = money(govtFee + operatorFee);
         const paidAmount = clampPaid(input.paidAmount !== undefined ? input.paidAmount : totalFee, totalFee);
         const balanceAmount = money(Math.max(0, totalFee - paidAmount));
@@ -353,8 +350,8 @@ async function updateServiceRecord(recordId, input, userId) {
         const mod = await ensureModuleRegistered(moduleCode, tQuery);
         const modulePrefix = mod?.prefix || String(moduleCode).substring(0, 4).toUpperCase();
 
-        const govtFee = money(input.govtFee !== undefined ? input.govtFee : cur.GovtFee);
-        const operatorFee = money(input.operatorFee !== undefined ? input.operatorFee : cur.OperatorFee);
+        const govtFee = Math.max(0, money(input.govtFee !== undefined ? input.govtFee : cur.GovtFee));
+        const operatorFee = Math.max(0, money(input.operatorFee !== undefined ? input.operatorFee : cur.OperatorFee));
         const totalFee = money(govtFee + operatorFee);
         const paidAmount = clampPaid(input.paidAmount !== undefined ? input.paidAmount : cur.PaidAmount, totalFee);
         const balanceAmount = money(Math.max(0, totalFee - paidAmount));

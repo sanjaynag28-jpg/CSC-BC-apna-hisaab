@@ -50,7 +50,7 @@ router.get('/check-aadhaar', async (req, res) => {
 
         const userId = req.user.UserID;
         let sql = `
-            SELECT c.CustomerID, c.CustomerName, c.Phone, c.AadhaarNumber, c.DateOfBirth, c.Address, c.Email, c.FamilyName, c.Relationship, c.IsFamilyHead
+            SELECT c.CustomerID, c.CustomerName, c.Phone, c.AadhaarNumber, c.DateOfBirth, c.Address, c.Email, c.FamilyName, c.Relationship, c.IsFamilyHead, c.CurrentBalance, c.BalanceType, c.KhataMode, c.FamilyID
             FROM Customers c
             WHERE c.IsActive = 1 AND c.UserID = @userId AND (c.AadhaarNumber = @aadhaar OR REPLACE(REPLACE(c.AadhaarNumber, ' ', ''), '-', '') = @aadhaar)
         `;
@@ -81,6 +81,88 @@ router.get('/check-aadhaar', async (req, res) => {
         });
     } catch (err) {
         console.error('Error checking customer aadhaar:', err);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// --------------------------------------------------------------------------
+// 0.2 AUTOFILL SEARCH FOR CSP EXTENSION (Name, Mobile, Aadhaar + Last Bank)
+// --------------------------------------------------------------------------
+router.get('/autofill-search', async (req, res) => {
+    try {
+        const userId = req.user.UserID;
+        const rawQ = (req.query.q || '').trim();
+        const limit = clampInt(req.query.limit, 1, 30, 15);
+        const cleanDigits = rawQ.replace(/\D/g, '');
+        const digitPattern = cleanDigits ? `%${cleanDigits}%` : '';
+
+        let whereExtra = '';
+        const params = { userId };
+
+        if (rawQ) {
+            const escaped = escapeLike(rawQ);
+            params.q = `%${escaped}%`;
+            params.exactStart = `${escaped}%`;
+            params.cleanDigits = cleanDigits;
+            params.digitPattern = digitPattern;
+            whereExtra = ` AND (
+                c.CustomerName LIKE @q ESCAPE '\\' OR
+                c.Phone LIKE @q ESCAPE '\\' OR
+                c.AadhaarNumber LIKE @q ESCAPE '\\' OR
+                (@cleanDigits <> '' AND LEN(@cleanDigits) >= 3 AND (
+                    REPLACE(REPLACE(ISNULL(c.AadhaarNumber, ''), ' ', ''), '-', '') LIKE @digitPattern OR
+                    REPLACE(REPLACE(ISNULL(c.Phone, ''), ' ', ''), '-', '') LIKE @digitPattern
+                ))
+            )`;
+        }
+
+        const orderClause = rawQ
+            ? `CASE WHEN c.CustomerName LIKE @exactStart ESCAPE '\\' THEN 0
+                    WHEN c.Phone LIKE @exactStart ESCAPE '\\' THEN 1
+                    WHEN c.AadhaarNumber LIKE @exactStart ESCAPE '\\' THEN 2
+                    ELSE 3 END, c.CustomerID DESC`
+            : `c.CustomerID DESC`;
+
+        const sql = `
+            SELECT
+                c.CustomerID,
+                c.CustomerName,
+                c.Phone,
+                c.AadhaarNumber,
+                (SELECT b.BankName
+                 FROM BCTransactions b
+                 WHERE b.UserID = @userId
+                   AND b.BankName IS NOT NULL
+                   AND TRIM(b.BankName) <> ''
+                   AND (
+                       b.CustomerID = c.CustomerID
+                       OR (c.Phone IS NOT NULL AND TRIM(c.Phone) <> '' AND b.CustomerPhone = c.Phone)
+                   )
+                 ORDER BY b.BCID DESC
+                 LIMIT 1) AS LastBankName
+            FROM Customers c
+            WHERE c.IsActive = 1 AND c.UserID = @userId
+            ${whereExtra}
+            ORDER BY ${orderClause}
+            LIMIT ${limit}
+        `;
+
+        const result = await query(sql, params);
+        const rows = (result.recordset || []).map(r => {
+            const cleanPhone = normalizePhone(r.Phone) || '';
+            const cleanAadhaar = normalizeAadhaar(r.AadhaarNumber) || '';
+            return {
+                customerId: r.CustomerID,
+                customerName: r.CustomerName || '',
+                mobile: cleanPhone,
+                aadhaar: cleanAadhaar,
+                lastBankName: (r.LastBankName || '').trim()
+            };
+        });
+
+        res.json({ success: true, data: rows });
+    } catch (err) {
+        console.error('Error in autofill-search:', err);
         res.status(500).json({ success: false, error: err.message });
     }
 });
@@ -619,7 +701,7 @@ router.get('/', async (req, res) => {
             LEFT JOIN (
                 SELECT CustomerID, COUNT(*) as TotalBills
                 FROM Invoices
-                WHERE Status != 'Cancelled'
+                WHERE Status != 'Cancelled' AND UserID = @userId
                 GROUP BY CustomerID
             ) inv ON c.CustomerID = inv.CustomerID
             LEFT JOIN (
@@ -629,6 +711,7 @@ router.get('/', async (req, res) => {
                        SUM(CASE WHEN EntryType = 'Got' THEN Amount ELSE 0 END) as TotalGot,
                        MAX(EntryDate) as LastKhataDate
                 FROM KhataEntries
+                WHERE UserID = @userId
                 GROUP BY CustomerID
             ) k ON c.CustomerID = k.CustomerID
             ${whereSql}
