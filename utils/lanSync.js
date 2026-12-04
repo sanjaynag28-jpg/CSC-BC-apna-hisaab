@@ -61,7 +61,7 @@ function collectDeltaRows(db, since, scopeUserId = 1, includePendingOnly = false
             sql += ` AND ("UpdatedAt" > ? OR "SyncStatus" = 'PENDING_SN')`;
             params.push(since);
         }
-        sql += ` ORDER BY "${def.pk}" ASC LIMIT 500`;
+        sql += ` ORDER BY "${def.pk}" ASC LIMIT 50000`;
 
         const rows = db.prepare(sql).all(...params);
         if (!rows.length) continue;
@@ -212,7 +212,25 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1) {
                 const colSql = allowedCols.map(c => `"${c}"`).join(', ');
                 const phSql = allowedCols.map(() => '?').join(', ');
                 const vals = allowedCols.map(c => mapped[c]);
-                const res = db.prepare(`INSERT INTO "${def.table}" (${colSql}) VALUES (${phSql})`).run(...vals);
+                let res = null;
+                try {
+                    res = db.prepare(`INSERT INTO "${def.table}" (${colSql}) VALUES (${phSql})`).run(...vals);
+                } catch (insErr) {
+                    // Handle multi-tenant UNIQUE(SourceModule, SourceID, LineType) collision on Transactions
+                    if (def.table === 'Transactions' && /UNIQUE constraint failed/i.test(insErr.message) && colsSet.has('SourceID')) {
+                        const sidIdx = allowedCols.indexOf('SourceID');
+                        if (sidIdx >= 0) {
+                            vals[sidIdx] = (Number(mapped.SourceID || 0) || 0) + (targetUserId * 1000000);
+                            try {
+                                res = db.prepare(`INSERT INTO "${def.table}" (${colSql}) VALUES (${phSql})`).run(...vals);
+                            } catch (_) { continue; }
+                        } else {
+                            continue;
+                        }
+                    } else {
+                        continue;
+                    }
+                }
                 const newId = Number(res.lastInsertRowid);
                 appliedCount++;
 

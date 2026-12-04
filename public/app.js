@@ -30577,7 +30577,7 @@ window.loadLicenseSettingsUI = loadLicenseSettingsUI;
 // ---------------------------------------------------------------------------
 // MULTI-PC 2-WAY LAN SYNC SETTINGS (Optional Master / Agent)
 // ---------------------------------------------------------------------------
-function onLanSyncRoleChange() {
+function onLanSyncRoleChange(fromUserAction = false) {
     const role = document.getElementById('lanSyncRole')?.value || 'STANDALONE';
     const isAgent = role === 'AGENT';
     const isMaster = role === 'MASTER';
@@ -30592,7 +30592,7 @@ function onLanSyncRoleChange() {
     show('lanSyncAgentBtn', isAgent);
     show('lanSyncMetaRow', isAgent || isMaster);
     show('lanSyncNowBtn', isAgent);
-    if (isAgent && typeof window.showServerModePickerModal === 'function') {
+    if (fromUserAction && isAgent && typeof window.showServerModePickerModal === 'function') {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         window.currentUser = null;
