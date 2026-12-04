@@ -55,7 +55,9 @@ const PUBLIC_PATHS = [
     '/sync/beacon',
     '/api/sync/beacon',
     '/sync/pair',
-    '/api/sync/pair'
+    '/api/sync/pair',
+    '/sync/verify-agent',
+    '/api/sync/verify-agent'
 ];
 
 function normalizePath(p) {

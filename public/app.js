@@ -30592,7 +30592,14 @@ function onLanSyncRoleChange() {
     show('lanSyncAgentBtn', isAgent);
     show('lanSyncMetaRow', isAgent || isMaster);
     show('lanSyncNowBtn', isAgent);
-    if (isAgent) {
+    if (isAgent && typeof window.showServerModePickerModal === 'function') {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+        window.currentUser = null;
+        window.showServerModePickerModal();
+        const sharedBtn = document.getElementById('smpSharedPcBtn');
+        if (sharedBtn) sharedBtn.click();
+    } else if (isAgent) {
         discoverMastersForAgent();
     }
 }

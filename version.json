@@ -1,8 +1,8 @@
 {
-  "version": "1.0.102",
+  "version": "1.0.103",
   "critical": true,
   "releasedAt": "2026-12-04",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "v1.0.102: Show discovered Main PC ShopName & PC Name on Agent Wi-Fi scan, then prompt 6-digit PIN on Connect"
+  "notes": "v1.0.103: Agent Mode auto-logout to Own PC Server vs Shared Network PC Server picker, Wi-Fi Main PC discovery + 6-digit PIN + Dukaan & Mitra Agent Login"
 }

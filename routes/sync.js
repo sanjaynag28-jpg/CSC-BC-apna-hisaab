@@ -12,7 +12,9 @@ const router = express.Router();
 const os = require('os');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 const { getDb } = require('../database/db');
+const { JWT_SECRET } = require('../middleware/auth');
 const { ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
 const { processMasterExchange, runAgentSyncCycle, getPendingSnCount, discoverMasterOnLan, discoverMastersOnLan } = require('../utils/lanSync');
 
@@ -352,6 +354,188 @@ router.post('/auto-connect', async (req, res) => {
         });
     } catch (err) {
         console.error('[Auto-Connect Error]:', err);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// POST /api/sync/verify-agent - Master verifies 6-digit PIN + Dukaan & Mitra (Users) credentials
+router.post('/verify-agent', async (req, res) => {
+    try {
+        const db = getDb();
+        ensureSyncSchema(db);
+        const cfg = getSyncConfigSync(db);
+        if (!cfg.syncEnabled || cfg.syncRole !== 'MASTER') {
+            return res.status(403).json({ success: false, error: 'Ye PC Master Server mode me nahi hai.' });
+        }
+        const pin = String(req.body?.pin || '').trim();
+        if (!cfg.syncKey || pin !== cfg.syncKey) {
+            return res.status(401).json({ success: false, error: 'Galat 6-digit Connect PIN!' });
+        }
+        const username = String(req.body?.username || '').trim();
+        const password = String(req.body?.password || '');
+        if (!username || !password) {
+            return res.status(400).json({ success: false, error: 'Dukaan & Mitra ka Agent Username aur Password daalein.' });
+        }
+
+        const u = db.prepare('SELECT * FROM "Users" WHERE LOWER("Username") = LOWER(?) AND "IsActive" = 1 LIMIT 1').get(username);
+        if (!u) {
+            return res.status(401).json({ success: false, error: 'Main PC ke Dukaan & Mitra Prabandhan me ye Agent ID nahi mili.' });
+        }
+        const okPass = await bcrypt.compare(password, u.PasswordHash || '');
+        if (!okPass) {
+            return res.status(401).json({ success: false, error: 'Agent Password galat hai.' });
+        }
+
+        const cleanCode = String(u.Username || 'AG1').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 12) || 'AG1';
+        res.json({
+            success: true,
+            user: {
+                username: u.Username,
+                shopName: u.ShopName || 'Main Shop',
+                ownerName: u.OwnerName || u.Username,
+                agentCode: cleanCode
+            }
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// POST /api/sync/agent-login - Authenticate Agent against Master (or offline cache) & return isolated local JWT
+router.post('/agent-login', async (req, res) => {
+    try {
+        const db = getDb();
+        ensureSyncSchema(db);
+        const body = req.body || {};
+        const pin = String(body.pin || '').trim();
+        let masterUrl = normalizeUrl(body.masterUrl);
+        const username = String(body.username || '').trim();
+        const password = String(body.password || '');
+
+        if (!username || !password) {
+            return res.status(400).json({ success: false, error: 'Agent Username aur Password dono daalein.' });
+        }
+
+        if (!masterUrl) {
+            const curCfg = getSyncConfigSync(db);
+            masterUrl = curCfg.masterUrl || '';
+        }
+
+        let verifiedProfile = null;
+        let masterReachable = false;
+
+        if (masterUrl && pin) {
+            try {
+                const ctrl = new AbortController();
+                const t = setTimeout(() => ctrl.abort(), 4500);
+                const resp = await fetch(`${masterUrl}/api/sync/verify-agent`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ pin, username, password }),
+                    signal: ctrl.signal
+                });
+                clearTimeout(t);
+                masterReachable = true;
+                const j = await resp.json().catch(() => ({}));
+                if (!resp.ok || !j.success) {
+                    return res.status(resp.status || 401).json({
+                        success: false,
+                        error: j.error || 'Agent Login verify nahi hua.'
+                    });
+                }
+                verifiedProfile = j.user;
+            } catch (_) {
+                masterReachable = false;
+            }
+        }
+
+        let agentUserRow = db.prepare('SELECT * FROM "Users" WHERE LOWER("Username") = LOWER(?) AND "IsActive" = 1 LIMIT 1').get(username);
+
+        if (masterReachable && verifiedProfile) {
+            const hash = await bcrypt.hash(password, 10);
+            if (agentUserRow && Number(agentUserRow.UserID) !== 1) {
+                db.prepare(`
+                    UPDATE "Users"
+                    SET "PasswordHash" = ?, "ShopName" = ?, "OwnerName" = ?, "Role" = 'User', "ParentUserID" = NULL, "IsActive" = 1, "UpdatedAt" = datetime('now', 'localtime')
+                    WHERE "UserID" = ?
+                `).run(hash, verifiedProfile.shopName, verifiedProfile.ownerName, agentUserRow.UserID);
+                agentUserRow = db.prepare('SELECT * FROM "Users" WHERE "UserID" = ?').get(agentUserRow.UserID);
+            } else if (!agentUserRow) {
+                const apiToken = crypto.randomBytes(24).toString('hex');
+                const ins = db.prepare(`
+                    INSERT INTO "Users" ("Username", "PasswordHash", "ShopName", "OwnerName", "Role", "IsActive", "ApiToken", "ParentUserID", "CreatedAt", "UpdatedAt")
+                    VALUES (?, ?, ?, ?, 'User', 1, ?, NULL, datetime('now', 'localtime'), datetime('now', 'localtime'))
+                `).run(verifiedProfile.username, hash, verifiedProfile.shopName, verifiedProfile.ownerName, apiToken);
+                agentUserRow = db.prepare('SELECT * FROM "Users" WHERE "UserID" = ?').get(ins.lastInsertRowid);
+            } else {
+                return res.status(400).json({ success: false, error: 'Main PC ka username local admin se alag rakhein (jaise ag1 / shop2).' });
+            }
+
+            db.prepare(`
+                UPDATE "LanSyncConfig"
+                SET "SyncEnabled" = 1, "SyncRole" = 'AGENT', "AgentCode" = ?, "MasterUrl" = ?, "SyncKey" = ?, "SyncUserId" = ?,
+                    "UpdatedAt" = datetime('now', 'localtime')
+                WHERE "ConfigID" = 1
+            `).run(verifiedProfile.agentCode, masterUrl, pin, agentUserRow.UserID);
+            invalidateSyncConfigCache();
+        } else {
+            // Main PC is offline -> allow cached Agent login locally
+            if (!agentUserRow || Number(agentUserRow.UserID) === 1) {
+                return res.status(401).json({ success: false, error: 'Main PC offline hai aur is PC par ye Agent pehle se login nahi tha. Ek baar Main PC ON karke connect karein.' });
+            }
+            const okLocal = await bcrypt.compare(password, agentUserRow.PasswordHash || '');
+            if (!okLocal) {
+                return res.status(401).json({ success: false, error: 'Galat Agent Password.' });
+            }
+            db.prepare(`
+                UPDATE "LanSyncConfig"
+                SET "SyncEnabled" = 1, "SyncRole" = 'AGENT', "SyncUserId" = ?, "UpdatedAt" = datetime('now', 'localtime')
+                WHERE "ConfigID" = 1
+            `).run(agentUserRow.UserID);
+            invalidateSyncConfigCache();
+        }
+
+        // Trigger initial sync (non-blocking if offline)
+        const syncRes = await runAgentSyncCycle().catch(() => ({ ok: false }));
+
+        const userPayload = {
+            UserID: Number(agentUserRow.UserID),
+            ActualUserID: Number(agentUserRow.UserID),
+            Username: agentUserRow.Username,
+            ShopName: agentUserRow.ShopName,
+            OwnerName: agentUserRow.OwnerName,
+            ActorName: agentUserRow.OwnerName || agentUserRow.Username,
+            Role: 'User',
+            IsStaff: false
+        };
+        const token = jwt.sign(userPayload, JWT_SECRET, { expiresIn: '30d' });
+
+        res.json({
+            success: true,
+            token,
+            user: userPayload,
+            syncResult: syncRes,
+            message: `✅ Shared Network Server se connect ho gaye! (${userPayload.ShopName})`
+        });
+    } catch (err) {
+        console.error('[Agent Login Error]:', err);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// POST /api/sync/switch-own-pc - Switch back to Own PC Server (Standalone local data)
+router.post('/switch-own-pc', (req, res) => {
+    try {
+        const db = getDb();
+        ensureSyncSchema(db);
+        db.prepare(`
+            UPDATE "LanSyncConfig"
+            SET "SyncEnabled" = 0, "SyncRole" = 'STANDALONE', "UpdatedAt" = datetime('now', 'localtime')
+            WHERE "ConfigID" = 1
+        `).run();
+        invalidateSyncConfigCache();
+        res.json({ success: true, message: '✅ Own PC Server (Apna Local Data) active ho gaya.' });
+    } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
 });
