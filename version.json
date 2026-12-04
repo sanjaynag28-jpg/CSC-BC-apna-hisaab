@@ -1,8 +1,8 @@
 {
-  "version": "1.0.100",
+  "version": "1.0.101",
   "critical": true,
   "releasedAt": "2026-12-04",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "v1.0.100: PAC Generated Popup, Aadhaar Print SNCRM Studio + PDF Password Modal, Unified Extension (DigiPay Web/Lite CRM Search & Autofill + Project-Linked License + Full Control Center), Opt-in Multi-PC 2-Way LAN Sync (Master/Agent PENDING SN)"
+  "notes": "v1.0.101: Wi-Fi Auto-Detect Main PC & 1-Field 6-Digit PIN Agent Pairing, Per-UserID Isolated Agent Login, Project-Linked CSP Extension License"
 }
