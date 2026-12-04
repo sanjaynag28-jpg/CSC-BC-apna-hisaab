@@ -8,6 +8,7 @@
  * ---------------------------------------------------------------------------
  */
 
+const os = require('os');
 const { getDb } = require('../database/db');
 const { SYNC_TABLES, ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
 
@@ -393,9 +394,55 @@ function startLanSyncBackgroundLoop() {
     if (typeof syncTimer.unref === 'function') syncTimer.unref();
 }
 
+async function probeMasterBeacon(baseUrl) {
+    try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 650);
+        const r = await fetch(`${baseUrl}/api/sync/beacon`, { signal: ctrl.signal });
+        clearTimeout(t);
+        if (!r.ok) return null;
+        const j = await r.json().catch(() => null);
+        if (j && j.success && j.isMaster) return baseUrl;
+    } catch (_) { }
+    return null;
+}
+
+async function discoverMasterOnLan(port = 4000) {
+    const ifaces = os.networkInterfaces();
+    const localIps = new Set();
+    const prefixes = new Set();
+
+    for (const list of Object.values(ifaces)) {
+        for (const info of (list || [])) {
+            if (!info || info.internal || info.family !== 'IPv4') continue;
+            localIps.add(info.address);
+            const parts = info.address.split('.');
+            if (parts.length === 4) prefixes.add(`${parts[0]}.${parts[1]}.${parts[2]}`);
+        }
+    }
+
+    const candidates = [];
+    for (const pfx of prefixes) {
+        for (let i = 1; i <= 254; i++) {
+            const ip = `${pfx}.${i}`;
+            if (!localIps.has(ip)) candidates.push(`http://${ip}:${port}`);
+        }
+    }
+
+    // Probe in batches of 45 so full /24 Wi-Fi scan completes in ~1-2 seconds
+    for (let i = 0; i < candidates.length; i += 45) {
+        const batch = candidates.slice(i, i + 45);
+        const found = await Promise.all(batch.map(probeMasterBeacon));
+        const hit = found.find(Boolean);
+        if (hit) return hit;
+    }
+    return null;
+}
+
 module.exports = {
     processMasterExchange,
     runAgentSyncCycle,
     getPendingSnCount,
-    startLanSyncBackgroundLoop
+    startLanSyncBackgroundLoop,
+    discoverMasterOnLan
 };

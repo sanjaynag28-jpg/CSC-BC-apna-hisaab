@@ -30585,11 +30585,9 @@ function onLanSyncRoleChange() {
         const el = document.getElementById(id);
         if (el) el.style.display = vis ? '' : 'none';
     };
-    show('lanSyncAgentCodeGroup', isAgent);
-    show('lanSyncMasterUrlGroup', isAgent);
     show('lanSyncKeyGroup', isAgent || isMaster);
-    show('lanSyncAgentUserGroup', isAgent);
-    show('lanSyncAgentPassGroup', isAgent);
+    show('lanSyncMasterUrlGroup', isAgent);
+    show('lanSyncSaveBtn', !isAgent);
     show('lanSyncAgentBtn', isAgent);
     show('lanSyncMetaRow', isAgent || isMaster);
     show('lanSyncNowBtn', isAgent);
@@ -30700,29 +30698,42 @@ async function runLanSyncNow() {
     }
 }
 
-async function setupAgentLoginFromUI() {
-    const payload = {
-        agentUsername: document.getElementById('lanSyncAgentUser')?.value?.trim() || 'ag1',
-        agentPassword: document.getElementById('lanSyncAgentPass')?.value || '',
-        agentCode: document.getElementById('lanSyncAgentCode')?.value?.trim() || 'AG1',
-        masterUrl: document.getElementById('lanSyncMasterUrl')?.value?.trim() || '',
-        syncKey: document.getElementById('lanSyncKey')?.value?.trim() || ''
-    };
+async function autoConnectAgentWithPin() {
+    const pin = document.getElementById('lanSyncKey')?.value?.trim() || '';
+    const masterUrl = document.getElementById('lanSyncMasterUrl')?.value?.trim() || '';
+    if (!/^\d{6}$/.test(pin)) {
+        alert('❌ Main PC wala 6-digit numeric PIN daalein (jaise 482910)');
+        return;
+    }
+    const btn = document.getElementById('lanSyncAgentBtn');
+    const oldHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = '🔍 Main PC dhoondh raha hai...';
+    }
     try {
-        const res = await fetch(`${API}/sync/setup-agent-login`, {
+        const res = await fetch(`${API}/sync/auto-connect`, {
             method: 'POST',
             headers: typeof getAuthHeaders === 'function' ? getAuthHeaders(true) : { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+            body: JSON.stringify({ pin, masterUrl })
         });
         const json = await res.json();
         if (!json.success) {
-            alert('❌ ' + (json.error || 'Agent login setup fail ho gaya'));
+            alert('❌ ' + (json.error || 'Connect nahi ho saka'));
             return;
         }
+        const urlEl = document.getElementById('lanSyncMasterUrl');
+        if (urlEl && json.masterUrl) urlEl.value = json.masterUrl;
         if (json.config) renderLanSyncBadge(json.config, 0);
-        if (typeof showToast === 'function') showToast(json.message || '✅ Agent Login ready!', 'success');
+        if (typeof showToast === 'function') showToast(json.message || '✅ Connected!', 'success');
+        alert(json.message);
     } catch (err) {
         alert('❌ Error: ' + err.message);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = oldHtml;
+        }
     }
 }
 
@@ -30730,5 +30741,5 @@ window.onLanSyncRoleChange = onLanSyncRoleChange;
 window.loadLanSyncSettings = loadLanSyncSettings;
 window.saveLanSyncSettings = saveLanSyncSettings;
 window.runLanSyncNow = runLanSyncNow;
-window.setupAgentLoginFromUI = setupAgentLoginFromUI;
+window.autoConnectAgentWithPin = autoConnectAgentWithPin;
 

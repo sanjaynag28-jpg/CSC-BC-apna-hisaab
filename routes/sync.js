@@ -13,7 +13,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { getDb } = require('../database/db');
 const { ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
-const { processMasterExchange, runAgentSyncCycle, getPendingSnCount } = require('../utils/lanSync');
+const { processMasterExchange, runAgentSyncCycle, getPendingSnCount, discoverMasterOnLan } = require('../utils/lanSync');
 
 function normalizeUrl(raw) {
     let s = String(raw || '').trim();
@@ -64,7 +64,10 @@ router.post('/config', (req, res) => {
 
         let syncKey = String(body.syncKey || '').trim();
         if (syncEnabled && !syncKey) {
-            syncKey = crypto.randomBytes(6).toString('hex').toUpperCase();
+            syncKey = String(Math.floor(100000 + Math.random() * 900000));
+        }
+        if (syncRole === 'MASTER' && !/^\d{6}$/.test(syncKey)) {
+            return res.status(400).json({ success: false, error: '6-digit numeric PIN daalein (jaise 123456)' });
         }
         let syncUserId = Number(body.syncUserId || getSyncConfigSync(db).syncUserId || 1);
         if (syncRole === 'MASTER') {
@@ -198,6 +201,138 @@ router.post('/run-now', async (req, res) => {
         const latestCfg = getSyncConfigSync(db);
         res.json({ success: !!result.ok, result, config: latestCfg, pendingSnCount });
     } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// GET /api/sync/beacon - Lightweight LAN discovery beacon (no secrets)
+router.get('/beacon', (req, res) => {
+    try {
+        const db = getDb();
+        ensureSyncSchema(db);
+        const cfg = getSyncConfigSync(db);
+        res.json({
+            success: true,
+            isMaster: Boolean(cfg.syncEnabled && cfg.syncRole === 'MASTER')
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// POST /api/sync/pair - Master verifies 6-digit PIN & assigns AgentCode (AG1, AG2...)
+router.post('/pair', (req, res) => {
+    try {
+        const db = getDb();
+        ensureSyncSchema(db);
+        const cfg = getSyncConfigSync(db);
+        if (!cfg.syncEnabled || cfg.syncRole !== 'MASTER') {
+            return res.status(403).json({ success: false, error: 'Ye PC Master Server mode me nahi hai.' });
+        }
+        const pin = String(req.body?.pin || '').trim();
+        if (!cfg.syncKey || pin !== cfg.syncKey) {
+            return res.status(401).json({ success: false, error: 'Galat 6-digit PIN! Master PC wala sahi 6-digit PIN daalein.' });
+        }
+
+        // Assign AG1, AG2... cleanly based on distinct AgentCodes already seen in UniversalTxnRegistry
+        const seen = db.prepare(`SELECT DISTINCT "AgentCode" FROM "UniversalTxnRegistry" WHERE "AgentCode" LIKE 'AG%'`).all();
+        const usedNums = new Set(seen.map(r => parseInt(String(r.AgentCode || '').replace(/^AG/i, ''), 10)).filter(n => n > 0));
+        let nextNum = 1;
+        while (usedNums.has(nextNum)) nextNum++;
+        const agentCode = `AG${nextNum}`;
+        const agentUsername = `ag${nextNum}`;
+
+        res.json({
+            success: true,
+            agentCode,
+            agentUsername,
+            syncKey: cfg.syncKey
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// POST /api/sync/auto-connect - Agent enters ONLY 6-digit PIN; auto-detects Master on Wi-Fi & creates Agent Login
+router.post('/auto-connect', async (req, res) => {
+    try {
+        const db = getDb();
+        ensureSyncSchema(db);
+        const pin = String(req.body?.pin || '').trim();
+        let masterUrl = normalizeUrl(req.body?.masterUrl);
+
+        if (!/^\d{6}$/.test(pin)) {
+            return res.status(400).json({ success: false, error: '6-digit numeric PIN daalein (jaise 123456)' });
+        }
+
+        if (!masterUrl) {
+            const port = Number(process.env.PORT || 4000);
+            masterUrl = await discoverMasterOnLan(port);
+        }
+        if (!masterUrl) {
+            return res.status(404).json({
+                success: false,
+                needMasterUrl: true,
+                error: 'Same Wi-Fi par Main PC auto-detect nahi hua. Check karein ki Main PC ON hai aur Master mode me hai (ya Main PC IP daalein).'
+            });
+        }
+
+        const pairResp = await fetch(`${masterUrl}/api/sync/pair`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin })
+        });
+        const pairJson = await pairResp.json().catch(() => ({}));
+        if (!pairResp.ok || !pairJson.success) {
+            return res.status(pairResp.status || 401).json({
+                success: false,
+                error: pairJson.error || '6-digit PIN match nahi hua'
+            });
+        }
+
+        const agentCode = pairJson.agentCode || 'AG1';
+        const username = pairJson.agentUsername || 'ag1';
+        const hash = await bcrypt.hash(pin, 10);
+
+        const existing = db.prepare('SELECT "UserID" FROM "Users" WHERE LOWER("Username") = ? LIMIT 1').get(username);
+        let agentUserId = null;
+        if (existing) {
+            agentUserId = Number(existing.UserID);
+            db.prepare(`
+                UPDATE "Users"
+                SET "PasswordHash" = ?, "OwnerName" = ?, "Role" = 'User', "ParentUserID" = NULL, "IsActive" = 1, "UpdatedAt" = datetime('now', 'localtime')
+                WHERE "UserID" = ?
+            `).run(hash, `Agent ${agentCode}`, agentUserId);
+        } else {
+            const apiToken = crypto.randomBytes(24).toString('hex');
+            const ins = db.prepare(`
+                INSERT INTO "Users" ("Username", "PasswordHash", "ShopName", "OwnerName", "Role", "IsActive", "ApiToken", "ParentUserID", "CreatedAt", "UpdatedAt")
+                VALUES (?, ?, ?, ?, 'User', 1, ?, NULL, datetime('now', 'localtime'), datetime('now', 'localtime'))
+            `).run(username, hash, `Main Shop (${agentCode})`, `Agent ${agentCode}`, apiToken);
+            agentUserId = Number(ins.lastInsertRowid);
+        }
+
+        db.prepare(`
+            UPDATE "LanSyncConfig"
+            SET "SyncEnabled" = 1, "SyncRole" = 'AGENT', "AgentCode" = ?, "MasterUrl" = ?, "SyncKey" = ?, "SyncUserId" = ?,
+                "UpdatedAt" = datetime('now', 'localtime')
+            WHERE "ConfigID" = 1
+        `).run(agentCode, masterUrl, pin, agentUserId);
+        invalidateSyncConfigCache();
+
+        const syncRes = await runAgentSyncCycle().catch(() => ({ ok: false }));
+        const updated = getSyncConfigSync(db);
+        res.json({
+            success: true,
+            config: updated,
+            masterUrl,
+            agentCode,
+            agentUsername: username,
+            syncResult: syncRes,
+            message: `✅ Connected! Main PC (${masterUrl}) mil gaya. Login ke liye Username: '${username}' aur Password: '${pin}' use karein.`
+        });
+    } catch (err) {
+        console.error('[Auto-Connect Error]:', err);
         res.status(500).json({ success: false, error: err.message });
     }
 });

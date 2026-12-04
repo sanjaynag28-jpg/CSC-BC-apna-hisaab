@@ -6058,34 +6058,22 @@
                                 <span class="rb-pill-status" id="lanSyncBadge" style="background: rgba(100,116,139,0.18); color: #94a3b8;">Standalone (OFF)</span>
                             </div>
 
-                            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 14px;">
+                            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 14px;">
                                 <div class="form-group" style="margin-bottom:0;">
                                     <label style="font-size:11.5px; font-weight:700;">Multi-PC Sync Mode</label>
                                     <select id="lanSyncRole" onchange="onLanSyncRoleChange()" style="width:100%;">
                                         <option value="STANDALONE">Standalone (OFF — Single PC Default)</option>
                                         <option value="MASTER">👑 Main Server (Master — Official SN)</option>
-                                        <option value="AGENT">👤 Agent PC (2nd/3rd Shop — PENDING SN)</option>
+                                        <option value="AGENT">👤 Agent PC (2nd/3rd Shop — Auto-Detect)</option>
                                     </select>
                                 </div>
-                                <div class="form-group" id="lanSyncAgentCodeGroup" style="margin-bottom:0; display:none;">
-                                    <label style="font-size:11.5px; font-weight:700;">Agent Code (e.g. AG1, AG2)</label>
-                                    <input type="text" id="lanSyncAgentCode" placeholder="AG1" maxlength="12" style="width:100%; text-transform:uppercase;" />
+                                <div class="form-group" id="lanSyncKeyGroup" style="margin-bottom:0; display:none;">
+                                    <label style="font-size:11.5px; font-weight:700;">6-Digit Connect PIN (Numeric)</label>
+                                    <input type="text" id="lanSyncKey" inputmode="numeric" maxlength="6" placeholder="e.g. 482910" style="width:100%; font-family:monospace; font-size:16px; font-weight:800; letter-spacing:0.15em;" />
                                 </div>
                                 <div class="form-group" id="lanSyncMasterUrlGroup" style="margin-bottom:0; display:none;">
-                                    <label style="font-size:11.5px; font-weight:700;">Main PC URL (Wi-Fi IP)</label>
-                                    <input type="text" id="lanSyncMasterUrl" placeholder="http://192.168.10.102:4000" style="width:100%;" />
-                                </div>
-                                <div class="form-group" id="lanSyncKeyGroup" style="margin-bottom:0; display:none;">
-                                    <label style="font-size:11.5px; font-weight:700;">Shared Sync Key (Dono PC me Same)</label>
-                                    <input type="text" id="lanSyncKey" placeholder="Auto-generate ya apna key likhein" style="width:100%;" />
-                                </div>
-                                <div class="form-group" id="lanSyncAgentUserGroup" style="margin-bottom:0; display:none;">
-                                    <label style="font-size:11.5px; font-weight:700;">Agent Login Username (e.g. ag1)</label>
-                                    <input type="text" id="lanSyncAgentUser" placeholder="ag1" style="width:100%;" />
-                                </div>
-                                <div class="form-group" id="lanSyncAgentPassGroup" style="margin-bottom:0; display:none;">
-                                    <label style="font-size:11.5px; font-weight:700;">Agent Login Password</label>
-                                    <input type="password" id="lanSyncAgentPass" placeholder="Min 4 chars" style="width:100%;" />
+                                    <label style="font-size:11.5px; font-weight:700;">Main PC IP (Optional — Auto-Detect)</label>
+                                    <input type="text" id="lanSyncMasterUrl" placeholder="Auto-detect hoga (khali chhodein)" style="width:100%;" />
                                 </div>
                             </div>
 
@@ -6095,11 +6083,11 @@
                             </div>
 
                             <div class="sfc-footer" style="margin-top: 14px; flex-wrap:wrap; gap:8px;">
-                                <button type="button" class="btn-primary btn-sm" onclick="saveLanSyncSettings()">
+                                <button type="button" class="btn-primary btn-sm" id="lanSyncSaveBtn" onclick="saveLanSyncSettings()">
                                     <i data-lucide="save"></i> Sync Settings Save Karein
                                 </button>
-                                <button type="button" class="btn-primary btn-sm" id="lanSyncAgentBtn" onclick="setupAgentLoginFromUI()" style="display:none; background: linear-gradient(135deg,#7c3aed,#2563eb);">
-                                    <i data-lucide="user-plus"></i> Agent Login Auto-Create &amp; Link Karein
+                                <button type="button" class="btn-primary btn-sm" id="lanSyncAgentBtn" onclick="autoConnectAgentWithPin()" style="display:none; background: linear-gradient(135deg,#7c3aed,#2563eb);">
+                                    <i data-lucide="wifi"></i> Auto-Detect Main PC &amp; Connect
                                 </button>
                                 <button type="button" class="btn-success btn-sm" id="lanSyncNowBtn" onclick="runLanSyncNow()" style="display:none;">
                                     <i data-lucide="refresh-cw"></i> Sync Now (Main PC Se)
