@@ -1203,6 +1203,18 @@ $BtnSavePush.Add_Click({
     $selKey = $ComboKeys.SelectedItem
     if ($selKey) {
         $newKeyCode = $TxtKeyCode.Text.Trim().ToUpper()
+
+        # Never silently overwrite a different existing key when renaming.
+        if ($newKeyCode -and $newKeyCode -ne $selKey -and $script:keysDict.ContainsKey($newKeyCode)) {
+            [System.Windows.MessageBox]::Show("की '$newKeyCode' पहले से मौजूद है। कृपया दूसरा कोड चुनें।", "Duplicate Key", [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Warning) | Out-Null
+            $BtnSavePush.IsEnabled = $true
+            $PbPush.Visibility = [Windows.Visibility]::Collapsed
+            $PbPush.IsIndeterminate = $false
+            $TxtStatusLog.Text = "❌ यह की कोड पहले से मौजूद है, सेव नहीं हुआ।"
+            $TxtStatusLog.Foreground = [Windows.Media.Brushes]::Red
+            return
+        }
+
         if ($newKeyCode -and $newKeyCode -ne $selKey -and $script:keysDict.ContainsKey($selKey)) {
             $script:keysDict.Remove($selKey)
         }
@@ -1216,6 +1228,13 @@ $BtnSavePush.Add_Click({
             isActive = ($ChkKeyActive.IsChecked -eq $true)
             maxDevices = 99999
             message = $TxtNoticeMessage.Text.Trim()
+        }
+
+        # Keep the dropdown label in sync after a rename.
+        if ($targetDictKey -ne $selKey) {
+            $renameIdx = $ComboKeys.Items.IndexOf($selKey)
+            if ($renameIdx -ge 0) { $ComboKeys.Items[$renameIdx] = $targetDictKey }
+            $ComboKeys.SelectedItem = $targetDictKey
         }
     }
 
@@ -1302,10 +1321,28 @@ $BtnSavePush.Add_Click({
         blacklistedHardwareIds = @($script:config.blacklistedHardwareIds)
     }
 
+    # Preserve any fields this wizard does not expose, so a newer schema is
+    # never silently stripped by an older wizard.
+    if ($script:config) {
+        foreach ($p in $script:config.PSObject.Properties) {
+            if (-not ($finalConfig.PSObject.Properties.Name -contains $p.Name)) {
+                $finalConfig | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value -Force
+            }
+        }
+        if ($script:config.announcement) {
+            foreach ($p in $script:config.announcement.PSObject.Properties) {
+                if (-not ($finalConfig.announcement.PSObject.Properties.Name -contains $p.Name)) {
+                    $finalConfig.announcement | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value -Force
+                }
+            }
+        }
+    }
+
     # Save to disk as UTF-8 without BOM so Node.js JSON.parse never crashes
     $json = $finalConfig | ConvertTo-Json -Depth 5
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($ConfigPath, $json, $utf8NoBom)
+    $script:config = $finalConfig
 
     $TxtStatusLog.Text = "2/3 Git Commit तैयार करके GitHub पर पुश किया जा रहा है..."
 
@@ -1314,9 +1351,21 @@ $BtnSavePush.Add_Click({
         param($dir)
         Set-Location $dir
         $out = @()
-        $out += (& git add config/licenses.json 2>&1)
+
+        # Stage ONLY the license config; never unrelated files.
+        $out += (& git add -- config/licenses.json 2>&1)
         if ($LASTEXITCODE -ne 0) { return [PSCustomObject]@{ ok = $false; log = ($out -join "`n") } }
-        $out += (& git commit -m "chore(license): update cloud licenses config via Master License Wizard" 2>&1)
+
+        # Commit only when something actually changed, so an unchanged save is
+        # not reported as a failed push.
+        & git diff --cached --quiet -- config/licenses.json
+        if ($LASTEXITCODE -ne 0) {
+            $out += (& git commit -m "chore(license): update cloud licenses config via Master License Wizard" -- config/licenses.json 2>&1)
+            if ($LASTEXITCODE -ne 0) { return [PSCustomObject]@{ ok = $false; log = ($out -join "`n") } }
+        } else {
+            $out += "No config changes to commit."
+        }
+
         $out += (& git push origin sqlite 2>&1)
         if ($LASTEXITCODE -ne 0) { return [PSCustomObject]@{ ok = $false; log = ($out -join "`n") } }
         $out += (& git push origin sqlite:main 2>&1)

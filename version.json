@@ -1,8 +1,8 @@
 {
-  "version": "1.0.108",
+  "version": "1.0.109",
   "critical": true,
   "releasedAt": "2026-12-05",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "v1.0.108: Robust 2-way LAN sync (delete tombstones, clock-skew-proof dirty push, chunked large sync, PIN rate-limit) + working Admin Cloud Control Panel"
+  "notes": "v1.0.109: Desktop Master License Wizard hardened (commit only config/licenses.json, skip no-op commits, preserve unknown fields, duplicate key guard, correct BAT errorlevel) + launch-wizard error reporting"
 }

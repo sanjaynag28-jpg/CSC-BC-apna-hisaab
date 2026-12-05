@@ -203,9 +203,19 @@ router.post('/admin/launch-wizard', (req, res) => {
     if (!isAuthorizedAdmin(req)) {
         return res.status(403).json({ success: false, error: 'अनुमति नहीं है (Admin Only)' });
     }
-    const psScript = path.join(__dirname, '..', 'scripts', 'license_control_wizard.ps1');
-    const cmd = `start powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${psScript}"`;
-    exec(cmd, { cwd: path.join(__dirname, '..') });
+    const projectDir = path.join(__dirname, '..');
+    const psScript = path.join(projectDir, 'scripts', 'license_control_wizard.ps1');
+
+    // `start` gives PowerShell its own console, which the WPF window needs.
+    // Respond immediately and do not wait for the wizard to close, otherwise
+    // the HTTP request would hang until the admin closes the window.
+    const cmd = `start "" powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -File "${psScript}"`;
+    exec(cmd, { cwd: projectDir, windowsHide: true }, (err) => {
+        if (err) {
+            console.error('[AdminLicenseControl] Wizard launch error:', err.message);
+        }
+    });
+
     res.json({ success: true, message: 'डेस्कटॉप मास्टर लाइसेंस विजार्ड आपकी स्क्रीन पर खुल रहा है...' });
 });
 
