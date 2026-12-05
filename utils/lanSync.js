@@ -28,6 +28,14 @@ const MODULE_PREFIXES = {
 let syncTimer = null;
 let syncInFlight = false;
 
+// Large-dataset safety: one exchange should stay well below the 50 MB JSON body
+// limit, so a first/very large sync is split table-by-table. The HTTP timeout
+// is generous because a full initial sync can legitimately take a while on Wi-Fi.
+const SYNC_HTTP_TIMEOUT_MS = 60000;
+const MAX_SINGLE_PAYLOAD_BYTES = 6 * 1024 * 1024;
+const MAX_ROWS_PER_TABLE = 100000;
+const DELETE_APPLY_PASSES = 3;
+
 function getExistingTablesSet(db) {
     return new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name));
 }
@@ -40,12 +48,27 @@ function getNowLocalSql(db) {
     return db.prepare("SELECT datetime('now', 'localtime') AS now").get().now;
 }
 
-function collectDeltaRows(db, since, scopeUserId = 1, includePendingOnly = false) {
+function attachFkSyncUUIDs(db, def, row, existing) {
+    const fkMap = {};
+    for (const fk of def.fks) {
+        const fkVal = row[fk.col];
+        if (fkVal !== null && fkVal !== undefined && existing.has(fk.ref)) {
+            const refRow = db.prepare(`SELECT "SyncUUID" FROM "${fk.ref}" WHERE "${fk.refPk}" = ?`).get(fkVal);
+            if (refRow && refRow.SyncUUID) fkMap[fk.col] = refRow.SyncUUID;
+        }
+    }
+    row.__fkSyncUUIDs = fkMap;
+    return row;
+}
+
+function collectDeltaRows(db, since, scopeUserId = 1, includePendingOnly = false, allowedTables = null, dirtyOnly = false) {
     const existing = getExistingTablesSet(db);
+    const allowed = Array.isArray(allowedTables) && allowedTables.length ? new Set(allowedTables) : null;
     const out = {};
 
     for (const def of SYNC_TABLES) {
         if (def.table === 'UniversalTxnRegistry') continue;
+        if (allowed && !allowed.has(def.table)) continue;
         if (!existing.has(def.table)) continue;
 
         const colsSet = new Set(getTableColumns(db, def.table));
@@ -55,28 +78,24 @@ function collectDeltaRows(db, since, scopeUserId = 1, includePendingOnly = false
             sql += ` AND "UserID" = ?`;
             params.push(scopeUserId);
         }
-        if (includePendingOnly) {
+        if (dirtyOnly) {
+            if (colsSet.has('SyncDirty')) sql += ` AND ("SyncDirty" = 1 OR "SyncStatus" = 'PENDING_SN')`;
+        } else if (includePendingOnly) {
             sql += ` AND "SyncStatus" = 'PENDING_SN'`;
         } else if (since) {
-            sql += ` AND ("UpdatedAt" > ? OR "SyncStatus" = 'PENDING_SN')`;
+            // >= avoids losing a row written in the same second as the watermark.
+            // Upserts are idempotent, so an overlap is safe.
+            sql += ` AND ("UpdatedAt" >= ? OR "SyncStatus" = 'PENDING_SN')`;
             params.push(since);
         }
-        sql += ` ORDER BY "${def.pk}" ASC LIMIT 50000`;
+        sql += ` ORDER BY "${def.pk}" ASC LIMIT ${MAX_ROWS_PER_TABLE}`;
 
         const rows = db.prepare(sql).all(...params);
         if (!rows.length) continue;
 
         // Attach FK SyncUUIDs so target PC can map local integer IDs safely
         for (const row of rows) {
-            const fkMap = {};
-            for (const fk of def.fks) {
-                const fkVal = row[fk.col];
-                if (fkVal !== null && fkVal !== undefined && existing.has(fk.ref)) {
-                    const refRow = db.prepare(`SELECT "SyncUUID" FROM "${fk.ref}" WHERE "${fk.refPk}" = ?`).get(fkVal);
-                    if (refRow && refRow.SyncUUID) fkMap[fk.col] = refRow.SyncUUID;
-                }
-            }
-            row.__fkSyncUUIDs = fkMap;
+            attachFkSyncUUIDs(db, def, row, existing);
         }
         out[def.table] = rows;
     }
@@ -155,9 +174,10 @@ function allocateOfficialSnOnMaster(db, table, localId, row) {
     return { table, syncUUID: row.SyncUUID, globalSerialNo: gsn, snCode, moduleCode };
 }
 
-function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1) {
+function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1, stampUpdatedAt = null) {
     const existing = getExistingTablesSet(db);
     const confirmedNumbers = [];
+    const rejected = {};
     let appliedCount = 0;
 
     for (const def of SYNC_TABLES) {
@@ -177,6 +197,11 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1) {
             delete mapped.__fkSyncUUIDs;
             delete mapped[def.pk];
             if (colsSet.has('UserID')) mapped.UserID = targetUserId;
+            if (colsSet.has('SyncDirty')) mapped.SyncDirty = 0;
+            const originalIncomingUpd = String(mapped.UpdatedAt || '');
+            // Master stamps every applied Agent row with its own clock so all
+            // other Agents receive a consistent delta regardless of clock skew.
+            if (isMaster && stampUpdatedAt) mapped.UpdatedAt = stampUpdatedAt;
 
             if (row.__fkSyncUUIDs) {
                 for (const fk of def.fks) {
@@ -239,11 +264,11 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1) {
                     if (conf) confirmedNumbers.push(conf);
                 }
             } else {
-                const incomingUpd = String(mapped.UpdatedAt || '');
+                const incomingUpd = originalIncomingUpd;
                 const localUpd = String(existingRow.UpdatedAt || '');
                 const isPendingOnMaster = isMaster && (mapped.SyncStatus === 'PENDING_SN' || String(mapped.SNCode || '').startsWith('PENDING-'));
 
-                if (!localUpd || incomingUpd > localUpd || isPendingOnMaster) {
+                if (row.__forceApply || !localUpd || incomingUpd >= localUpd || isPendingOnMaster) {
                     const updCols = allowedCols.filter(c => c !== 'SyncUUID');
                     if (updCols.length) {
                         const setSql = updCols.map(c => `"${c}" = ?`).join(', ');
@@ -256,12 +281,113 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1) {
                         const conf = allocateOfficialSnOnMaster(db, def.table, existingRow.id, { ...mapped, SyncUUID: syncUUID });
                         if (conf) confirmedNumbers.push(conf);
                     }
+                } else {
+                    // The Master's copy is newer. Echo it back so the Agent
+                    // converges instead of keeping its rejected local version.
+                    if (isMaster) {
+                        try {
+                            const full = db.prepare(`SELECT * FROM "${def.table}" WHERE "${def.pk}" = ?`).get(existingRow.id);
+                            if (full) {
+                                attachFkSyncUUIDs(db, def, full, existing);
+                                full.__forceApply = true;
+                                (rejected[def.table] = rejected[def.table] || []).push(full);
+                            }
+                        } catch (_) { }
+                    }
                 }
             }
         }
     }
 
-    return { appliedCount, confirmedNumbers };
+    return { appliedCount, confirmedNumbers, rejected };
+}
+
+function collectTombstones(db, since, scopeUserId = null, allowedTables = null, unsyncedOnly = false) {
+    try {
+        const existing = getExistingTablesSet(db);
+        const allowed = Array.isArray(allowedTables) && allowedTables.length ? new Set(allowedTables) : null;
+        const where = ['"TableName" <> ?'];
+        const params = ['UniversalTxnRegistry'];
+
+        if (unsyncedOnly) {
+            where.push('"SyncedAt" IS NULL');
+        } else if (since) {
+            where.push('"DeletedAt" >= ?');
+            params.push(since);
+        }
+        if (scopeUserId !== null && scopeUserId !== undefined) {
+            where.push('("UserID" = ? OR "UserID" IS NULL)');
+            params.push(Number(scopeUserId) || 1);
+        }
+        if (allowed) {
+            const names = [...allowed].filter(t => existing.has(t));
+            if (!names.length) return [];
+            where.push(`"TableName" IN (${names.map(() => '?').join(',')})`);
+            params.push(...names);
+        }
+
+        const sql = `SELECT "TombstoneID", "TableName", "SyncUUID", "UserID", "AgentCode", "DeletedAt" FROM "SyncTombstones"`
+            + (where.length ? ' WHERE ' + where.join(' AND ') : '')
+            + ` ORDER BY "TombstoneID" ASC LIMIT ${MAX_ROWS_PER_TABLE}`;
+        return db.prepare(sql).all(...params);
+    } catch (_) {
+        return [];
+    }
+}
+
+function applyIncomingTombstones(db, tombstones, targetUserId = 1, isMaster = false) {
+    const list = Array.isArray(tombstones)
+        ? tombstones.filter(t => t && t.TableName && t.SyncUUID)
+        : [];
+    if (!list.length) return 0;
+
+    const existing = getExistingTablesSet(db);
+    const defs = new Map(SYNC_TABLES.map(d => [d.table, d]));
+    const valid = list.filter(t => t.TableName !== 'UniversalTxnRegistry' && existing.has(t.TableName) && defs.has(t.TableName));
+    if (!valid.length) return 0;
+
+    let deleted = 0;
+    // Suppress the AFTER DELETE trigger while replaying peer deletions, otherwise
+    // the two PCs would keep echoing the same tombstone forever.
+    let prevSuppress = 0;
+    try {
+        prevSuppress = Number(db.prepare('SELECT "Suppress" FROM "SyncApplyGuard" WHERE "GuardID" = 1').get()?.Suppress || 0);
+    } catch (_) { }
+    db.prepare('UPDATE "SyncApplyGuard" SET "Suppress" = 1 WHERE "GuardID" = 1').run();
+    try {
+        let pending = valid.slice();
+        for (let pass = 0; pass < DELETE_APPLY_PASSES && pending.length; pass++) {
+            const retry = [];
+            for (const t of pending) {
+                const uuid = String(t.SyncUUID).trim();
+                if (!uuid) continue;
+                try {
+                    const res = db.prepare(`DELETE FROM "${t.TableName}" WHERE "SyncUUID" = ?`).run(uuid);
+                    if (res.changes) deleted++;
+                } catch (_) {
+                    // Most likely a foreign-key child still exists; retry after siblings.
+                    retry.push(t);
+                }
+            }
+            pending = retry;
+        }
+
+        // The Master is the hub: remember peer deletions so every other Agent
+        // also receives them on its next pull.
+        if (isMaster) {
+            const now = getNowLocalSql(db);
+            const ins = db.prepare(`
+                INSERT OR IGNORE INTO "SyncTombstones" ("TableName", "SyncUUID", "UserID", "AgentCode", "DeletedAt")
+                VALUES (?, ?, ?, ?, ?)
+            `);
+            for (const t of valid) {
+                try { ins.run(t.TableName, String(t.SyncUUID).trim(), targetUserId, t.AgentCode || null, now); } catch (_) { }
+            }
+        }
+    } finally {
+        db.prepare('UPDATE "SyncApplyGuard" SET "Suppress" = ? WHERE "GuardID" = 1').run(prevSuppress ? 1 : 0);
+    }
+    return deleted;
 }
 
 function processMasterExchange(body, meta = {}) {
@@ -272,12 +398,45 @@ function processMasterExchange(body, meta = {}) {
     const serverNow = getNowLocalSql(db);
     const since = body?.since || null;
     const incomingRows = body?.rows || {};
+    const incomingTombstones = body?.tombstones || [];
+    const allowedTables = Array.isArray(body?.tables) && body.tables.length
+        ? body.tables.filter(t => SYNC_TABLES.some(d => d.table === t && d.table !== 'UniversalTxnRegistry'))
+        : null;
 
     const tx = db.transaction(() => {
-        const { appliedCount, confirmedNumbers } = upsertIncomingRows(db, incomingRows, true, masterUserId);
-        const serverRows = collectDeltaRows(db, since, masterUserId, false);
+        let prevSuppress = 0;
+        try {
+            prevSuppress = Number(db.prepare('SELECT "Suppress" FROM "SyncApplyGuard" WHERE "GuardID" = 1').get()?.Suppress || 0);
+        } catch (_) { }
+        db.prepare('UPDATE "SyncApplyGuard" SET "Suppress" = 1 WHERE "GuardID" = 1').run();
+        let appliedCount = 0;
+        let confirmedNumbers = [];
+        let deletedCount = 0;
+        let rejectedRows = {};
+        try {
+            const up = upsertIncomingRows(db, incomingRows, true, masterUserId, serverNow);
+            appliedCount = up.appliedCount;
+            confirmedNumbers = up.confirmedNumbers;
+            rejectedRows = up.rejected || {};
+            deletedCount = applyIncomingTombstones(db, incomingTombstones, masterUserId, true);
+        } finally {
+            db.prepare('UPDATE "SyncApplyGuard" SET "Suppress" = ? WHERE "GuardID" = 1').run(prevSuppress ? 1 : 0);
+        }
+        const serverRows = collectDeltaRows(db, since, masterUserId, false, allowedTables);
+        // Rows the Master rejected (its copy is newer) must still travel back so
+        // the Agent overwrites its stale local edit instead of diverging.
+        for (const [tbl, rows] of Object.entries(rejectedRows)) {
+            if (!Array.isArray(rows) || !rows.length) continue;
+            if (allowedTables && !allowedTables.includes(tbl)) continue;
+            const list = serverRows[tbl] || (serverRows[tbl] = []);
+            const seen = new Set(list.map(r => r.SyncUUID));
+            for (const r of rows) {
+                if (r && r.SyncUUID && !seen.has(r.SyncUUID)) { list.push(r); seen.add(r.SyncUUID); }
+            }
+        }
+        const serverTombstones = collectTombstones(db, since, null, allowedTables);
         db.prepare(`UPDATE "LanSyncConfig" SET "LastSyncAt" = ?, "LastPeerStatus" = 'ONLINE', "LastSyncSummary" = ? WHERE "ConfigID" = 1`)
-            .run(serverNow, `Synced ${appliedCount} incoming, issued ${confirmedNumbers.length} SNs`);
+            .run(serverNow, `Synced ${appliedCount} incoming, deleted ${deletedCount}, issued ${confirmedNumbers.length} SNs`);
         invalidateSyncConfigCache();
 
         const agentCode = String(body?.agentCode || '').trim().toUpperCase();
@@ -309,7 +468,7 @@ function processMasterExchange(body, meta = {}) {
             } catch (_) { }
         }
 
-        return { serverNow, appliedCount, confirmedNumbers, serverRows };
+        return { serverNow, appliedCount, deletedCount, confirmedNumbers, serverRows, tombstones: serverTombstones };
     });
 
     return tx();
@@ -355,6 +514,49 @@ function applyConfirmedNumbersOnAgent(db, confirmedNumbers) {
     return updated;
 }
 
+// Clear the dirty flag only for the exact row versions that the Master accepted.
+// If the row was edited again while the HTTP request was in flight its UpdatedAt
+// changed, so it stays dirty and is pushed again next cycle.
+function markRowsPushed(db, sentMap) {
+    if (!sentMap) return 0;
+    let cleared = 0;
+    let prev = 0;
+    try {
+        prev = Number(db.prepare('SELECT "Suppress" FROM "SyncApplyGuard" WHERE "GuardID" = 1').get()?.Suppress || 0);
+    } catch (_) { }
+    db.prepare('UPDATE "SyncApplyGuard" SET "Suppress" = 1 WHERE "GuardID" = 1').run();
+    try {
+        for (const [table, rows] of Object.entries(sentMap)) {
+            if (!Array.isArray(rows) || !rows.length) continue;
+            if (!SYNC_TABLES.some(d => d.table === table)) continue;
+            try {
+                const stmt = db.prepare(`UPDATE "${table}" SET "SyncDirty" = 0 WHERE "SyncUUID" = ? AND IFNULL("UpdatedAt", '') = ?`);
+                for (const r of rows) {
+                    if (!r || !r.SyncUUID) continue;
+                    cleared += stmt.run(String(r.SyncUUID), String(r.UpdatedAt || '')).changes;
+                }
+            } catch (_) { }
+        }
+    } finally {
+        db.prepare('UPDATE "SyncApplyGuard" SET "Suppress" = ? WHERE "GuardID" = 1').run(prev ? 1 : 0);
+    }
+    return cleared;
+}
+
+function markTombstonesSynced(db, tombstones) {
+    if (!Array.isArray(tombstones) || !tombstones.length) return 0;
+    let n = 0;
+    try {
+        const now = getNowLocalSql(db);
+        const stmt = db.prepare(`UPDATE "SyncTombstones" SET "SyncedAt" = ? WHERE "TableName" = ? AND "SyncUUID" = ? AND "SyncedAt" IS NULL`);
+        for (const t of tombstones) {
+            if (!t || !t.TableName || !t.SyncUUID) continue;
+            n += stmt.run(now, t.TableName, String(t.SyncUUID)).changes;
+        }
+    } catch (_) { }
+    return n;
+}
+
 async function runAgentSyncCycle() {
     if (syncInFlight) return { ok: false, skipped: true, reason: 'already_running' };
     const db = getDb();
@@ -373,48 +575,112 @@ async function runAgentSyncCycle() {
             const u = db.prepare('SELECT "Username" FROM "Users" WHERE "UserID" = ? LIMIT 1').get(agentUserId);
             agentUsername = u?.Username || '';
         } catch (_) { }
-        const localRows = collectDeltaRows(db, cfg.lastSyncAt, agentUserId, false);
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 7000);
 
-        const resp = await fetch(`${cfg.masterUrl}/api/sync/exchange`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-Sync-Key': cfg.syncKey || ''
-            },
-            body: JSON.stringify({
+        // Push is driven by the per-row SyncDirty flag, not by a wall-clock
+        // watermark, so a wrong/skewed system clock can never skip local edits.
+        const pullSince = cfg.lastSyncAt || null;
+        const pushNow = getNowLocalSql(db);
+        const localRows = collectDeltaRows(db, null, agentUserId, false, null, true);
+        const localTombstones = collectTombstones(db, null, agentUserId, null, true);
+
+        const approxBytes = Buffer.byteLength(JSON.stringify({ rows: localRows, tombstones: localTombstones }));
+        const mustChunk = !pullSince || approxBytes > MAX_SINGLE_PAYLOAD_BYTES;
+        const plans = mustChunk
+            ? SYNC_TABLES
+                .filter(def => def.table !== 'UniversalTxnRegistry')
+                .map(def => ({
+                    tables: [def.table],
+                    rows: localRows[def.table] ? { [def.table]: localRows[def.table] } : {},
+                    tombstones: localTombstones.filter(t => t.TableName === def.table)
+                }))
+            : [{ tables: null, rows: localRows, tombstones: localTombstones }];
+
+        let pullWatermark = null;
+        let totalApplied = 0;
+        let totalConfirmed = 0;
+        let totalDeleted = 0;
+        let lastError = null;
+
+        for (const plan of plans) {
+            const body = {
                 agentCode: cfg.agentCode,
                 username: agentUsername,
                 pcName: os.hostname() || 'Agent-PC',
-                since: cfg.lastSyncAt,
-                rows: localRows
-            }),
-            signal: ctrl.signal
-        });
-        clearTimeout(timer);
+                since: pullSince,
+                tables: plan.tables,
+                rows: plan.rows,
+                tombstones: plan.tombstones
+            };
 
-        if (!resp.ok) {
-            const errJson = await resp.json().catch(() => ({}));
-            const msg = errJson.error || `HTTP ${resp.status}`;
-            db.prepare(`UPDATE "LanSyncConfig" SET "LastPeerStatus" = ? WHERE "ConfigID" = 1`).run(`ERROR: ${msg}`);
-            invalidateSyncConfigCache();
-            return { ok: false, error: msg };
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), SYNC_HTTP_TIMEOUT_MS);
+            let resp = null;
+            try {
+                resp = await fetch(`${cfg.masterUrl}/api/sync/exchange`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Sync-Key': cfg.syncKey || ''
+                    },
+                    body: JSON.stringify(body),
+                    signal: ctrl.signal
+                });
+            } catch (err) {
+                lastError = err;
+                break;
+            } finally {
+                clearTimeout(timer);
+            }
+
+            if (!resp.ok) {
+                const errJson = await resp.json().catch(() => ({}));
+                lastError = new Error(errJson.error || `HTTP ${resp.status}`);
+                break;
+            }
+
+            const payload = await resp.json();
+            const applyTx = db.transaction(() => {
+                let prev = 0;
+                try { prev = Number(db.prepare('SELECT "Suppress" FROM "SyncApplyGuard" WHERE "GuardID" = 1').get()?.Suppress || 0); } catch (_) { }
+                db.prepare('UPDATE "SyncApplyGuard" SET "Suppress" = 1 WHERE "GuardID" = 1').run();
+                try {
+                    const confirmedCount = applyConfirmedNumbersOnAgent(db, payload.confirmedNumbers || []);
+                    const { appliedCount } = upsertIncomingRows(db, payload.serverRows || {}, false, agentUserId);
+                    const deletedCount = applyIncomingTombstones(db, payload.tombstones || [], agentUserId, false);
+                    return { confirmedCount, appliedCount, deletedCount };
+                } finally {
+                    db.prepare('UPDATE "SyncApplyGuard" SET "Suppress" = ? WHERE "GuardID" = 1').run(prev ? 1 : 0);
+                }
+            });
+            const res = applyTx();
+            // Master accepted this batch: clear dirty only for the exact versions
+            // we sent, so a mid-sync edit stays dirty and is retried.
+            markRowsPushed(db, plan.rows);
+            markTombstonesSynced(db, plan.tombstones);
+            totalApplied += res.appliedCount;
+            totalConfirmed += res.confirmedCount;
+            totalDeleted += res.deletedCount;
+            // Use the EARLIEST server clock as the next pull watermark. Later
+            // plans may have run after a change to an earlier table, so starting
+            // from the first timestamp guarantees nothing is skipped.
+            if (!pullWatermark && payload.serverNow) pullWatermark = payload.serverNow;
         }
 
-        const payload = await resp.json();
-        const applyTx = db.transaction(() => {
-            const confirmedCount = applyConfirmedNumbersOnAgent(db, payload.confirmedNumbers || []);
-            const { appliedCount } = upsertIncomingRows(db, payload.serverRows || {}, false, agentUserId);
-            const summary = `Pulled ${appliedCount}, confirmed ${confirmedCount} SNs`;
-            db.prepare(`UPDATE "LanSyncConfig" SET "LastSyncAt" = ?, "LastPeerStatus" = 'ONLINE', "LastSyncSummary" = ? WHERE "ConfigID" = 1`)
-                .run(payload.serverNow || getNowLocalSql(db), summary);
+        if (lastError) {
+            const msg = String(lastError?.message || lastError);
+            db.prepare(`UPDATE "LanSyncConfig" SET "LastPeerStatus" = ? WHERE "ConfigID" = 1`).run(`ERROR: ${msg}`);
             invalidateSyncConfigCache();
-            return { confirmedCount, appliedCount };
-        });
+            return { ok: false, offline: /abort|fetch|network|timeout|failed/i.test(msg), error: msg };
+        }
 
-        const res = applyTx();
-        return { ok: true, ...res };
+        const summary = `Pulled ${totalApplied}, deleted ${totalDeleted}, confirmed ${totalConfirmed} SNs`;
+        db.prepare(`
+            UPDATE "LanSyncConfig"
+            SET "LastSyncAt" = ?, "LastPushAt" = ?, "LastPeerStatus" = 'ONLINE', "LastSyncSummary" = ?
+            WHERE "ConfigID" = 1
+        `).run(pullWatermark || pullSince || getNowLocalSql(db), pushNow, summary);
+        invalidateSyncConfigCache();
+        return { ok: true, appliedCount: totalApplied, confirmedCount: totalConfirmed, deletedCount: totalDeleted };
     } catch (err) {
         try {
             db.prepare(`UPDATE "LanSyncConfig" SET "LastPeerStatus" = 'OFFLINE' WHERE "ConfigID" = 1`).run();
@@ -512,5 +778,11 @@ module.exports = {
     getPendingSnCount,
     startLanSyncBackgroundLoop,
     discoverMasterOnLan,
-    discoverMastersOnLan
+    discoverMastersOnLan,
+    collectDeltaRows,
+    collectTombstones,
+    applyIncomingTombstones,
+    upsertIncomingRows,
+    markRowsPushed,
+    markTombstonesSynced
 };

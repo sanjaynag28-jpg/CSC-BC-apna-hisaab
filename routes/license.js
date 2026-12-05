@@ -95,13 +95,47 @@ router.get('/admin/cloud-config', (req, res) => {
     }
 });
 
+// Serialize admin config pushes so two quick clicks cannot race on the git index.
+let configPushChain = Promise.resolve();
+
+function enqueueConfigPush() {
+    const run = () => new Promise((resolve) => {
+        const repoDir = path.join(__dirname, '..');
+        // - Commit ONLY config/licenses.json (never unrelated staged files).
+        // - If the file content is unchanged, skip the commit instead of failing.
+        // - Always push both branches; an up-to-date push is a harmless no-op.
+        const cmd = [
+            'git add -- config/licenses.json',
+            'git diff --cached --quiet -- config/licenses.json || git commit -m "chore(license): update cloud licenses config via admin control panel" -- config/licenses.json',
+            'git push origin sqlite',
+            'git push origin sqlite:main'
+        ].join(' && ');
+
+        exec(cmd, { cwd: repoDir, timeout: 60000, windowsHide: true }, (err, stdout, stderr) => {
+            if (err) {
+                console.error('[AdminLicenseControl] Push error:', err.message, String(stderr || '').trim());
+                return resolve({
+                    ok: false,
+                    error: String(stderr || '').trim() || err.message || 'git push failed'
+                });
+            }
+            console.log('[AdminLicenseControl] Successfully pushed updated licenses to GitHub!');
+            resolve({ ok: true, stdout: String(stdout || '').trim() });
+        });
+    });
+
+    const next = configPushChain.then(run, run);
+    configPushChain = next.then(() => { }, () => { });
+    return next;
+}
+
 // POST /api/license/admin/cloud-config - Save config/licenses.json & Auto-Push to GitHub
-router.post('/admin/cloud-config', (req, res) => {
+router.post('/admin/cloud-config', async (req, res) => {
     if (!isAuthorizedAdmin(req)) {
         return res.status(403).json({ success: false, error: 'अनुमति नहीं है (Admin Only)' });
     }
     const { universalKeys, blacklistedHardwareIds, announcement, adminContact } = req.body || {};
-    if (!universalKeys || typeof universalKeys !== 'object') {
+    if (!universalKeys || typeof universalKeys !== 'object' || Array.isArray(universalKeys)) {
         return res.status(400).json({ success: false, error: 'Invalid universalKeys object' });
     }
 
@@ -110,58 +144,57 @@ router.post('/admin/cloud-config', (req, res) => {
         try {
             if (fs.existsSync(LOCAL_CONFIG_PATH)) {
                 const raw = fs.readFileSync(LOCAL_CONFIG_PATH, 'utf8').replace(/^\uFEFF/, '');
-                existingConfig = JSON.parse(raw);
+                existingConfig = JSON.parse(raw) || {};
             }
         } catch (_) {}
 
+        // Merge with the existing file so fields/keys this panel does not know
+        // about are never silently dropped.
         const newConfig = {
-            version: 1,
+            ...existingConfig,
+            version: existingConfig.version || 1,
             updatedAt: new Date().toISOString(),
             adminContact: adminContact || existingConfig.adminContact || {
                 whatsapp: "919616928635",
                 name: "Sanjay Nag",
                 supportHours: "10:00 AM - 8:00 PM"
             },
-            announcement: announcement || existingConfig.announcement || {
-                isActive: false,
-                title: "विशेष सूचना",
-                message: "सॉफ़्टवेयर का नया अपडेट उपलब्ध है।",
-                type: "info",
-                actionText: "संजय जी से संपर्क करें",
-                actionUrl: "https://wa.me/919616928635"
+            announcement: {
+                ...(existingConfig.announcement || {}),
+                ...(announcement && typeof announcement === 'object' ? announcement : {})
             },
-            universalKeys: universalKeys,
-            blacklistedHardwareIds: Array.isArray(blacklistedHardwareIds) ? blacklistedHardwareIds : (existingConfig.blacklistedHardwareIds || [])
+            universalKeys: {
+                ...(existingConfig.universalKeys || {}),
+                ...universalKeys
+            },
+            blacklistedHardwareIds: Array.isArray(blacklistedHardwareIds)
+                ? blacklistedHardwareIds
+                : (Array.isArray(existingConfig.blacklistedHardwareIds) ? existingConfig.blacklistedHardwareIds : [])
         };
 
         fs.writeFileSync(LOCAL_CONFIG_PATH, JSON.stringify(newConfig, null, 2), 'utf8');
 
-        // Automatically commit & push to GitHub
-        const cmd = 'git add config/licenses.json && git commit -m "chore(license): update cloud licenses config via admin control panel" && git push origin sqlite && git push origin sqlite:main';
-
-        exec(cmd, { cwd: path.join(__dirname, '..'), timeout: 30000 }, (err, stdout, stderr) => {
-            if (err) {
-                console.error('[AdminLicenseControl] Push error:', err.message, stderr);
-                return res.json({
-                    success: true,
-                    localSaved: true,
-                    pushedToGitHub: false,
-                    warning: 'स्थानीय रूप से सुरक्षित हुआ, किंतु GitHub पर पुश विफल: ' + (err.message || stderr),
-                    config: newConfig
-                });
-            }
-            console.log('[AdminLicenseControl] Successfully pushed updated licenses to GitHub!');
-            res.json({
+        const pushResult = await enqueueConfigPush();
+        if (!pushResult.ok) {
+            return res.json({
                 success: true,
                 localSaved: true,
-                pushedToGitHub: true,
-                message: 'बधाई! GitHub पर सफलतापूर्वक सेव और लाइव पुश हो गया!',
+                pushedToGitHub: false,
+                warning: 'स्थानीय रूप से सुरक्षित हुआ, किंतु GitHub पर पुश विफल: ' + pushResult.error,
                 config: newConfig
             });
+        }
+
+        return res.json({
+            success: true,
+            localSaved: true,
+            pushedToGitHub: true,
+            message: 'बधाई! GitHub पर सफलतापूर्वक सेव और लाइव पुश हो गया!',
+            config: newConfig
         });
     } catch (e) {
         console.error('[AdminLicenseControl] Save error:', e);
-        res.status(500).json({ success: false, error: e.message });
+        return res.status(500).json({ success: false, error: e.message });
     }
 });
 

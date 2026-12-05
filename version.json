@@ -1,8 +1,8 @@
 {
-  "version": "1.0.107",
+  "version": "1.0.108",
   "critical": true,
-  "releasedAt": "2026-12-04",
+  "releasedAt": "2026-12-05",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "v1.0.107: Automatic Extension User-Scoping (Extension automatically follows Own PC vs Shared Network Agent login without needing API token)"
+  "notes": "v1.0.108: Robust 2-way LAN sync (delete tombstones, clock-skew-proof dirty push, chunked large sync, PIN rate-limit) + working Admin Cloud Control Panel"
 }

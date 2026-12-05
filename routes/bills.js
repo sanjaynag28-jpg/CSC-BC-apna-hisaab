@@ -56,7 +56,7 @@ router.post('/refresh-overdue', async (req, res) => {
     try {
         const userId = req.user.UserID;
         const result = await query(`
-            UPDATE Bills SET Status = 'Overdue'
+            UPDATE Bills SET Status = 'Overdue', UpdatedAt = GETDATE()
             WHERE IsPaid = 0 AND DueDate < CAST(GETDATE() AS DATE) AND Status = 'Pending' AND UserID = @userId
         `, { userId });
         res.json({ success: true, updated: result.rowsAffected ? result.rowsAffected[0] : 0 });
@@ -167,7 +167,7 @@ router.put('/:id/pay', async (req, res) => {
                 }
             }
 
-            await tQuery(`UPDATE Bills SET IsPaid = 1, Status = 'Paid', PaidDate = @paidDate WHERE BillID = @id AND UserID = @userId`,
+            await tQuery(`UPDATE Bills SET IsPaid = 1, Status = 'Paid', PaidDate = @paidDate, UpdatedAt = GETDATE() WHERE BillID = @id AND UserID = @userId`,
                 { id, userId, paidDate });
 
             // Auto-create transaction if account provided with Rule 1 Identity

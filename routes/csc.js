@@ -1119,7 +1119,7 @@ router.patch('/:id/status', async (req, res) => {
             if (cur.GlobalSerialNo) {
                 await tQuery(`
                     UPDATE Transactions
-                    SET GlobalSerialNo = @sn, SNCode = @snCode, ModuleCode = @modCode
+                    SET GlobalSerialNo = @sn, SNCode = @snCode, ModuleCode = @modCode, UpdatedAt = GETDATE()
                     WHERE UserID = @userId AND GlobalSerialNo IS NULL
                       AND SourceModule = 'CSC' AND SourceID = @id
                 `, {
@@ -1374,7 +1374,7 @@ router.put('/:id', async (req, res) => {
                         await tQuery('EXEC sp_UpdateAccountBalance @AccountID = @id', { id: oldIncomeAccId });
                     }
                 } else {
-                    await tQuery(`UPDATE Transactions SET IsDeleted = 1 WHERE TransactionID = @txnId`, { txnId: txn.TransactionID });
+                    await tQuery(`UPDATE Transactions SET IsDeleted = 1, UpdatedAt = GETDATE() WHERE TransactionID = @txnId`, { txnId: txn.TransactionID });
                     if (oldIncomeAccId) {
                         await tQuery('EXEC sp_UpdateAccountBalance @AccountID = @id', { id: oldIncomeAccId });
                     }
@@ -1432,7 +1432,7 @@ router.put('/:id', async (req, res) => {
                         await tQuery('EXEC sp_UpdateAccountBalance @AccountID = @id', { id: oldGovtAccId });
                     }
                 } else {
-                    await tQuery(`UPDATE Transactions SET IsDeleted = 1 WHERE TransactionID = @txnId`, { txnId: txn.TransactionID });
+                    await tQuery(`UPDATE Transactions SET IsDeleted = 1, UpdatedAt = GETDATE() WHERE TransactionID = @txnId`, { txnId: txn.TransactionID });
                     if (oldGovtAccId) {
                         await tQuery('EXEC sp_UpdateAccountBalance @AccountID = @id', { id: oldGovtAccId });
                     }
@@ -1479,7 +1479,7 @@ router.put('/:id', async (req, res) => {
                 if (cscSn?.GlobalSerialNo) {
                     await tQuery(`
                         UPDATE Transactions
-                        SET GlobalSerialNo = @GlobalSerialNo, SNCode = @SNCode, ModuleCode = @ModuleCode
+                        SET GlobalSerialNo = @GlobalSerialNo, SNCode = @SNCode, ModuleCode = @ModuleCode, UpdatedAt = GETDATE()
                         WHERE SourceModule = 'CSC' AND SourceID = @id
                           AND (GlobalSerialNo IS NULL OR GlobalSerialNo = 0)
                     `, {

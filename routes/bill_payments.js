@@ -1029,7 +1029,7 @@ router.put('/:id', async (req, res) => {
                 if (bpSn?.GlobalSerialNo) {
                     await tQuery(`
                         UPDATE Transactions
-                        SET GlobalSerialNo = @sn, SNCode = @snCode, ModuleCode = @modCode
+                        SET GlobalSerialNo = @sn, SNCode = @snCode, ModuleCode = @modCode, UpdatedAt = GETDATE()
                         WHERE UserID = @userId AND GlobalSerialNo IS NULL
                           AND SourceModule = 'BillPay' AND SourceID = @id
                     `, {

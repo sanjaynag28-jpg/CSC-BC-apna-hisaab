@@ -74,6 +74,7 @@ function ensureSyncSchema(db) {
             "SyncKey" TEXT DEFAULT '',
             "SyncUserId" INTEGER NOT NULL DEFAULT 1,
             "LastSyncAt" TEXT DEFAULT NULL,
+            "LastPushAt" TEXT DEFAULT NULL,
             "LastPeerStatus" TEXT DEFAULT '',
             "LastSyncSummary" TEXT DEFAULT '',
             "UpdatedAt" TEXT DEFAULT (datetime('now', 'localtime'))
@@ -84,6 +85,9 @@ function ensureSyncSchema(db) {
         const cfgCols = db.prepare('PRAGMA table_info("LanSyncConfig")').all().map(c => c.name.toLowerCase());
         if (!cfgCols.includes('syncuserid')) {
             db.exec('ALTER TABLE "LanSyncConfig" ADD COLUMN "SyncUserId" INTEGER NOT NULL DEFAULT 1');
+        }
+        if (!cfgCols.includes('lastpushat')) {
+            db.exec('ALTER TABLE "LanSyncConfig" ADD COLUMN "LastPushAt" TEXT DEFAULT NULL');
         }
     } catch (_) { }
 
@@ -100,7 +104,30 @@ function ensureSyncSchema(db) {
             "LastSyncAt" TEXT DEFAULT NULL,
             "UpdatedAt" TEXT DEFAULT (datetime('now', 'localtime'))
         );
+        CREATE TABLE IF NOT EXISTS "SyncTombstones" (
+            "TombstoneID" INTEGER PRIMARY KEY AUTOINCREMENT,
+            "TableName" TEXT NOT NULL,
+            "SyncUUID" TEXT NOT NULL,
+            "UserID" INTEGER,
+            "AgentCode" TEXT,
+            "DeletedAt" TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            "SyncedAt" TEXT DEFAULT NULL,
+            UNIQUE ("TableName", "SyncUUID")
+        );
+        CREATE INDEX IF NOT EXISTS "idx_SyncTombstones_deleted" ON "SyncTombstones" ("DeletedAt");
+        CREATE TABLE IF NOT EXISTS "SyncApplyGuard" (
+            "GuardID" INTEGER PRIMARY KEY CHECK ("GuardID" = 1),
+            "Suppress" INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT OR IGNORE INTO "SyncApplyGuard" ("GuardID", "Suppress") VALUES (1, 0);
     `);
+
+    // Cleanup: the local serial registry is never synced, so it must not carry
+    // dirty-tracking triggers (older intermediate builds may have created them).
+    try {
+        db.exec('DROP TRIGGER IF EXISTS "trg_dirty_UniversalTxnRegistry_ins"');
+        db.exec('DROP TRIGGER IF EXISTS "trg_dirty_UniversalTxnRegistry_upd"');
+    } catch (_) { }
 
     const existingTables = new Set(
         db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name)
@@ -124,6 +151,9 @@ function ensureSyncSchema(db) {
         if (!cols.includes('updatedat')) {
             try { db.exec(`ALTER TABLE "${tbl}" ADD COLUMN "UpdatedAt" TEXT`); } catch (_) { }
         }
+        if (!cols.includes('syncdirty')) {
+            try { db.exec(`ALTER TABLE "${tbl}" ADD COLUMN "SyncDirty" INTEGER NOT NULL DEFAULT 1`); } catch (_) { }
+        }
 
         // Backfill missing SyncUUID & UpdatedAt on existing rows
         try {
@@ -142,6 +172,9 @@ function ensureSyncSchema(db) {
         try {
             db.exec(`CREATE INDEX IF NOT EXISTS "idx_${tbl}_syncuuid" ON "${tbl}" ("SyncUUID")`);
         } catch (_) { }
+        try {
+            db.exec(`CREATE INDEX IF NOT EXISTS "idx_${tbl}_updatedat" ON "${tbl}" ("UpdatedAt")`);
+        } catch (_) { }
 
         // Auto-assign SyncUUID on every future INSERT when caller omits SyncUUID
         try {
@@ -157,6 +190,55 @@ function ensureSyncSchema(db) {
                 END;
             `);
         } catch (_) { }
+
+        // Mark the row dirty on every local INSERT/UPDATE so the Agent can push
+        // it without relying on wall-clock comparison (clock-skew safe).
+        // The SyncApplyGuard suppresses these while incoming peer rows are applied.
+        if (def.table !== 'UniversalTxnRegistry') try {
+            db.exec(`
+                CREATE TRIGGER IF NOT EXISTS "trg_dirty_${tbl}_ins"
+                AFTER INSERT ON "${tbl}"
+                WHEN (SELECT "Suppress" FROM "SyncApplyGuard" WHERE "GuardID" = 1) = 0
+                BEGIN
+                    UPDATE "${tbl}" SET "SyncDirty" = 1 WHERE "${def.pk}" = NEW."${def.pk}";
+                END;
+            `);
+            db.exec(`
+                CREATE TRIGGER IF NOT EXISTS "trg_dirty_${tbl}_upd"
+                AFTER UPDATE ON "${tbl}"
+                WHEN NEW."SyncDirty" IS NOT 1
+                 AND (SELECT "Suppress" FROM "SyncApplyGuard" WHERE "GuardID" = 1) = 0
+                BEGIN
+                    UPDATE "${tbl}" SET "SyncDirty" = 1 WHERE "${def.pk}" = NEW."${def.pk}";
+                END;
+            `);
+        } catch (_) { }
+
+        // Record a tombstone on every hard DELETE so the deletion can be replayed
+        // on the other PC. SyncApplyGuard prevents echo tombstones while the sync
+        // engine itself is applying an incoming deletion.
+        // The global registry is allocated locally on each PC, so it is excluded.
+        if (def.table !== 'UniversalTxnRegistry') {
+            try {
+                const oldUserExpr = cols.includes('userid') ? 'OLD."UserID"' : 'NULL';
+                const oldAgentExpr = cols.includes('agentcode') ? 'OLD."AgentCode"' : 'NULL';
+                db.exec(`
+                    CREATE TRIGGER IF NOT EXISTS "trg_tombstone_${tbl}"
+                    AFTER DELETE ON "${tbl}"
+                    WHEN OLD."SyncUUID" IS NOT NULL AND OLD."SyncUUID" <> ''
+                     AND (SELECT "Suppress" FROM "SyncApplyGuard" WHERE "GuardID" = 1) = 0
+                    BEGIN
+                        INSERT INTO "SyncTombstones" ("TableName", "SyncUUID", "UserID", "AgentCode", "DeletedAt")
+                        VALUES ('${tbl}', OLD."SyncUUID", ${oldUserExpr}, ${oldAgentExpr}, datetime('now', 'localtime'))
+                        ON CONFLICT("TableName", "SyncUUID") DO UPDATE SET
+                            "DeletedAt" = excluded."DeletedAt",
+                            "UserID" = excluded."UserID",
+                            "AgentCode" = excluded."AgentCode",
+                            "SyncedAt" = NULL;
+                    END;
+                `);
+            } catch (_) { }
+        }
     }
 }
 
@@ -173,6 +255,7 @@ function getSyncConfigSync(db) {
                 syncKey: String(row.SyncKey || '').trim(),
                 syncUserId: Number(row.SyncUserId || 1),
                 lastSyncAt: row.LastSyncAt || null,
+                lastPushAt: row.LastPushAt || null,
                 lastPeerStatus: row.LastPeerStatus || '',
                 lastSyncSummary: row.LastSyncSummary || ''
             };
@@ -187,6 +270,7 @@ function getSyncConfigSync(db) {
         syncKey: '',
         syncUserId: 1,
         lastSyncAt: null,
+        lastPushAt: null,
         lastPeerStatus: '',
         lastSyncSummary: ''
     };

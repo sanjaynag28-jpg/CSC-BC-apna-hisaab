@@ -32,6 +32,62 @@ function normalizeUrl(raw) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// PIN brute-force protection (LAN-only endpoints are still reachable by any
+// device on the same Wi-Fi, so 6-digit PINs must not be guessable forever).
+// ---------------------------------------------------------------------------
+const PIN_WINDOW_MS = 10 * 60 * 1000;
+const PIN_MAX_FAILS = 10;
+const PIN_BLOCK_MS = 15 * 60 * 1000;
+const pinAttemptBuckets = new Map();
+
+function clientIp(req) {
+    return String(req.ip || req.connection?.remoteAddress || '').replace(/^::ffff:/, '') || 'unknown';
+}
+
+function rejectIfPinBlocked(req, res) {
+    const ip = clientIp(req);
+    const now = Date.now();
+    const bucket = pinAttemptBuckets.get(ip);
+    if (!bucket) return false;
+    if (bucket.blockedUntil && bucket.blockedUntil > now) {
+        const retryAfter = Math.ceil((bucket.blockedUntil - now) / 1000);
+        res.set('Retry-After', String(retryAfter));
+        res.status(429).json({
+            success: false,
+            error: `Bahut zyada galat PIN attempts. ${Math.ceil(retryAfter / 60)} minute baad try karein.`
+        });
+        return true;
+    }
+    if (bucket.firstAt && (now - bucket.firstAt) > PIN_WINDOW_MS) {
+        pinAttemptBuckets.delete(ip);
+    }
+    return false;
+}
+
+function recordPinFailure(req) {
+    const ip = clientIp(req);
+    const now = Date.now();
+    let bucket = pinAttemptBuckets.get(ip);
+    if (!bucket || !bucket.firstAt || (now - bucket.firstAt) > PIN_WINDOW_MS) {
+        bucket = { count: 0, firstAt: now, blockedUntil: 0 };
+    }
+    bucket.count += 1;
+    if (bucket.count >= PIN_MAX_FAILS) {
+        bucket.blockedUntil = now + PIN_BLOCK_MS;
+    }
+    pinAttemptBuckets.set(ip, bucket);
+    if (pinAttemptBuckets.size > 2000) {
+        for (const [key, value] of pinAttemptBuckets) {
+            if (!value.blockedUntil || value.blockedUntil <= now) pinAttemptBuckets.delete(key);
+        }
+    }
+}
+
+function clearPinFailures(req) {
+    pinAttemptBuckets.delete(clientIp(req));
+}
+
 // GET /api/sync/config
 router.get('/config', (req, res) => {
     try {
@@ -181,6 +237,7 @@ router.get('/status', (req, res) => {
             syncRole: cfg.syncRole,
             agentCode: cfg.agentCode,
             lastSyncAt: cfg.lastSyncAt,
+            lastPushAt: cfg.lastPushAt,
             lastPeerStatus: cfg.lastPeerStatus,
             lastSyncSummary: cfg.lastSyncSummary,
             pendingSnCount
@@ -244,6 +301,7 @@ router.get('/discover', async (req, res) => {
 // POST /api/sync/pair - Master verifies 6-digit PIN & assigns AgentCode (AG1, AG2...)
 router.post('/pair', (req, res) => {
     try {
+        if (rejectIfPinBlocked(req, res)) return;
         const db = getDb();
         ensureSyncSchema(db);
         const cfg = getSyncConfigSync(db);
@@ -252,8 +310,10 @@ router.post('/pair', (req, res) => {
         }
         const pin = String(req.body?.pin || '').trim();
         if (!cfg.syncKey || pin !== cfg.syncKey) {
+            recordPinFailure(req);
             return res.status(401).json({ success: false, error: 'Galat 6-digit PIN! Master PC wala sahi 6-digit PIN daalein.' });
         }
+        clearPinFailures(req);
 
         // Assign AG1, AG2... cleanly based on distinct AgentCodes already seen in UniversalTxnRegistry
         const seen = db.prepare(`SELECT DISTINCT "AgentCode" FROM "UniversalTxnRegistry" WHERE "AgentCode" LIKE 'AG%'`).all();
@@ -361,6 +421,7 @@ router.post('/auto-connect', async (req, res) => {
 // POST /api/sync/verify-agent - Master verifies 6-digit PIN + Dukaan & Mitra (Users) credentials
 router.post('/verify-agent', async (req, res) => {
     try {
+        if (rejectIfPinBlocked(req, res)) return;
         const db = getDb();
         ensureSyncSchema(db);
         const cfg = getSyncConfigSync(db);
@@ -369,6 +430,7 @@ router.post('/verify-agent', async (req, res) => {
         }
         const pin = String(req.body?.pin || '').trim();
         if (!cfg.syncKey || pin !== cfg.syncKey) {
+            recordPinFailure(req);
             return res.status(401).json({ success: false, error: 'Galat 6-digit Connect PIN!' });
         }
         const username = String(req.body?.username || '').trim();
@@ -379,12 +441,15 @@ router.post('/verify-agent', async (req, res) => {
 
         const u = db.prepare('SELECT * FROM "Users" WHERE LOWER("Username") = LOWER(?) AND "IsActive" = 1 LIMIT 1').get(username);
         if (!u) {
+            recordPinFailure(req);
             return res.status(401).json({ success: false, error: 'Main PC ke Dukaan & Mitra Prabandhan me ye Agent ID nahi mili.' });
         }
         const okPass = await bcrypt.compare(password, u.PasswordHash || '');
         if (!okPass) {
+            recordPinFailure(req);
             return res.status(401).json({ success: false, error: 'Agent Password galat hai.' });
         }
+        clearPinFailures(req);
 
         const cleanCode = String(u.Username || 'AG1').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 12) || 'AG1';
         res.json({
@@ -567,6 +632,7 @@ router.get('/peers', (req, res) => {
 // POST /api/sync/exchange (Master endpoint called by Agent PCs via X-Sync-Key)
 router.post('/exchange', (req, res) => {
     try {
+        if (rejectIfPinBlocked(req, res)) return;
         const db = getDb();
         ensureSyncSchema(db);
         const cfg = getSyncConfigSync(db);
@@ -577,8 +643,10 @@ router.post('/exchange', (req, res) => {
 
         const providedKey = String(req.headers['x-sync-key'] || '').trim();
         if (!cfg.syncKey || providedKey !== cfg.syncKey) {
+            recordPinFailure(req);
             return res.status(401).json({ success: false, error: 'Galat Sync Key! Master aur Agent me same Sync Key daalein.' });
         }
+        clearPinFailures(req);
 
         const result = processMasterExchange(req.body || {}, { ip: req.ip || req.connection?.remoteAddress || '' });
         res.json({ success: true, ...result });

@@ -70,7 +70,7 @@ router.put('/:id', async (req, res) => {
         const color = (Color !== undefined) ? Color : oldCat.Color;
 
         await query(`
-            UPDATE Categories SET CategoryName = @name, CategoryType = @type, Icon = @icon, Color = @color
+            UPDATE Categories SET CategoryName = @name, CategoryType = @type, Icon = @icon, Color = @color, UpdatedAt = GETDATE()
             WHERE CategoryID = @id AND UserID = @userId
         `, { id, userId, name, type, icon, color });
         res.json({ success: true, message: 'Category update ho gayi' });
@@ -86,7 +86,7 @@ router.delete('/:id', async (req, res) => {
         if (isNaN(id)) return res.status(400).json({ success: false, error: 'Category ID galat hai' });
 
         const userId = req.user.UserID;
-        const result = await query('UPDATE Categories SET IsActive = 0 WHERE CategoryID = @id AND UserID = @userId', { id, userId });
+        const result = await query('UPDATE Categories SET IsActive = 0, UpdatedAt = GETDATE() WHERE CategoryID = @id AND UserID = @userId', { id, userId });
         if (!result.rowsAffected || result.rowsAffected[0] === 0) {
             return res.status(404).json({ success: false, error: 'Category nahi mili' });
         }

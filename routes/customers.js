@@ -1005,7 +1005,7 @@ router.post('/', async (req, res) => {
 
             // If customer was newly created head without a familyId, set FamilyID = their own CustomerID
             if (!familyId) {
-                await tQuery(`UPDATE Customers SET FamilyID = CustomerID WHERE CustomerID = @id`, { id: createdCust.CustomerID });
+                await tQuery(`UPDATE Customers SET FamilyID = CustomerID, UpdatedAt = GETDATE() WHERE CustomerID = @id`, { id: createdCust.CustomerID });
                 createdCust.FamilyID = createdCust.CustomerID;
             }
 

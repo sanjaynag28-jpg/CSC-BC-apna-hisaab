@@ -678,7 +678,7 @@ router.post('/', async (req, res) => {
             }
 
             // Update UCL SerialNo
-            await tQuery(`UPDATE UCLUpdates SET SerialNo = @sn, SNCode = @sn, GlobalSerialNo = @gsn WHERE UCLID = @id`, {
+            await tQuery(`UPDATE UCLUpdates SET SerialNo = @sn, SNCode = @sn, GlobalSerialNo = @gsn, UpdatedAt = GETDATE() WHERE UCLID = @id`, {
                 sn: effSNCode,
                 gsn: effGlobSN,
                 id: uclId
@@ -1030,7 +1030,7 @@ router.put('/:id', async (req, res) => {
                     let hasGot = false;
                     for (const ke of kRes.recordset) {
                         if (ke.EntryType === 'Gave') {
-                            await tQuery(`UPDATE KhataEntries SET Amount = @amt, Description = @desc WHERE KhataID = @kid`, {
+                            await tQuery(`UPDATE KhataEntries SET Amount = @amt, Description = @desc, UpdatedAt = GETDATE() WHERE KhataID = @kid`, {
                                 amt: totalAmount,
                                 desc: `Aadhaar UCL Update Shulk (${updateType}) [${old.SerialNo || 'UCL-' + id}]`,
                                 kid: ke.KhataID
@@ -1040,7 +1040,7 @@ router.put('/:id', async (req, res) => {
                             if (paidAmount <= 0) {
                                 await tQuery(`DELETE FROM KhataEntries WHERE KhataID = @kid`, { kid: ke.KhataID });
                             } else {
-                                await tQuery(`UPDATE KhataEntries SET Amount = @amt, Description = @desc WHERE KhataID = @kid`, {
+                                await tQuery(`UPDATE KhataEntries SET Amount = @amt, Description = @desc, UpdatedAt = GETDATE() WHERE KhataID = @kid`, {
                                     amt: paidAmount,
                                     desc: `UCL Jama (${paymentMode}) [${old.SerialNo || 'UCL-' + id}]`,
                                     kid: ke.KhataID
@@ -1170,7 +1170,7 @@ router.delete('/:id', async (req, res) => {
             // Release linked PAC code (if any) back to Available
             await tQuery(`
                 UPDATE PACEntries
-                SET Status = 'Available', UsedForUCLID = NULL, UsedForCustomerName = NULL, UsedForSID = NULL, UsedDate = NULL
+                SET Status = 'Available', UsedForUCLID = NULL, UsedForCustomerName = NULL, UsedForSID = NULL, UsedDate = NULL, UpdatedAt = GETDATE()
                 WHERE UsedForUCLID = @id AND UserID = @userId
             `, { id, userId });
 

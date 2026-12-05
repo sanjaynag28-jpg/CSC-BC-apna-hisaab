@@ -784,7 +784,7 @@ async function importCustomersFromExcel(fileBuffer, originalName, userId) {
 
                 // If customer is newly created head without familyId, set FamilyID = CustomerID
                 if (!familyId) {
-                    await tQuery(`UPDATE Customers SET FamilyID = CustomerID WHERE CustomerID = @id`, { id: created.CustomerID });
+                    await tQuery(`UPDATE Customers SET FamilyID = CustomerID, UpdatedAt = GETDATE() WHERE CustomerID = @id`, { id: created.CustomerID });
                     created.FamilyID = created.CustomerID;
                 }
 

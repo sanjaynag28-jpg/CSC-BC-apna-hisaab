@@ -30101,6 +30101,9 @@ async function openAdminCloudControlModal() {
     const modal = document.getElementById('adminCloudControlModal');
     if (!modal) return;
 
+    const progressArea = document.getElementById('accProgressArea');
+    if (progressArea) progressArea.style.display = 'none';
+
     // Instantly open modal with application's modal stack system
     if (typeof openModal === 'function') {
         openModal('adminCloudControlModal');
@@ -30116,6 +30119,7 @@ async function openAdminCloudControlModal() {
 
         const res = await fetch('/api/license/admin/cloud-config', { headers });
         if (!res.ok) {
+            if (typeof closeModal === 'function') closeModal('adminCloudControlModal');
             if (typeof showToast === 'function') {
                 showToast('❌ केवल एडमिन को ही इस पैनल की अनुमति है', 'error');
             }
@@ -30198,6 +30202,7 @@ async function openAdminCloudControlModal() {
             try { if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons(); } catch (e) {}
         }
     } catch (e) {
+        if (typeof closeModal === 'function') closeModal('adminCloudControlModal');
         if (typeof showToast === 'function') {
             showToast('❌ त्रुटि: ' + e.message, 'error');
         }
@@ -30501,19 +30506,32 @@ async function saveAndPushCloudLicenses() {
         const data = await res.json();
 
         if (data && data.success) {
+            const pushed = data.pushedToGitHub !== false;
             if (progressText) {
-                progressText.innerHTML = '<i data-lucide="check-circle" style="color: #34d399;"></i> <span style="color: #34d399;">🎉 बधाई! ' + (data.message || 'GitHub पर सफलतापूर्वक लाइव हो गया!') + '</span>';
+                if (pushed) {
+                    progressText.innerHTML = '<i data-lucide="check-circle" style="color: #34d399;"></i> <span style="color: #34d399;">🎉 बधाई! ' + escapeHtml(data.message || 'GitHub पर सफलतापूर्वक लाइव हो गया!') + '</span>';
+                } else {
+                    progressText.innerHTML = '<i data-lucide="alert-triangle" style="color: #fbbf24;"></i> <span style="color: #fbbf24;">⚠️ लोकल सेव हो गया, पर GitHub पुश नहीं हुआ: ' + escapeHtml(data.warning || data.error || '') + '</span>';
+                }
                 try { if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons(); } catch (e) {}
             }
-            if (typeof showToast === 'function') {
-                showToast('🎉 GitHub पर नई तारीख तुरंत लाइव हो गई!', 'success');
-            }
-            setTimeout(() => {
-                syncLicenseWithCloud();
-                closeAdminCloudControlModal();
-                if (progressArea) progressArea.style.display = 'none';
+            if (pushed) {
+                if (typeof showToast === 'function') {
+                    showToast('🎉 GitHub पर नई तारीख तुरंत लाइव हो गई!', 'success');
+                }
+                setTimeout(() => {
+                    syncLicenseWithCloud();
+                    closeAdminCloudControlModal();
+                    if (progressArea) progressArea.style.display = 'none';
+                    if (btn) btn.disabled = false;
+                }, 1800);
+            } else {
+                if (typeof showToast === 'function') {
+                    showToast('⚠️ लोकल सेव हो गया, GitHub पुश विफल', 'warning');
+                }
+                if (typeof loadLicenseSettingsUI === 'function') loadLicenseSettingsUI(false);
                 if (btn) btn.disabled = false;
-            }, 1800);
+            }
         } else {
             if (progressText) {
                 progressText.innerHTML = '<i data-lucide="alert-circle" style="color: #f87171;"></i> <span style="color: #f87171;">❌ ' + (data.error || 'पुश विफल') + '</span>';

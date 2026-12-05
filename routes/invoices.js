@@ -430,7 +430,7 @@ router.post('/', async (req, res) => {
                 }
 
                 // Update invoice AccountID if it was empty
-                await tQuery(`UPDATE Invoices SET AccountID = @accId WHERE InvoiceID = @invId`, {
+                await tQuery(`UPDATE Invoices SET AccountID = @accId, UpdatedAt = GETDATE() WHERE InvoiceID = @invId`, {
                     accId: effAccId,
                     invId: invoiceId
                 });
@@ -506,7 +506,7 @@ router.post('/', async (req, res) => {
             if (paid > 0) {
                 await tQuery(`
                     UPDATE Transactions
-                    SET GlobalSerialNo = @GlobalSerialNo, SNCode = @SNCode, ModuleCode = @ModuleCode
+                    SET GlobalSerialNo = @GlobalSerialNo, SNCode = @SNCode, ModuleCode = @ModuleCode, UpdatedAt = GETDATE()
                     WHERE UserID = @userId AND SourceModule = 'Invoices' AND SourceID = @invId
                 `, {
                     GlobalSerialNo: regInfo.globalSerialNo,
@@ -519,7 +519,7 @@ router.post('/', async (req, res) => {
 
             await tQuery(`
                 UPDATE KhataEntries
-                SET GlobalSerialNo = @GlobalSerialNo, SNCode = @SNCode, ModuleCode = @ModuleCode
+                SET GlobalSerialNo = @GlobalSerialNo, SNCode = @SNCode, ModuleCode = @ModuleCode, UpdatedAt = GETDATE()
                 WHERE UserID = @userId AND InvoiceID = @invId
             `, {
                 GlobalSerialNo: regInfo.globalSerialNo,

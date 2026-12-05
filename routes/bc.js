@@ -602,7 +602,7 @@ router.post(['/', '/transactions'], async (req, res) => {
             // Sync Universal SN to mirror KhataEntries (BC-Flow) created for this transaction
             await tQuery(`
                 UPDATE KhataEntries
-                SET GlobalSerialNo = @GlobalSerialNo, SNCode = @SNCode, ModuleCode = @ModuleCode
+                SET GlobalSerialNo = @GlobalSerialNo, SNCode = @SNCode, ModuleCode = @ModuleCode, UpdatedAt = GETDATE()
                 WHERE BCID = @bcId AND (GlobalSerialNo IS NULL OR GlobalSerialNo = 0)
             `, {
                 GlobalSerialNo: regInfo.globalSerialNo,
@@ -849,7 +849,7 @@ router.put('/:id', async (req, res) => {
                 if (updatedBC?.GlobalSerialNo) {
                     await tQuery(`
                         UPDATE KhataEntries
-                        SET GlobalSerialNo = @GlobalSerialNo, SNCode = @SNCode, ModuleCode = @ModuleCode
+                        SET GlobalSerialNo = @GlobalSerialNo, SNCode = @SNCode, ModuleCode = @ModuleCode, UpdatedAt = GETDATE()
                         WHERE BCID = @bcId AND (GlobalSerialNo IS NULL OR GlobalSerialNo = 0)
                     `, {
                         GlobalSerialNo: updatedBC.GlobalSerialNo,
@@ -1140,7 +1140,7 @@ router.post('/relink', async (req, res) => {
                   AND c.UserID = BCTransactions.UserID
                   AND LENGTH(${custPhoneExpr}) = 10
                   AND ${custPhoneExpr} = ${cleanPhoneExpr}
-            )
+            ), UpdatedAt = GETDATE()
             WHERE CustomerID IS NULL AND UserID = @userId
               AND LENGTH(${cleanPhoneExpr}) = 10
               AND EXISTS (
@@ -1164,7 +1164,7 @@ router.post('/relink', async (req, res) => {
                   AND c.UserID = BCTransactions.UserID
                   AND LENGTH(${custAadhaarExpr}) = 12
                   AND ${custAadhaarExpr} = ${cleanAadhaarExpr}
-            )
+            ), UpdatedAt = GETDATE()
             WHERE CustomerID IS NULL AND UserID = @userId
               AND LENGTH(${cleanAadhaarExpr}) = 12
               AND EXISTS (
