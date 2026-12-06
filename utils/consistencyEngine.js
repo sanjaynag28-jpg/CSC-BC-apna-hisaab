@@ -8,18 +8,19 @@
  * ---------------------------------------------------------------------------
  */
 
-const { getDb, isDbReady } = require('../database/db');
+const { getDb } = require('../database/db');
 
 let timer = null;
 let running = false;
 
 function runConsistencyPass() {
-    if (running || !isDbReady()) return { ok: false, skipped: true };
+    if (running) return { ok: false, skipped: true };
     running = true;
     const stats = { khataFixed: 0, accountsFixed: 0, customersFixed: 0, partiesFixed: 0, snFixed: 0 };
 
     try {
         const db = getDb();
+        if (!db || db.open === false) return { ok: false, skipped: true };
         const runTx = db.transaction(() => {
             // 1. Backfill any KhataEntries missing SourceModule / SourceID
             try {

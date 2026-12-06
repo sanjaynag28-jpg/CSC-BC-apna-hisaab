@@ -1,8 +1,8 @@
 {
-  "version": "1.0.118",
+  "version": "1.0.119",
   "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Add background ConsistencyEngine & 15s live LAN sync"
+  "notes": "Fix ConsistencyEngine getDb check (stop 15s crash loop)"
 }
