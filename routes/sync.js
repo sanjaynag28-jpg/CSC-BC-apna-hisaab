@@ -75,10 +75,14 @@ function clientIp(req) {
     return String(req.ip || req.connection?.remoteAddress || '').replace(/^::ffff:/, '') || 'unknown';
 }
 
-function rejectIfPinBlocked(req, res) {
-    const ip = clientIp(req);
+function pinLimitKey(req, scope = 'pair') {
+    return `${clientIp(req)}::${scope}`;
+}
+
+function rejectIfPinBlocked(req, res, scope = 'pair') {
+    const key = pinLimitKey(req, scope);
     const now = Date.now();
-    const bucket = pinAttemptBuckets.get(ip);
+    const bucket = pinAttemptBuckets.get(key);
     if (!bucket) return false;
     if (bucket.blockedUntil && bucket.blockedUntil > now) {
         const retryAfter = Math.ceil((bucket.blockedUntil - now) / 1000);
@@ -90,15 +94,15 @@ function rejectIfPinBlocked(req, res) {
         return true;
     }
     if (bucket.firstAt && (now - bucket.firstAt) > PIN_WINDOW_MS) {
-        pinAttemptBuckets.delete(ip);
+        pinAttemptBuckets.delete(key);
     }
     return false;
 }
 
-function recordPinFailure(req) {
-    const ip = clientIp(req);
+function recordPinFailure(req, scope = 'pair') {
+    const key = pinLimitKey(req, scope);
     const now = Date.now();
-    let bucket = pinAttemptBuckets.get(ip);
+    let bucket = pinAttemptBuckets.get(key);
     if (!bucket || !bucket.firstAt || (now - bucket.firstAt) > PIN_WINDOW_MS) {
         bucket = { count: 0, firstAt: now, blockedUntil: 0 };
     }
@@ -106,16 +110,16 @@ function recordPinFailure(req) {
     if (bucket.count >= PIN_MAX_FAILS) {
         bucket.blockedUntil = now + PIN_BLOCK_MS;
     }
-    pinAttemptBuckets.set(ip, bucket);
+    pinAttemptBuckets.set(key, bucket);
     if (pinAttemptBuckets.size > 2000) {
-        for (const [key, value] of pinAttemptBuckets) {
-            if (!value.blockedUntil || value.blockedUntil <= now) pinAttemptBuckets.delete(key);
+        for (const [k, value] of pinAttemptBuckets) {
+            if (!value.blockedUntil || value.blockedUntil <= now) pinAttemptBuckets.delete(k);
         }
     }
 }
 
-function clearPinFailures(req) {
-    pinAttemptBuckets.delete(clientIp(req));
+function clearPinFailures(req, scope = 'pair') {
+    pinAttemptBuckets.delete(pinLimitKey(req, scope));
 }
 
 // GET /api/sync/config
@@ -865,7 +869,7 @@ router.get('/snapshot', async (req, res) => {
 // POST /api/sync/exchange (Master endpoint called by Agent PCs via X-Sync-Key)
 router.post('/exchange', (req, res) => {
     try {
-        if (rejectIfPinBlocked(req, res)) return;
+        if (rejectIfPinBlocked(req, res, 'exchange')) return;
         const db = getDb();
         ensureSyncSchema(db);
         const cfg = getSyncConfigSync(db);
@@ -876,10 +880,10 @@ router.post('/exchange', (req, res) => {
 
         const providedKey = String(req.headers['x-sync-key'] || '').trim();
         if (!cfg.syncKey || providedKey !== cfg.syncKey) {
-            recordPinFailure(req);
+            recordPinFailure(req, 'exchange');
             return res.status(401).json({ success: false, error: 'Galat Sync Key! Master aur Agent me same Sync Key daalein.' });
         }
-        clearPinFailures(req);
+        clearPinFailures(req, 'exchange');
 
         const result = processMasterExchange(req.body || {}, { ip: req.ip || req.connection?.remoteAddress || '' });
         // Only wake up the Master's open screens when the Agent actually changed

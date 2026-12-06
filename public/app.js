@@ -30887,19 +30887,75 @@ async function discoverMastersForAgent() {
     }
 }
 
+function openLanPinModal(masterUrl = '', label = 'Main PC') {
+    const existing = document.getElementById('lanSyncPinModal');
+    if (existing) existing.remove();
+
+    const modal = document.createElement('div');
+    modal.id = 'lanSyncPinModal';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.45);backdrop-filter:blur(6px);z-index:999999;display:flex;align-items:center;justify-content:center;padding:16px;font-family:"Segoe UI",system-ui,sans-serif;';
+    modal.innerHTML = `
+        <div style="background:#ffffff;width:100%;max-width:420px;border-radius:16px;border:1.5px solid #cbd5e1;box-shadow:0 22px 50px rgba(15,23,42,0.2);overflow:hidden;color:#0f172a;">
+            <div style="padding:16px 20px;background:#f8fafc;border-bottom:1.5px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                <div>
+                    <div style="font-size:15.5px;font-weight:800;color:#0f172a;">🔗 Main PC se Connect Karein</div>
+                    <div style="font-size:12px;color:#475569;font-weight:600;margin-top:2px;">${escapeHtml(label || 'Main PC')}${masterUrl ? ` (${escapeHtml(masterUrl)})` : ''}</div>
+                </div>
+                <button type="button" id="lanPinModalClose" style="background:#e2e8f0;color:#334155;border:none;width:28px;height:28px;border-radius:8px;font-weight:800;cursor:pointer;">✕</button>
+            </div>
+            <form id="lanPinModalForm" style="padding:18px 20px;display:flex;flex-direction:column;gap:12px;">
+                <label style="font-size:12.5px;font-weight:700;color:#334155;">Main PC ka 6-Digit Connect PIN daalein:</label>
+                <input type="text" id="lanPinModalInput" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="• • • • • •"
+                    style="width:100%;box-sizing:border-box;padding:12px 14px;border:1.5px solid #cbd5e1;border-radius:10px;background:#f8fafc;color:#0f172a;font-family:monospace;font-size:22px;font-weight:800;letter-spacing:0.28em;text-align:center;outline:none;" />
+                <div id="lanPinModalErr" style="display:none;font-size:12px;font-weight:700;color:#dc2626;background:#fef2f2;border:1px solid #fecaca;padding:8px 10px;border-radius:8px;"></div>
+                <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:4px;">
+                    <button type="button" id="lanPinModalCancel" style="padding:9px 16px;border-radius:9px;border:1.5px solid #cbd5e1;background:#ffffff;color:#334155;font-weight:700;font-size:13px;cursor:pointer;">Cancel</button>
+                    <button type="submit" id="lanPinModalSubmit" style="padding:9px 18px;border-radius:9px;border:none;background:#059669;color:#ffffff;font-weight:800;font-size:13px;cursor:pointer;box-shadow:0 2px 8px rgba(5,150,105,0.28);">Connect Karein</button>
+                </div>
+            </form>
+        </div>
+    `;
+    document.body.appendChild(modal);
+
+    const inp = document.getElementById('lanPinModalInput');
+    const errBox = document.getElementById('lanPinModalErr');
+    const submitBtn = document.getElementById('lanPinModalSubmit');
+    const close = () => modal.remove();
+    document.getElementById('lanPinModalClose').onclick = close;
+    document.getElementById('lanPinModalCancel').onclick = close;
+    modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+    setTimeout(() => inp?.focus(), 40);
+
+    document.getElementById('lanPinModalForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const cleanPin = (inp?.value || '').trim();
+        if (!/^\d{6}$/.test(cleanPin)) {
+            errBox.textContent = 'Sahi 6-digit numeric PIN daalein (jaise 836025).';
+            errBox.style.display = 'block';
+            inp?.focus();
+            return;
+        }
+        errBox.style.display = 'none';
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Connect ho raha hai...';
+
+        const keyEl = document.getElementById('lanSyncKey');
+        const urlEl = document.getElementById('lanSyncMasterUrl');
+        if (keyEl) keyEl.value = cleanPin;
+        if (urlEl && masterUrl) urlEl.value = masterUrl;
+
+        const ok = await autoConnectAgentWithPin({ silentModalError: (msg) => {
+            errBox.textContent = msg;
+            errBox.style.display = 'block';
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Connect Karein';
+        }});
+        if (ok) close();
+    };
+}
+
 async function connectToDiscoveredMaster(masterUrl, label) {
-    const pin = prompt(`"${label}" se connect karne ke liye 6-digit Connect PIN daalein:`);
-    if (!pin) return;
-    const cleanPin = pin.trim();
-    if (!/^\d{6}$/.test(cleanPin)) {
-        alert('❌ Sahi 6-digit numeric PIN daalein (jaise 123456)');
-        return;
-    }
-    const keyEl = document.getElementById('lanSyncKey');
-    const urlEl = document.getElementById('lanSyncMasterUrl');
-    if (keyEl) keyEl.value = cleanPin;
-    if (urlEl) urlEl.value = masterUrl;
-    await autoConnectAgentWithPin();
+    openLanPinModal(masterUrl, label);
 }
 
 let lanSyncTopbarTimer = null;
@@ -31116,12 +31172,17 @@ async function runLanSyncNow() {
     }
 }
 
-async function autoConnectAgentWithPin() {
+async function autoConnectAgentWithPin(opts = {}) {
     const pin = document.getElementById('lanSyncKey')?.value?.trim() || '';
     const masterUrl = document.getElementById('lanSyncMasterUrl')?.value?.trim() || '';
+    const onErr = typeof opts.silentModalError === 'function' ? opts.silentModalError : null;
     if (!/^\d{6}$/.test(pin)) {
-        alert('❌ Main PC wala 6-digit numeric PIN daalein (jaise 482910)');
-        return;
+        if (onErr) {
+            onErr('Main PC wala 6-digit numeric PIN daalein.');
+        } else {
+            openLanPinModal(masterUrl, 'Main PC');
+        }
+        return false;
     }
     const btn = document.getElementById('lanSyncAgentBtn');
     const oldHtml = btn ? btn.innerHTML : '';
@@ -31137,16 +31198,22 @@ async function autoConnectAgentWithPin() {
         });
         const json = await res.json();
         if (!json.success) {
-            alert('❌ ' + (json.error || 'Connect nahi ho saka'));
-            return;
+            const msg = json.error || 'Connect nahi ho saka';
+            if (onErr) onErr(msg);
+            else if (typeof showToast === 'function') showToast('❌ ' + msg, 'error');
+            else alert('❌ ' + msg);
+            return false;
         }
         const urlEl = document.getElementById('lanSyncMasterUrl');
         if (urlEl && json.masterUrl) urlEl.value = json.masterUrl;
         if (json.config) renderLanSyncBadge(json.config, 0);
         if (typeof showToast === 'function') showToast(json.message || '✅ Connected!', 'success');
-        alert(json.message);
+        return true;
     } catch (err) {
-        alert('❌ Error: ' + err.message);
+        if (onErr) onErr(err.message);
+        else if (typeof showToast === 'function') showToast('❌ Error: ' + err.message, 'error');
+        else alert('❌ Error: ' + err.message);
+        return false;
     } finally {
         if (btn) {
             btn.disabled = false;
