@@ -1,8 +1,8 @@
 {
-  "version": "1.0.114",
+  "version": "1.0.115",
   "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Fix Agent PC shop profile sync for all local users"
+  "notes": "Fix offline agent-login null check & preserve Own PC UserID 1 shop profile"
 }

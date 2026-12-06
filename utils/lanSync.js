@@ -537,7 +537,7 @@ function readMasterShopProfile(db, masterUserId = 1) {
 function applyMasterShopProfileOnAgent(db, agentUserId, profile) {
     if (!profile || !profile.settingsMap) return;
     try {
-        const targetIds = [...new Set([Number(agentUserId || 1), 1])];
+        const targetIds = [Number(agentUserId || 1)];
         const map = profile.settingsMap || {};
         const shopName = profile.shopName || map.ShopName || null;
         const mobileNumber = profile.mobileNumber || map.ShopPhone || null;

@@ -607,7 +607,7 @@ router.post('/agent-login', async (req, res) => {
                 return res.status(400).json({ success: false, error: 'Main PC ka username local admin se alag rakhein (jaise ag1 / shop2).' });
             }
 
-            if (verifiedProfile.shopProfile) {
+            if (verifiedProfile && verifiedProfile.shopProfile) {
                 applyMasterShopProfileOnAgent(db, agentUserRow.UserID, verifiedProfile.shopProfile);
                 agentUserRow = db.prepare('SELECT * FROM "Users" WHERE "UserID" = ?').get(agentUserRow.UserID);
             }
@@ -627,7 +627,7 @@ router.post('/agent-login', async (req, res) => {
             if (!okLocal) {
                 return res.status(401).json({ success: false, error: 'Galat Agent Password.' });
             }
-            if (verifiedProfile.shopProfile) {
+            if (verifiedProfile && verifiedProfile.shopProfile) {
                 applyMasterShopProfileOnAgent(db, agentUserRow.UserID, verifiedProfile.shopProfile);
                 agentUserRow = db.prepare('SELECT * FROM "Users" WHERE "UserID" = ?').get(agentUserRow.UserID);
             }
