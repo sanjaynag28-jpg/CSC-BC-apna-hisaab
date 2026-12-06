@@ -1,8 +1,8 @@
 {
-  "version": "1.0.111",
-  "critical": true,
+  "version": "1.0.112",
+  "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "v1.0.111: Sync status ab sirf real pending dikhata hai (UniversalTxnRegistry ki false dirty entries hataayi, user-scope match); background sync/log heartbeat se screen auto-refresh band; auto-refresh typing/modal ke waqt nahi hota; apni hi save ka double refresh fix"
+  "notes": "v1.0.112: Background refresh ab poori tarah silent — LAN status poll / auto refresh / license / update banner koi loader ya flicker nahi karte; server auto-update sirf tab hota hai jab koi screen khuli na ho; critical update bhi 3 minute idle ke baad hi"
 }

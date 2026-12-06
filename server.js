@@ -1347,7 +1347,12 @@ function startServer() {
 // 1. Boot ke 8s baad pehla check, agar app busy ho to har 15s me retry karega (max 8 attempts).
 // 2. Har 20 minute me automatic background check.
 // 3. Raat 2:30 AM scheduler.
-const isServerIdleForUpdate = () => activeRequests === 0 && getActiveTransactions() === 0;
+// Auto-update must not restart the server while someone is using the app.
+// An open screen (SSE client) means active work: skip and let the user update
+// manually (Check Update) or let the nightly window handle it when closed.
+const isServerIdleForUpdate = () => activeRequests === 0
+    && getActiveTransactions() === 0
+    && sseClients.size === 0;
 autoUpdater.setBeforeRestartHandler(() => gracefulShutdown('AUTO_UPDATE_RESTART', { exitProcess: false }));
 
 function scheduleBootAutoUpdate() {

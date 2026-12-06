@@ -189,7 +189,15 @@ function getContextualLoadingText(url, method = 'GET') {
     return { title: 'Data Load Ho Raha Hai...', msg: 'Live database se taja data prapt kiya ja raha hai...' };
 }
 
+// Background refreshes (SSE / multi-tab / post-save view rebuild) run with the
+// loader suppressed so the screen updates silently instead of blinking.
+let suppressUniversalLoaderCount = 0;
+
 function startUniversalLoading(url = '', method = 'GET') {
+    // Background refresh in progress: update data without any visible loader.
+    if (suppressUniversalLoaderCount > 0) {
+        return;
+    }
     // Suppress generic data loader during system update or post-update boot splash
     if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('cmbc_update_in_progress')) {
         return;
@@ -360,6 +368,9 @@ window.fetch = async function (resource, init = {}) {
         url.includes('/api/system/check-update') ||
         url.includes('/api/system/update-status') ||
         url.includes('/api/license/status') ||
+        url.includes('/api/sync/status') ||
+        url.includes('/api/sync/peers') ||
+        url.includes('/api/system/version-report') ||
         url.includes('/api/logs') ||
         url.includes('/api/idempotency/') ||
         url.includes('/api/live-events') ||
@@ -659,6 +670,7 @@ async function refreshAllActiveViews(source = '') {
     if (now - lastRefreshTimestamp < 250) return;
     isRefreshingViews = true;
     lastRefreshTimestamp = now;
+    suppressUniversalLoaderCount++;
 
     try {
         const tasks = [];
@@ -722,6 +734,7 @@ async function refreshAllActiveViews(source = '') {
     } catch (e) {
         console.warn('Real-time auto-refresh warning:', e.message);
     } finally {
+        suppressUniversalLoaderCount = Math.max(0, suppressUniversalLoaderCount - 1);
         isRefreshingViews = false;
         setTimeout(() => {
             if (typeof lucide !== 'undefined') lucide.createIcons();
@@ -844,6 +857,11 @@ function handleLiveEventMessage(event) {
                 window.showForegroundUpdateProgress(data);
             }
         } else if (data.type === 'UPDATE_AVAILABLE' || data.module === 'SYSTEM_UPDATE') {
+            // Re-rendering the same banner on every periodic check caused a
+            // visible flicker. Render once per distinct update.
+            const updateSignature = `${data.latestVersion || ''}|${data.currentVersion || ''}|${data.releasedAt || ''}|${data.critical ? 1 : 0}`;
+            if (window.__cmLastUpdateSignature === updateSignature) return;
+            window.__cmLastUpdateSignature = updateSignature;
             if (typeof renderUpdateBanner === 'function') {
                 renderUpdateBanner(data);
             }
@@ -28877,14 +28895,25 @@ async function refreshAppVersionBadge(showGlow) {
             const data = await res.json();
             if (data && data.hasUpdate) {
                 currentTargetUpdateInfo = data;
-                renderUpdateBanner(data);
-                renderDashboardUpdateBanner(data);
-                updateSettingsSystemTab(data);
+                // Repainting the same update banner every 10 minutes caused a
+                // visible flicker — only render when the update really changed.
+                const updateSignature = `${data.latestVersion || ''}|${data.currentVersion || ''}|${data.releasedAt || ''}|${data.critical ? 1 : 0}`;
+                const alreadyShown = window.__cmLastUpdateSignature === updateSignature;
+                window.__cmLastUpdateSignature = updateSignature;
+                if (!alreadyShown) {
+                    renderUpdateBanner(data);
+                    renderDashboardUpdateBanner(data);
+                    updateSettingsSystemTab(data);
+                }
 
                 // Zero-touch: Auto-apply critical updates only when user is not mid-form/modal
                 if (data.critical && !window._autoUpdateTriggered) {
                     const userBusy = document.querySelector('input:focus, textarea:focus, select:focus, .modal.active, .modal[style*="display: flex"], .modal[style*="display: block"]');
-                    if (!userBusy) {
+                    // Never restart/reload the app during active work: require a
+                    // genuinely idle screen (no typing/clicking for 3 minutes).
+                    const idleLongEnough = typeof lastUserActivityAt === 'undefined'
+                        || (Date.now() - lastUserActivityAt) > 3 * 60 * 1000;
+                    if (!userBusy && idleLongEnough) {
                         window._autoUpdateTriggered = true;
                         if (typeof showToast === 'function') {
                             showToast(`नया ज़रूरी अपडेट (v${escapeHtml(data.latestVersion)}) बैकग्राउंड में स्वतः लागू हो रहा है...`, 'info', 'Auto Update');
@@ -28897,6 +28926,7 @@ async function refreshAppVersionBadge(showGlow) {
                     }
                 }
             } else {
+                window.__cmLastUpdateSignature = '';
                 const dbBanner = document.getElementById('dashboardUpdateNotificationBanner');
                 if (dbBanner) dbBanner.innerHTML = '';
                 const topBanner = document.getElementById('cmbcLiveUpdateBanner');
@@ -29576,6 +29606,8 @@ async function refreshAppVersionBadge(showGlow) {
 // ============================================================================
 let currentLicenseStatus = null;
 
+let lastLicenseRenderSignature = '';
+
 async function loadLicenseSettingsUI(silent = false) {
     try {
         const res = await fetch('/api/license/status');
@@ -29583,13 +29615,21 @@ async function loadLicenseSettingsUI(silent = false) {
         const data = await res.json();
         if (data && data.success && data.license) {
             currentLicenseStatus = data.license;
-            renderLicenseUI(data.license);
-            renderDashboardLicenseBanner(data.license);
-            renderAnnouncementBanner(data.license.announcement);
-            if (data.license.isExpired) {
-                showLicenseLockModal(data.license);
-            } else {
-                hideLicenseLockModal();
+
+            // Periodic 15-minute checks must not repaint the dashboard/license
+            // tab when nothing actually changed — that caused visible flicker.
+            let signature = '';
+            try { signature = JSON.stringify(data.license); } catch (_) { signature = String(data.license.updatedAt || ''); }
+            if (!silent || signature !== lastLicenseRenderSignature) {
+                lastLicenseRenderSignature = signature;
+                renderLicenseUI(data.license);
+                renderDashboardLicenseBanner(data.license);
+                renderAnnouncementBanner(data.license.announcement);
+                if (data.license.isExpired) {
+                    showLicenseLockModal(data.license);
+                } else {
+                    hideLicenseLockModal();
+                }
             }
         }
     } catch (e) {
@@ -30765,7 +30805,8 @@ async function refreshLanSyncTopbar() {
 
     try {
         const res = await fetch(`${API}/sync/status`, {
-            headers: typeof getAuthHeaders === 'function' ? getAuthHeaders(false) : {}
+            headers: typeof getAuthHeaders === 'function' ? getAuthHeaders(false) : {},
+            silent: true
         });
         if (!res.ok) return;
         const json = await res.json();
