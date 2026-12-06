@@ -7974,10 +7974,11 @@ function openBCModal(serviceType = 'Cash Withdrawal') {
 function setBCServiceType(serviceType, btnEl) {
     document.getElementById('bcServiceTypeVal').value = serviceType;
 
+    const normalizedType = /mini\s*statement/i.test(serviceType) ? 'Balance Enquiry' : serviceType;
     const tabs = document.querySelectorAll('.bc-tabs .type-tab');
     tabs.forEach(t => {
         const type = t.getAttribute('data-bctype');
-        const isMatch = (t === btnEl) || (type === serviceType);
+        const isMatch = (t === btnEl) || (type === normalizedType);
         if (isMatch) {
             t.classList.add('active');
             if (type === 'Cash Withdrawal') {
@@ -8000,6 +8001,11 @@ function setBCServiceType(serviceType, btnEl) {
                 t.style.setProperty('border-color', '#fb923c', 'important');
                 t.style.setProperty('color', '#ffffff', 'important');
                 t.style.setProperty('box-shadow', '0 4px 14px rgba(234, 88, 12, 0.45)', 'important');
+            } else if (type === 'Balance Enquiry') {
+                t.style.setProperty('background', 'linear-gradient(135deg, #0891b2, #0e7490)', 'important');
+                t.style.setProperty('border-color', '#22d3ee', 'important');
+                t.style.setProperty('color', '#ffffff', 'important');
+                t.style.setProperty('box-shadow', '0 4px 14px rgba(8, 145, 178, 0.45)', 'important');
             }
             const icon = t.querySelector('i');
             if (icon) icon.style.setProperty('color', '#ffffff', 'important');
@@ -8063,6 +8069,20 @@ function setBCServiceType(serviceType, btnEl) {
         if (groupQROp) groupQROp.style.display = 'none';
         if (cashLabel) cashLabel.innerHTML = '<span>💵 Cash Galla (Customer se Cash Liya 🔺)</span> <span class="pbadge green" style="font-size: 10px;">Auto-Selected</span>';
         if (portalLabel) portalLabel.innerHTML = '🏦 DMT Portal / Bank (Beneficiary ko Bheja 🔻) <span class="req">*</span>';
+    } else if (/balance\s*enquiry|mini\s*statement/i.test(serviceType)) {
+        document.getElementById('bcModalTitle').textContent = /mini\s*statement/i.test(serviceType)
+            ? '📄 Mini Statement (AEPS / Micro-ATM)'
+            : '🔍 Balance Enquiry (Khata Balance Janch)';
+        if (groupAadhaar) groupAadhaar.style.display = 'block';
+        if (groupBank) groupBank.style.display = 'block';
+        if (groupAccount) groupAccount.style.display = 'none';
+        if (groupAccountBalance) groupAccountBalance.style.display = 'block';
+        if (groupBeneficiary) groupBeneficiary.style.display = 'none';
+        if (groupIFSC) groupIFSC.style.display = 'none';
+        if (groupQR) groupQR.style.display = 'none';
+        if (groupQROp) groupQROp.style.display = 'none';
+        if (cashLabel) cashLabel.innerHTML = '<span>💵 Cash Galla (Shulk agar liya ho)</span> <span class="pbadge green" style="font-size: 10px;">Auto-Selected</span>';
+        if (portalLabel) portalLabel.innerHTML = '🏦 CSP / Portal Account (AEPS Portal) <span class="req">*</span>';
     } else if (serviceType === 'QR Pay') {
         if (groupAadhaar) groupAadhaar.style.display = 'none';
         if (groupBank) groupBank.style.display = 'none';
@@ -8384,15 +8404,22 @@ window.onBCCommissionInput = onBCCommissionInput;
 async function saveBCTransaction(printSlipAfter = false) {
     const serviceType = document.getElementById('bcServiceTypeVal').value;
     const custName = document.getElementById('bcCustomerName').value.trim();
-    const amount = parseFloat(document.getElementById('bcAmount').value);
+    const rawAmt = parseFloat(document.getElementById('bcAmount').value);
+    const isNonCashService = /balance\s*enquiry|mini\s*statement/i.test(serviceType);
+    const amount = Number.isFinite(rawAmt) ? rawAmt : 0;
 
     if (!custName) {
         showToast('Grahak ka naam zaroori hai!', 'error');
         document.getElementById('bcCustomerName').focus();
         return;
     }
-    if (!amount || amount <= 0) {
+    if (!isNonCashService && amount <= 0) {
         showToast('Valid amount daalein!', 'error');
+        document.getElementById('bcAmount').focus();
+        return;
+    }
+    if (isNonCashService && amount < 0) {
+        showToast('Amount negative nahi ho sakta!', 'error');
         document.getElementById('bcAmount').focus();
         return;
     }
@@ -8833,6 +8860,7 @@ function openSlipFromData(encodedJson, isPrint, bcId) {
             if (sType.includes('withdraw') || sType.includes('nikasi')) amtLbl.textContent = 'LEN-DEN RASHI (AMOUNT WITHDRAWN)';
             else if (sType.includes('deposit') || sType.includes('jama')) amtLbl.textContent = 'LEN-DEN RASHI (AMOUNT DEPOSITED)';
             else if (sType.includes('transfer')) amtLbl.textContent = 'LEN-DEN RASHI (AMOUNT TRANSFERRED)';
+            else if (sType.includes('balance') || sType.includes('enquiry') || sType.includes('mini')) amtLbl.textContent = 'BALANCE ENQUIRY (JANCH RASHI)';
             else amtLbl.textContent = 'LEN-DEN RASHI (TRANSACTION AMOUNT)';
         }
 

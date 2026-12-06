@@ -1,8 +1,8 @@
 {
-  "version": "1.0.115",
+  "version": "1.0.116",
   "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Fix offline agent-login null check & preserve Own PC UserID 1 shop profile"
+  "notes": "Add Balance Enquiry tab & 0-amount save support in BC Modal"
 }
