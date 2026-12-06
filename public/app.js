@@ -29645,16 +29645,26 @@ async function refreshAppVersionBadge(showGlow) {
                         const hJson = await hRes.json().catch(() => null);
                         const bootChanged = initialBootId && hJson && hJson.bootId && hJson.bootId !== initialBootId;
                         const versionUpgraded = info && info.latestVersion && hJson && hJson.version === info.latestVersion && hJson.version !== window.__APP_VERSION__;
-                        if (hJson && hJson.success && hJson.dbReady && (bootChanged || versionUpgraded || (serverRebootDetected && currentPercent >= 95))) {
+                        if (hJson && hJson.success && hJson.dbReady && hJson.startupStage === 'ready' && (bootChanged || versionUpgraded || (serverRebootDetected && currentPercent >= 95))) {
+                            // Verify CSS and JS assets are also serving cleanly before reloading page
+                            const [cssRes, jsRes] = await Promise.all([
+                                fetch('/style.css?v=1795110000000', { cache: 'reload' }).catch(() => null),
+                                fetch('/app.js?v=1795452000000', { cache: 'reload' }).catch(() => null)
+                            ]);
+                            if (!cssRes || !cssRes.ok || !jsRes || !jsRes.ok) {
+                                updateWizardUI(97, 'ऐप की फ़ाइलें (CSS/JS) तैयार हो रही हैं...', 'restarting');
+                                return;
+                            }
                             clearInterval(updateTimer);
                             currentPercent = 100;
-                            updateWizardUI(100, 'अपडेट सफलतापूर्वक संपन्न हुआ! डैशबोर्ड खोला जा रहा है...', 'completed');
-                            addWizardLog('Connection re-established with new server build!', '#34d399');
-                            addWizardLog('🎉 100% Update Complete! Loading dashboard...', '#4ade80');
-                            try { sessionStorage.removeItem('cmbc_update_in_progress'); } catch (_) { }
+                            updateWizardUI(100, 'अपडेट 100% पूरा हुआ! पूरा डैशबोर्ड लोड किया जा रहा है...', 'completed');
+                            addWizardLog('Connection & assets verified! Loading full dashboard...', '#047857');
+                            try {
+                                sessionStorage.setItem('cmbc_update_in_progress', JSON.stringify({ targetVersion: hJson.version || info.latestVersion || '' }));
+                            } catch (_) { }
                             setTimeout(() => {
                                 window.location.reload();
-                            }, 600);
+                            }, 700);
                             return;
                         }
                     } else {
