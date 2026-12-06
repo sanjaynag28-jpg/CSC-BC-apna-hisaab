@@ -1,8 +1,8 @@
 {
-  "version": "1.0.121",
+  "version": "1.0.122",
   "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Fix Agent PC Physical Cash mismatch (repair cross-user AccountID links)"
+  "notes": "Complete LAN Sync FK mappings (KhataEntries/Bills/UCL) + regression test"
 }

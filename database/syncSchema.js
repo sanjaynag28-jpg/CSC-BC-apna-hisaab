@@ -28,15 +28,13 @@ const SYNC_TABLES = [
         { col: 'CashAccountID', ref: 'Accounts', refPk: 'AccountID' },
         { col: 'PortalAccountID', ref: 'Accounts', refPk: 'AccountID' }
     ] },
-    { table: 'KhataEntries', pk: 'KhataID', fks: [
-        { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' }
-    ] },
     { table: 'Invoices', pk: 'InvoiceID', fks: [
         { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' }
     ] },
     { table: 'Bills', pk: 'BillID', fks: [
         { col: 'PartyID', ref: 'Parties', refPk: 'PartyID' },
-        { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' }
+        { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' },
+        { col: 'CategoryID', ref: 'Categories', refPk: 'CategoryID' }
     ] },
     { table: 'BillPayments', pk: 'PaymentID', fks: [
         { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' },
@@ -53,7 +51,15 @@ const SYNC_TABLES = [
         { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' }
     ] },
     { table: 'UCLUpdates', pk: 'UCLID', fks: [
-        { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' }
+        { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' },
+        { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' }
+    ] },
+    { table: 'KhataEntries', pk: 'KhataID', fks: [
+        { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' },
+        { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' },
+        { col: 'BCID', ref: 'BCTransactions', refPk: 'BCID' },
+        { col: 'CSCAppID', ref: 'CSCApplications', refPk: 'AppID' },
+        { col: 'InvoiceID', ref: 'Invoices', refPk: 'InvoiceID' }
     ] },
     { table: 'PACEntries', pk: 'PACID', fks: [] },
     { table: 'UniversalTxnRegistry', pk: 'GlobalSerialNo', fks: [] }

@@ -1109,5 +1109,6 @@ module.exports = {
     applyMasterShopProfileOnAgent,
     setSyncAppliedListener,
     triggerAgentSyncSoon,
-    repairAgentCrossUserAccountLinks
+    repairAgentCrossUserAccountLinks,
+    recalculateBalancesAfterSync
 };
