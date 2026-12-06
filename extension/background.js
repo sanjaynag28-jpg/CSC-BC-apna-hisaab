@@ -24,6 +24,7 @@ async function getConfiguredHosts() {
 }
 const UPDATE_ALARM = 'cm-extension-update-check';
 const BUILD_KEY = 'cm_ext_build_id';
+const TOASTED_KEY = 'cm_ext_last_toasted_id';
 const PENDING_REINJECT_KEY = 'cm_pending_reinject';
 
 let isCheckingUpdate = false;
@@ -84,24 +85,26 @@ async function checkForExtensionUpdates() {
                 if (!res.ok) continue;
 
                 const data = await res.json();
-                if (!data || !data.buildId) continue;
+                const remoteFingerprint = data && (data.codeHash || data.buildId);
+                if (!data || !remoteFingerprint) continue;
 
-                const stored = await chrome.storage.local.get([BUILD_KEY]);
+                const stored = await chrome.storage.local.get([BUILD_KEY, TOASTED_KEY]);
                 const localBuild = stored[BUILD_KEY];
 
                 if (!localBuild) {
                     // Pehli baar: sirf yaad rakho (reload ki zarurat nahi)
-                    await chrome.storage.local.set({ [BUILD_KEY]: data.buildId });
-                } else if (String(data.buildId) !== String(localBuild)) {
-                    console.log('🔄 [Cash Management] Extension update detected (' + localBuild + ' -> ' + data.buildId + '). Auto-reloading...');
-                    // Pehle open tabs me toast dikhao (reload ke baad bhi clickable rahega)
-                    await notifyTabsOfUpdate();
-                    // Pehle flag set karo - naye service worker me isse pata chalega
-                    // ki open tabs me content script dobara inject karna hai.
+                    await chrome.storage.local.set({ [BUILD_KEY]: remoteFingerprint, [TOASTED_KEY]: remoteFingerprint });
+                } else if (String(remoteFingerprint) !== String(localBuild)) {
+                    console.log('🔄 [Cash Management] Extension update detected (' + localBuild + ' -> ' + remoteFingerprint + '). Auto-reloading...');
+                    // Pehle flag set karo taaki same update par toast dobara na aaye
                     await chrome.storage.local.set({
-                        [BUILD_KEY]: data.buildId,
+                        [BUILD_KEY]: remoteFingerprint,
                         [PENDING_REINJECT_KEY]: true
                     });
+                    if (String(stored[TOASTED_KEY] || '') !== String(remoteFingerprint)) {
+                        await chrome.storage.local.set({ [TOASTED_KEY]: remoteFingerprint });
+                        await notifyTabsOfUpdate();
+                    }
                     // Silently reload the extension in Chrome without user intervention!
                     chrome.runtime.reload();
                     return;

@@ -59,7 +59,11 @@ const PUBLIC_PATHS = [
     '/sync/verify-agent',
     '/api/sync/verify-agent',
     '/sync/snapshot',
-    '/api/sync/snapshot'
+    '/api/sync/snapshot',
+    '/sync/update-manifest',
+    '/api/sync/update-manifest',
+    '/sync/update-bundle',
+    '/api/sync/update-bundle'
 ];
 
 function normalizePath(p) {

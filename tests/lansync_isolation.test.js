@@ -8,7 +8,9 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmbc-lansync-test-'));
 process.env.CMBC_DB_PATH = path.join(tmpDir, 'test_lansync.db');
 process.env.CMBC_DEFER_DB_INIT = '1';
 
-const { getDb, initDatabase, closePool, getBaseDbPath, getReplicaDbPath, getActiveDbPath, switchActiveDb, readSyncMode } = require('../database/db');
+const { getDb, query, initDatabase, closePool, getBaseDbPath, getReplicaDbPath, getActiveDbPath, switchActiveDb, readSyncMode } = require('../database/db');
+const { runWithActor } = require('../utils/requestContext');
+const { getSyncConfigSync } = require('../database/syncSchema');
 const { ensureSyncSchema } = require('../database/syncSchema');
 const { repairAgentCrossUserAccountLinks, recalculateBalancesAfterSync, syncAndRefreshSn } = require('../utils/lanSync');
 const { ensureSyncSchema: ensureSync, invalidateSyncConfigCache } = require('../database/syncSchema');
@@ -110,7 +112,6 @@ test('syncAndRefreshSn confirms official SN immediately when Master is online an
     t.after(async () => {
         global.fetch = origFetch;
         await closePool();
-        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { }
     });
 
     await initDatabase();
@@ -181,4 +182,38 @@ test('syncAndRefreshSn confirms official SN immediately when Master is online an
     const offSync = await syncAndRefreshSn('BCTransactions', 'BCID', offlineRow.BCID, offlineRow, { timeoutMs: 500 });
     assert.equal(offSync.ok, false);
     assert.equal(offlineRow.SNCode, 'PENDING-SANJAY-2');
+});
+
+test('Actor tracking stamps UpdatedByName on updates/deletes and LanUpdateEnabled toggles cleanly', async (t) => {
+    t.after(async () => {
+        await closePool();
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { }
+    });
+    await initDatabase();
+    const db = getDb();
+    ensureSync(db);
+
+    // Default LanUpdateEnabled is true; toggling to 0 disables it
+    assert.equal(getSyncConfigSync(db).lanUpdateEnabled, true);
+    db.prepare('UPDATE LanSyncConfig SET LanUpdateEnabled = 0 WHERE ConfigID = 1').run();
+    invalidateSyncConfigCache();
+    assert.equal(getSyncConfigSync(db).lanUpdateEnabled, false);
+
+    // Actor tracking on INSERT (Admin) -> UPDATE (Sanjay2)
+    let bcId = null;
+    await runWithActor({ UserID: 1, ActualUserID: 1, OwnerName: 'Admin', Role: 'SuperAdmin' }, async () => {
+        const ins = await query(
+            `INSERT INTO BCTransactions (UserID, ServiceType, CustomerName, Amount, Status) VALUES (1, 'Cash Withdrawal', 'Actor Test', 500, 'Success')`
+        );
+        bcId = ins.insertId;
+    });
+
+    await runWithActor({ UserID: 1, ActualUserID: 6, ParentUserID: 1, OwnerName: 'Sanjay2', Username: 'sanjay', Role: 'Staff' }, async () => {
+        await query(`UPDATE BCTransactions SET CustomerName = 'Actor Edited' WHERE BCID = @id`, { id: bcId });
+    });
+
+    const row = db.prepare('SELECT CreatedByName, UpdatedByUserID, UpdatedByName FROM BCTransactions WHERE BCID = ?').get(bcId);
+    assert.equal(row.CreatedByName, 'Admin');
+    assert.equal(row.UpdatedByUserID, 6);
+    assert.equal(row.UpdatedByName, 'Sanjay2');
 });

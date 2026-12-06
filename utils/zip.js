@@ -44,6 +44,8 @@ function dosDateTime(date) {
  */
 function createZipFromFolder(sourceDir, options = {}) {
     const skipList = (options.skip || []).map(s => s.toLowerCase());
+    const skipDirs = new Set((options.skipDirs || []).map(s => s.toLowerCase()));
+    const skipExtensions = (options.skipExtensions || []).map(s => s.toLowerCase());
 
     function walkDir(dir) {
         let results = [];
@@ -51,11 +53,14 @@ function createZipFromFolder(sourceDir, options = {}) {
         for (const entry of entries) {
             if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
             const fullPath = path.join(dir, entry.name);
+            const relPath = path.relative(sourceDir, fullPath).replace(/\\/g, '/');
             if (entry.isDirectory()) {
+                if (skipDirs.has(entry.name.toLowerCase()) || skipDirs.has(relPath.toLowerCase())) continue;
                 results = results.concat(walkDir(fullPath));
             } else if (entry.isFile()) {
-                const relPath = path.relative(sourceDir, fullPath).replace(/\\/g, '/');
-                if (!skipList.includes(entry.name.toLowerCase()) && !skipList.includes(relPath.toLowerCase())) {
+                const lowerName = entry.name.toLowerCase();
+                if (skipExtensions.some(ext => lowerName.endsWith(ext))) continue;
+                if (!skipList.includes(lowerName) && !skipList.includes(relPath.toLowerCase())) {
                     results.push({ fullPath, relPath });
                 }
             }

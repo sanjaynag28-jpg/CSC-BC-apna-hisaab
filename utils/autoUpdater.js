@@ -854,11 +854,48 @@ async function applyCodeUpdateViaGit(gitBin, force = false) {
     }
 }
 
-async function applyCodeUpdateViaZip(expectedVersion) {
+async function downloadLanZipBundle(url, syncKey, destPath, timeoutMs = 30000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+        const res = await fetch(url, {
+            headers: { 'X-Sync-Key': syncKey || '' },
+            signal: ctrl.signal
+        });
+        if (!res.ok) throw new Error(`LAN bundle HTTP ${res.status}`);
+        const buf = Buffer.from(await res.arrayBuffer());
+        fs.writeFileSync(destPath, buf);
+        const check = verifyZipFile(destPath);
+        if (!check.ok) {
+            try { fs.unlinkSync(destPath); } catch (_) { }
+            throw new Error(check.reason || 'Invalid LAN ZIP bundle');
+        }
+        return destPath;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function getLanUpdateContext() {
+    try {
+        const { getDb } = require('../database/db');
+        const { getSyncConfigSync } = require('../database/syncSchema');
+        const cfg = getSyncConfigSync(getDb());
+        if (cfg && cfg.syncEnabled && cfg.syncRole === 'AGENT' && cfg.masterUrl && cfg.lanUpdateEnabled !== false) {
+            return { masterUrl: cfg.masterUrl, syncKey: cfg.syncKey || '' };
+        }
+    } catch (_) { }
+    return null;
+}
+
+async function applyCodeUpdateViaZip(expectedVersion, options = {}) {
     let lastErr = null;
+    const isLan = options && options.source === 'LAN' && options.lanMasterUrl;
 
     for (let round = 1; round <= 3; round++) {
-        logUpdate(`Downloading latest release ZIP from GitHub... (attempt ${round}/3)`);
+        logUpdate(isLan
+            ? `🌐 LAN ke through Master PC se update ZIP download ho raha hai... (attempt ${round}/3)`
+            : `Downloading latest release ZIP from GitHub... (attempt ${round}/3)`);
         if (fs.existsSync(TMP_DIR)) fs.rmSync(TMP_DIR, { recursive: true, force: true });
         fs.mkdirSync(TMP_DIR, { recursive: true });
 
@@ -866,18 +903,22 @@ async function applyCodeUpdateViaZip(expectedVersion) {
         const extractDir = path.join(TMP_DIR, 'extracted');
 
         try {
-            const zipUrls = getRemoteZipUrls();
-            let gotZip = false;
-            for (const zUrl of zipUrls) {
-                try {
-                    await downloadFileWithRetry(zUrl, zipPath, 2, 60000);
-                    gotZip = true;
-                    break;
-                } catch (zErr) {
-                    logUpdate(`ZIP mirror (${zUrl}) download failed: ${zErr.message}`);
+            if (isLan) {
+                await downloadLanZipBundle(`${options.lanMasterUrl}/api/sync/update-bundle`, options.lanSyncKey, zipPath, 30000);
+            } else {
+                const zipUrls = getRemoteZipUrls();
+                let gotZip = false;
+                for (const zUrl of zipUrls) {
+                    try {
+                        await downloadFileWithRetry(zUrl, zipPath, 2, 60000);
+                        gotZip = true;
+                        break;
+                    } catch (zErr) {
+                        logUpdate(`ZIP mirror (${zUrl}) download failed: ${zErr.message}`);
+                    }
                 }
+                if (!gotZip) throw new Error('All ZIP mirrors failed to download');
             }
-            if (!gotZip) throw new Error('All ZIP mirrors failed to download');
 
             let extracted = false;
             for (let i = 1; i <= 2 && !extracted; i++) {
@@ -897,9 +938,14 @@ async function applyCodeUpdateViaZip(expectedVersion) {
                 }
             }
 
-            const topEntries = fs.readdirSync(extractDir, { withFileTypes: true }).filter(e => e.isDirectory());
-            if (topEntries.length === 0) throw new Error('Extracted ZIP archive was empty');
-            const extractedRoot = path.join(extractDir, topEntries[0].name);
+            let extractedRoot = null;
+            if (fs.existsSync(path.join(extractDir, 'version.json'))) {
+                extractedRoot = extractDir;
+            } else {
+                const topEntries = fs.readdirSync(extractDir, { withFileTypes: true }).filter(e => e.isDirectory());
+                if (topEntries.length === 0) throw new Error('Extracted ZIP archive was empty');
+                extractedRoot = path.join(extractDir, topEntries[0].name);
+            }
 
             const archiveCheck = validateArchiveVersion(extractedRoot, expectedVersion);
             if (!archiveCheck.ok) {
@@ -944,6 +990,40 @@ async function checkForUpdate() {
     state.lastError = null;
 
     try {
+        // 1. LAN Update Priority: if this PC is an Agent with LAN Update ON, check Master PC first
+        const lanCtx = getLanUpdateContext();
+        if (lanCtx) {
+            try {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 2500);
+                const lanRes = await fetch(`${lanCtx.masterUrl}/api/sync/update-manifest`, {
+                    headers: { 'X-Sync-Key': lanCtx.syncKey },
+                    signal: ctrl.signal
+                }).finally(() => clearTimeout(timer));
+                if (lanRes.ok) {
+                    const candidate = await lanRes.json().catch(() => null);
+                    if (candidate && candidate.success && candidate.lanUpdateEnabled !== false && candidate.version && isRemoteInfoForBranch(candidate) && isUpdateAvailable(localInfo.version, candidate.version)) {
+                        state.lastCheckedAt = new Date().toISOString();
+                        state.latestVersion = candidate.version;
+                        state.releaseNotes = candidate.notes || 'LAN ke through Master PC se update';
+                        state.lastResult = 'update-available';
+                        return {
+                            success: true,
+                            hasUpdate: true,
+                            source: 'LAN',
+                            lanMasterUrl: lanCtx.masterUrl,
+                            lanSyncKey: lanCtx.syncKey,
+                            critical: false,
+                            currentVersion: state.currentVersion,
+                            latestVersion: state.latestVersion,
+                            notes: state.releaseNotes,
+                            releasedAt: null
+                        };
+                    }
+                }
+            } catch (_) { /* Master offline -> normal GitHub fallback */ }
+        }
+
         const vUrls = getRemoteVersionUrls();
         let remoteInfo = null;
         let lastNetErr = null;
@@ -1313,11 +1393,14 @@ async function runSilentAutoUpdate(options = {}) {
             await runSafeBackupBeforeUpdate();
             setProgress('safety', 38, 'Safety backup verified. Protected data safely isolated.');
 
-            // Step 2: Pull latest code safely
-            setProgress('download', 50, `Downloading latest release package v${check.latestVersion} from GitHub...`);
+            // Step 2: Pull latest code safely (LAN Master PC first when source === 'LAN')
+            const isLanUpdate = check.source === 'LAN' && check.lanMasterUrl;
+            setProgress('download', 50, isLanUpdate
+                ? `🌐 LAN ke through Master PC se update ho raha hai (v${check.latestVersion})...`
+                : `Downloading latest release package v${check.latestVersion} from GitHub...`);
             const gitBin = findGitBinary();
             let codeApplied = false;
-            if (gitBin && fs.existsSync(path.join(ROOT_DIR, '.git'))) {
+            if (!isLanUpdate && gitBin && fs.existsSync(path.join(ROOT_DIR, '.git'))) {
                 try {
                     await applyCodeUpdateViaGit(gitBin, force);
                     codeApplied = true;
@@ -1341,7 +1424,11 @@ async function runSilentAutoUpdate(options = {}) {
                 logUpdate('Git install nahi hai — verified ZIP se update hoga.');
             }
             if (!codeApplied) {
-                zipTx = await applyCodeUpdateViaZip(check.latestVersion);
+                zipTx = await applyCodeUpdateViaZip(check.latestVersion, isLanUpdate ? {
+                    source: 'LAN',
+                    lanMasterUrl: check.lanMasterUrl,
+                    lanSyncKey: check.lanSyncKey
+                } : {});
             }
             const brokenAfterApply = findBrokenFiles();
             if (brokenAfterApply.length > 0) {

@@ -167,12 +167,17 @@ router.post('/config', (req, res) => {
             syncUserId = Number(req.user.UserID);
         }
 
+        const existingCfg = getSyncConfigSync(db);
+        const lanUpdateEnabled = body.lanUpdateEnabled === undefined
+            ? (existingCfg.lanUpdateEnabled ? 1 : 0)
+            : (body.lanUpdateEnabled ? 1 : 0);
+
         db.prepare(`
             UPDATE "LanSyncConfig"
             SET "SyncEnabled" = ?, "SyncRole" = ?, "AgentCode" = ?, "MasterUrl" = ?, "SyncKey" = ?, "SyncUserId" = ?,
-                "UpdatedAt" = datetime('now', 'localtime')
+                "LanUpdateEnabled" = ?, "UpdatedAt" = datetime('now', 'localtime')
             WHERE "ConfigID" = 1
-        `).run(syncEnabled, syncRole, agentCode, masterUrl, syncKey, syncUserId);
+        `).run(syncEnabled, syncRole, agentCode, masterUrl, syncKey, syncUserId, lanUpdateEnabled);
         invalidateSyncConfigCache();
 
         const updated = getSyncConfigSync(db);
@@ -879,6 +884,89 @@ router.post('/exchange', (req, res) => {
         res.json({ success: true, ...result });
     } catch (err) {
         console.error('[LAN Sync Exchange Error]:', err);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+let cachedLanBundle = { version: null, buf: null };
+
+function readLocalVersionMeta() {
+    try {
+        const vPath = path.join(__dirname, '..', 'version.json');
+        return JSON.parse(fs.readFileSync(vPath, 'utf8'));
+    } catch (_) {
+        return { version: '1.0.0', branch: 'sqlite', notes: '' };
+    }
+}
+
+// GET /api/sync/update-manifest (Master serves its version.json to authenticated Agents)
+router.get('/update-manifest', (req, res) => {
+    try {
+        if (rejectIfPinBlocked(req, res)) return;
+        const db = getDb();
+        ensureSyncSchema(db);
+        const cfg = getSyncConfigSync(db);
+        if (!cfg.syncEnabled || cfg.syncRole !== 'MASTER') {
+            return res.status(403).json({ success: false, error: 'Ye PC Master Server mode me set nahi hai.' });
+        }
+        const providedKey = String(req.headers['x-sync-key'] || '').trim();
+        if (!cfg.syncKey || providedKey !== cfg.syncKey) {
+            recordPinFailure(req);
+            return res.status(401).json({ success: false, error: 'Galat Sync Key' });
+        }
+        clearPinFailures(req);
+
+        const meta = readLocalVersionMeta();
+        res.json({
+            success: true,
+            version: meta.version || '1.0.0',
+            branch: meta.branch || 'sqlite',
+            notes: meta.notes || '',
+            lanUpdateEnabled: cfg.lanUpdateEnabled !== false
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// GET /api/sync/update-bundle (Master streams clean app ZIP over LAN to authenticated Agents)
+router.get('/update-bundle', (req, res) => {
+    try {
+        if (rejectIfPinBlocked(req, res)) return;
+        const db = getDb();
+        ensureSyncSchema(db);
+        const cfg = getSyncConfigSync(db);
+        if (!cfg.syncEnabled || cfg.syncRole !== 'MASTER') {
+            return res.status(403).json({ success: false, error: 'Ye PC Master Server mode me set nahi hai.' });
+        }
+        if (cfg.lanUpdateEnabled === false) {
+            return res.status(403).json({ success: false, error: 'Master PC par LAN Auto-Update OFF hai.' });
+        }
+        const providedKey = String(req.headers['x-sync-key'] || '').trim();
+        if (!cfg.syncKey || providedKey !== cfg.syncKey) {
+            recordPinFailure(req);
+            return res.status(401).json({ success: false, error: 'Galat Sync Key' });
+        }
+        clearPinFailures(req);
+
+        const meta = readLocalVersionMeta();
+        const ver = meta.version || '1.0.0';
+        if (!cachedLanBundle.buf || cachedLanBundle.version !== ver) {
+            const { createZipFromFolder } = require('../utils/zip');
+            const rootDir = path.join(__dirname, '..');
+            const zipBuf = createZipFromFolder(rootDir, {
+                skipDirs: ['database', 'logs', 'uploads', 'backups', 'temp_update_extract', 'scratch', 'dist', 'build', 'tmp'],
+                skipExtensions: ['.db', '.db-wal', '.db-shm', '.log', '.zip']
+            });
+            cachedLanBundle = { version: ver, buf: zipBuf };
+        }
+
+        res.setHeader('Content-Type', 'application/zip');
+        res.setHeader('Content-Disposition', `attachment; filename="cash-management-lan-v${ver}.zip"`);
+        res.setHeader('Content-Length', cachedLanBundle.buf.length);
+        res.send(cachedLanBundle.buf);
+    } catch (err) {
+        console.error('[LAN Update Bundle Error]:', err);
         res.status(500).json({ success: false, error: err.message });
     }
 });

@@ -85,6 +85,7 @@ function ensureSyncSchema(db) {
             "LastPushAt" TEXT DEFAULT NULL,
             "LastPeerStatus" TEXT DEFAULT '',
             "LastSyncSummary" TEXT DEFAULT '',
+            "LanUpdateEnabled" INTEGER NOT NULL DEFAULT 1,
             "UpdatedAt" TEXT DEFAULT (datetime('now', 'localtime'))
         );
     `);
@@ -96,6 +97,9 @@ function ensureSyncSchema(db) {
         }
         if (!cfgCols.includes('lastpushat')) {
             db.exec('ALTER TABLE "LanSyncConfig" ADD COLUMN "LastPushAt" TEXT DEFAULT NULL');
+        }
+        if (!cfgCols.includes('lanupdateenabled')) {
+            db.exec('ALTER TABLE "LanSyncConfig" ADD COLUMN "LanUpdateEnabled" INTEGER NOT NULL DEFAULT 1');
         }
     } catch (_) { }
 
@@ -265,7 +269,8 @@ function getSyncConfigSync(db) {
                 lastSyncAt: row.LastSyncAt || null,
                 lastPushAt: row.LastPushAt || null,
                 lastPeerStatus: row.LastPeerStatus || '',
-                lastSyncSummary: row.LastSyncSummary || ''
+                lastSyncSummary: row.LastSyncSummary || '',
+                lanUpdateEnabled: row.LanUpdateEnabled === undefined ? true : Number(row.LanUpdateEnabled) === 1
             };
             return cachedConfig;
         }
@@ -280,7 +285,8 @@ function getSyncConfigSync(db) {
         lastSyncAt: null,
         lastPushAt: null,
         lastPeerStatus: '',
-        lastSyncSummary: ''
+        lastSyncSummary: '',
+        lanUpdateEnabled: true
     };
 }
 

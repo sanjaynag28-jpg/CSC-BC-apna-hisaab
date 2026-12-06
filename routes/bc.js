@@ -227,7 +227,7 @@ router.get(['/', '/transactions'], async (req, res) => {
                 b.CashAccountID, b.PortalAccountID, b.PortalName, b.QRProvider, b.QROperation, b.RRN_UTR,
                 b.Status, b.Notes, b.CreatedAt, b.UpdatedAt, b.Metadata, b.CustomerID,
                 COALESCE(NULLIF(LTRIM(RTRIM(c.DateOfBirth)), ''), b.DateOfBirth) as DateOfBirth,
-                b.CreatedByUserID, b.CreatedByName,
+                b.CreatedByUserID, b.CreatedByName, b.UpdatedByUserID, b.UpdatedByName,
                 -- Portal fallback: PortalName khali ho to Notes se pehla segment (purana data)
                 CASE WHEN b.PortalName IS NULL OR LTRIM(RTRIM(b.PortalName)) = '' THEN NULLIF(LTRIM(RTRIM(SUBSTRING(b.Notes, 1, INSTR(IFNULL(b.Notes, '') || '|', '|') - 1))), '') ELSE b.PortalName END AS PortalNameDisplay,
                 -- A/C Balance: direct column or from Metadata JSON (auto-detected from AEPS receipt)
@@ -282,7 +282,7 @@ router.get('/:id', async (req, res, next) => {
                 b.CashAccountID, b.PortalAccountID, b.PortalName, b.QRProvider, b.QROperation, b.RRN_UTR,
                 b.Status, b.Notes, b.CreatedAt, b.UpdatedAt, b.Metadata, b.CustomerID,
                 COALESCE(NULLIF(LTRIM(RTRIM(c.DateOfBirth)), ''), b.DateOfBirth) as DateOfBirth,
-                b.CreatedByUserID, b.CreatedByName,
+                b.CreatedByUserID, b.CreatedByName, b.UpdatedByUserID, b.UpdatedByName,
                 CASE WHEN b.PortalName IS NULL OR LTRIM(RTRIM(b.PortalName)) = '' THEN NULLIF(LTRIM(RTRIM(SUBSTRING(b.Notes, 1, INSTR(IFNULL(b.Notes, '') || '|', '|') - 1))), '') ELSE b.PortalName END AS PortalNameDisplay,
                 ISNULL(b.AccountBalance, CASE 
                     WHEN b.Metadata IS NOT NULL 

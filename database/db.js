@@ -98,6 +98,43 @@ function stampCreatedByAfterInsert(d, sqlText, rowid) {
     }
 }
 
+const updatedByColCache = new WeakMap();
+function tableHasUpdatedByCols(d, canonical) {
+    let map = updatedByColCache.get(d);
+    if (!map) {
+        map = new Map();
+        updatedByColCache.set(d, map);
+    }
+    if (map.has(canonical)) return map.get(canonical);
+    let has = false;
+    try {
+        const cols = d.prepare(`PRAGMA table_info("${canonical}")`).all();
+        has = cols.some(c => c.name === 'UpdatedByName') && cols.some(c => c.name === 'UpdatedByUserID');
+    } catch (_) { }
+    map.set(canonical, has);
+    return has;
+}
+
+function injectUpdatedByOnUpdate(d, sqlText, params) {
+    const actor = getCurrentActor();
+    if (!actor || !actor.actorUserId) return { sql: sqlText, params };
+    const m = String(sqlText || '').match(/^(\s*UPDATE\s+(?:OR\s+\w+\s+)?["`\[]?([A-Za-z0-9_]+)["`\]]?\s+SET\s+)([\s\S]*)$/i);
+    if (!m) return { sql: sqlText, params };
+    const canonical = CREATED_BY_TABLES.get(m[2].toLowerCase());
+    if (!canonical || canonical === 'AuditLogs') return { sql: sqlText, params };
+    if (/UpdatedByName|UpdatedByUserID/i.test(m[3])) return { sql: sqlText, params };
+    if (!tableHasUpdatedByCols(d, canonical)) return { sql: sqlText, params };
+
+    return {
+        sql: `${m[1]}"UpdatedByUserID" = @__updActorUid, "UpdatedByName" = @__updActorName, ${m[3]}`,
+        params: {
+            ...(params || {}),
+            __updActorUid: actor.actorUserId,
+            __updActorName: actor.actorName || null
+        }
+    };
+}
+
 function getActiveTransactions() {
     return activeTransactions;
 }
@@ -732,9 +769,9 @@ async function query(queryStr, rawParams = {}) {
                 const allRowsAffected = [];
                 let lastInsertId = undefined;
                 for (let i = 0; i < stmts.length; i++) {
-                    const singleSql = stmts[i];
+                    let singleSql = stmts[i];
                     const pMatches = singleSql.match(/@([a-zA-Z0-9_]+)/g);
-                    const stmtParams = {};
+                    let stmtParams = {};
                     if (pMatches) {
                         for (const m of pMatches) {
                             const k = m.slice(1);
@@ -743,6 +780,11 @@ async function query(queryStr, rawParams = {}) {
                     }
                     const isSel = isSelectStatement(singleSql);
                     const isIns = /^\s*INSERT\b/i.test(singleSql);
+                    if (!isSel && /^\s*UPDATE\b/i.test(singleSql)) {
+                        const upd = injectUpdatedByOnUpdate(d, singleSql, stmtParams);
+                        singleSql = upd.sql;
+                        stmtParams = upd.params;
+                    }
                     const stmt = d.prepare(singleSql);
                     if (isSel) {
                         const rows = stmt.all(stmtParams);
@@ -770,10 +812,17 @@ async function query(queryStr, rawParams = {}) {
 
             const isSelect = isSelectStatement(cleanSql);
             const isInsert = /^\s*INSERT\b/i.test(cleanSql);
-            const stmt = d.prepare(cleanSql);
+            let execSql = cleanSql;
+            let execParams = params;
+            if (!isSelect && /^\s*UPDATE\b/i.test(cleanSql)) {
+                const upd = injectUpdatedByOnUpdate(d, cleanSql, params);
+                execSql = upd.sql;
+                execParams = upd.params;
+            }
+            const stmt = d.prepare(execSql);
 
             if (isSelect) {
-                const rows = stmt.all(params);
+                const rows = stmt.all(execParams);
                 if (isInsert && rows.length > 0) {
                     stampCreatedByAfterInsert(d, cleanSql, null);
                     const actor = getCurrentActor();
@@ -792,7 +841,7 @@ async function query(queryStr, rawParams = {}) {
                     rowsAffected: [rows.length]
                 };
             } else {
-                const info = stmt.run(params);
+                const info = stmt.run(execParams);
                 if (isInsert && info.changes > 0 && info.lastInsertRowid) {
                     stampCreatedByAfterInsert(d, cleanSql, info.lastInsertRowid);
                 }

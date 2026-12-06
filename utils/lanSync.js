@@ -48,6 +48,16 @@ function getNowLocalSql(db) {
     return db.prepare("SELECT datetime('now', 'localtime') AS now").get().now;
 }
 
+const SOURCE_MODULE_PARENT_MAP = {
+    BillPay: { table: 'BillPayments', pk: 'PaymentID' },
+    CSC: { table: 'CSCApplications', pk: 'AppID' },
+    Invoices: { table: 'Invoices', pk: 'InvoiceID' },
+    BC: { table: 'BCTransactions', pk: 'BCID' },
+    UCL: { table: 'UCLUpdates', pk: 'UCLID' },
+    Khata: { table: 'KhataEntries', pk: 'KhataID' },
+    Bills: { table: 'Bills', pk: 'BillID' }
+};
+
 function attachFkSyncUUIDs(db, def, row, existing) {
     const fkMap = {};
     for (const fk of def.fks) {
@@ -55,6 +65,13 @@ function attachFkSyncUUIDs(db, def, row, existing) {
         if (fkVal !== null && fkVal !== undefined && existing.has(fk.ref)) {
             const refRow = db.prepare(`SELECT "SyncUUID" FROM "${fk.ref}" WHERE "${fk.refPk}" = ?`).get(fkVal);
             if (refRow && refRow.SyncUUID) fkMap[fk.col] = refRow.SyncUUID;
+        }
+    }
+    if (def.table === 'Transactions' && row.SourceModule && row.SourceID) {
+        const pInfo = SOURCE_MODULE_PARENT_MAP[row.SourceModule];
+        if (pInfo && existing.has(pInfo.table)) {
+            const pRow = db.prepare(`SELECT "SyncUUID" FROM "${pInfo.table}" WHERE "${pInfo.pk}" = ?`).get(row.SourceID);
+            if (pRow && pRow.SyncUUID) row.__sourceSyncUUID = pRow.SyncUUID;
         }
     }
     row.__fkSyncUUIDs = fkMap;
@@ -213,6 +230,16 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1, stampUp
                             : db.prepare(`SELECT "${fk.refPk}" AS id FROM "${fk.ref}" WHERE "SyncUUID" = ? LIMIT 1`).get(fkUuid);
                         if (refMatch) mapped[fk.col] = refMatch.id;
                     }
+                }
+            }
+            if (def.table === 'Transactions' && row.__sourceSyncUUID && mapped.SourceModule) {
+                const pInfo = SOURCE_MODULE_PARENT_MAP[mapped.SourceModule];
+                if (pInfo && existing.has(pInfo.table)) {
+                    const pCols = new Set(getTableColumns(db, pInfo.table));
+                    const pMatch = pCols.has('UserID')
+                        ? db.prepare(`SELECT "${pInfo.pk}" AS id FROM "${pInfo.table}" WHERE "SyncUUID" = ? AND "UserID" = ? LIMIT 1`).get(row.__sourceSyncUUID, targetUserId)
+                        : db.prepare(`SELECT "${pInfo.pk}" AS id FROM "${pInfo.table}" WHERE "SyncUUID" = ? LIMIT 1`).get(row.__sourceSyncUUID);
+                    if (pMatch) mapped.SourceID = pMatch.id;
                 }
             }
 
@@ -697,7 +724,22 @@ function processMasterExchange(body, meta = {}) {
         }
 
         const shopProfile = readMasterShopProfile(db, masterUserId);
-        return { serverNow, appliedCount, deletedCount, confirmedNumbers, serverRows, tombstones: serverTombstones, shopProfile };
+        let masterVersion = null;
+        try {
+            const vJson = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', 'version.json'), 'utf8'));
+            masterVersion = vJson.version || null;
+        } catch (_) { }
+        return {
+            serverNow,
+            appliedCount,
+            deletedCount,
+            confirmedNumbers,
+            serverRows,
+            tombstones: serverTombstones,
+            shopProfile,
+            masterVersion,
+            lanUpdateEnabled: cfg.lanUpdateEnabled !== false
+        };
     });
 
     return tx();
@@ -830,6 +872,8 @@ async function runAgentSyncCycle(options = {}) {
         let totalConfirmed = 0;
         let totalDeleted = 0;
         let lastError = null;
+        let seenMasterVersion = null;
+        let seenLanUpdateEnabled = false;
 
         for (const plan of plans) {
             const body = {
@@ -899,6 +943,8 @@ async function runAgentSyncCycle(options = {}) {
             // plans may have run after a change to an earlier table, so starting
             // from the first timestamp guarantees nothing is skipped.
             if (!pullWatermark && payload.serverNow) pullWatermark = payload.serverNow;
+            if (payload.masterVersion) seenMasterVersion = payload.masterVersion;
+            if (payload.lanUpdateEnabled !== undefined) seenLanUpdateEnabled = Boolean(payload.lanUpdateEnabled);
         }
 
         if (lastError) {
@@ -917,6 +963,17 @@ async function runAgentSyncCycle(options = {}) {
         invalidateSyncConfigCache();
         if (onSyncApplied && (totalApplied > 0 || totalConfirmed > 0 || totalDeleted > 0)) {
             try { onSyncApplied({ appliedCount: totalApplied, confirmedCount: totalConfirmed, deletedCount: totalDeleted }); } catch (_) { }
+        }
+        if (cfg.lanUpdateEnabled !== false && seenLanUpdateEnabled && seenMasterVersion) {
+            try {
+                const autoUpdater = require('./autoUpdater');
+                const localInfo = autoUpdater.getLocalVersionInfo();
+                if (autoUpdater.isUpdateAvailable(localInfo.version, seenMasterVersion)) {
+                    setImmediate(() => {
+                        autoUpdater.runSilentAutoUpdate({ restartOnUpdate: true }).catch(() => { });
+                    });
+                }
+            } catch (_) { }
         }
         return { ok: true, appliedCount: totalApplied, confirmedCount: totalConfirmed, deletedCount: totalDeleted };
     } catch (err) {

@@ -456,8 +456,8 @@ function getCoreBuildId() {
 // Dedicated Auto-Update & Version Check Endpoint for Chrome Extension
 app.get('/api/extension/version', (req, res) => {
     try {
-        const build = getExtensionBuild();
         const ver = ensureExtensionVersion();
+        const build = getExtensionBuild();
         res.json({
             success: true,
             version: ver.version,

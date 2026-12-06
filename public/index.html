@@ -6101,6 +6101,17 @@
                                 <span id="lanSyncPendingInfo" style="margin-left: 12px; font-weight: 700; color: #d97706;"></span>
                             </div>
 
+                            <div id="lanUpdateToggleRow" style="margin-top: 12px; padding: 10px 12px; border-radius: 10px; border: 1.5px solid rgba(16,185,129,0.28); background: rgba(16,185,129,0.06); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                                <div>
+                                    <div style="font-size: 12.5px; font-weight: 800; color: var(--text-primary);">🌐 LAN Auto-Update (Master ↔ Agent)</div>
+                                    <div style="font-size: 11.5px; color: var(--text-muted);">ON rakhne par Master update hote hi sabhi connected Agent PCs bina internet ke LAN ke through turant update ho jayenge.</div>
+                                </div>
+                                <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 800; font-size: 12.5px;">
+                                    <input type="checkbox" id="lanUpdateEnabled" checked style="width: 18px; height: 18px; accent-color: #059669; cursor: pointer;" />
+                                    <span>ON</span>
+                                </label>
+                            </div>
+
                             <div class="sfc-footer" style="margin-top: 14px; flex-wrap:wrap; gap:8px;">
                                 <button type="button" class="btn-primary btn-sm" id="lanSyncSaveBtn" onclick="saveLanSyncSettings()">
                                     <i data-lucide="save"></i> Sync Settings Save Karein

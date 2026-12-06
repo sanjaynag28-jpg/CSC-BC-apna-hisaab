@@ -4,11 +4,20 @@ if (typeof window !== 'undefined' && typeof window.lucide === 'undefined') {
     window.lucide = { createIcons: function () {} };
 }
 
-// Safe Staff / Agent chip helper (shows who created the entry in Shared Shop mode)
+// Safe Staff / Agent chip helper (shows who created and/or edited/deleted the entry)
 window.renderStaffActorBadge = function (row) {
-    if (!row || !row.CreatedByName) return '';
-    const safeName = String(row.CreatedByName).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    return `<span class="staff-actor-chip" title="Entry karne wale Staff/Admin">👤 ${safeName}</span>`;
+    if (!row) return '';
+    const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const parts = [];
+    if (row.CreatedByName) {
+        parts.push(`<span class="staff-actor-chip" title="Entry karne wale Admin/Agent">👤 ${esc(row.CreatedByName)}</span>`);
+    }
+    if (row.UpdatedByName && (row.UpdatedByName !== row.CreatedByName || Number(row.IsDeleted) === 1)) {
+        const icon = Number(row.IsDeleted) === 1 ? '🗑️' : '✏️';
+        const label = Number(row.IsDeleted) === 1 ? 'Del' : 'Edit';
+        parts.push(`<span class="staff-actor-chip" style="background:rgba(217,119,6,0.12);color:#b45309;border-color:rgba(217,119,6,0.3);" title="${label} karne wale Admin/Agent">${icon} ${label}: ${esc(row.UpdatedByName)}</span>`);
+    }
+    return parts.join(' ');
 };
 
 // ============================================================================
@@ -3869,7 +3878,7 @@ function renderTransRow(t) {
                     <span>${escapeHtml(t.AccountName || '')}</span>
                     ${t.CategoryName ? `<span class="dot">•</span><span>${escapeHtml(t.CategoryName)}</span>` : ''}
                     ${t.PartyName ? `<span class="dot">•</span><span>${escapeHtml(t.PartyName)}</span>` : ''}
-                    ${t.CreatedByName ? `<span class="dot">•</span>${renderStaffActorBadge(t)}` : ''}
+                    ${(t.CreatedByName || t.UpdatedByName) ? `<span class="dot">•</span>${renderStaffActorBadge(t)}` : ''}
                 </div>
             </div>
             <div class="trans-amount ${colorClass}">${sign}${formatMoney(t.Amount)}</div>
@@ -7042,6 +7051,7 @@ function renderBills() {
                         <div>
                             <div class="cell-title">${safeName}</div>
                             ${metaLine ? `<div class="cell-sub">${metaLine}</div>` : ''}
+                            ${renderStaffActorBadge(b) ? `<div style="margin-top:3px;">${renderStaffActorBadge(b)}</div>` : ''}
                         </div>
                     </div>
                 </td>
@@ -13882,6 +13892,7 @@ function renderInvoicesTable() {
                         <span>${escapeHtml(i.CustomerName || 'Customer')}</span>
                     </div>
                     ${i.CustomerPhone ? `<div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">${renderPhoneWithCopy(i.CustomerPhone, { fontSize: '11px', showIcon: true, showWhatsApp: false })}</div>` : ''}
+                    ${renderStaffActorBadge(i) ? `<div style="margin-top:3px;">${renderStaffActorBadge(i)}</div>` : ''}
                 </td>
                 <td>
                     <div style="font-weight: 600; font-size: 13px;">${formatIndianDate(i.InvoiceDate)}</div>
@@ -22828,6 +22839,7 @@ function renderBillPaymentsTable(records, pagination) {
                 <td>
                     <div style="font-weight: 700; color: var(--text-primary);">${escapeHtml(cleanCustomerName(r.CustomerName || 'Walk-in Customer'))}</div>
                     ${r.CustomerPhone ? `<div style="font-size: 11.5px; color: var(--text-muted);"><i data-lucide="phone" style="width: 11px; height: 11px; display: inline;"></i> ${escapeHtml(r.CustomerPhone)}</div>` : ''}
+                    ${renderStaffActorBadge(r) ? `<div style="margin-top:3px;">${renderStaffActorBadge(r)}</div>` : ''}
                 </td>
                 <td style="font-size: 12.5px; font-weight: 600; text-align: right;">
                     <div style="font-weight: 700; color: var(--text-primary);">₹${billAmt}</div>
@@ -24511,6 +24523,7 @@ function renderUCLTable(rows) {
                     <div style="font-weight: 700; font-size: 13.5px;">${custName}</div>
                     ${phone}
                     ${aadhaar}
+                    ${renderStaffActorBadge(row) ? `<div style="margin-top:3px;">${renderStaffActorBadge(row)}</div>` : ''}
                 </td>
                 <td>${sid}</td>
                 <td><span style="font-size: 12.5px; font-weight: 600;">${uType}</span></td>
@@ -25323,7 +25336,8 @@ function renderPACTable(rows) {
         const usedFor = row.UsedForCustomerName ? `
             <div><b>${escapeHtml(row.UsedForCustomerName)}</b></div>
             ${row.UsedForSID ? `<div style="font-size: 11px; font-family: monospace; color: var(--text-muted);">${escapeHtml(row.UsedForSID)}</div>` : ''}
-        ` : '<span style="color: var(--text-muted); font-size: 12px;">Stock me uplabdh</span>';
+            ${renderStaffActorBadge(row) ? `<div style="margin-top:3px;">${renderStaffActorBadge(row)}</div>` : ''}
+        ` : `<span style="color: var(--text-muted); font-size: 12px;">Stock me uplabdh</span>${renderStaffActorBadge(row) ? `<div style="margin-top:3px;">${renderStaffActorBadge(row)}</div>` : ''}`;
 
         html += `
             <tr>
@@ -31023,10 +31037,12 @@ async function loadLanSyncSettings() {
         const agEl = document.getElementById('lanSyncAgentCode');
         const urlEl = document.getElementById('lanSyncMasterUrl');
         const keyEl = document.getElementById('lanSyncKey');
+        const lanUpdEl = document.getElementById('lanUpdateEnabled');
         if (roleEl) roleEl.value = cfg.syncEnabled ? (cfg.syncRole || 'STANDALONE') : 'STANDALONE';
         if (agEl) agEl.value = cfg.agentCode || '';
         if (urlEl) urlEl.value = cfg.masterUrl || '';
         if (keyEl) keyEl.value = cfg.syncKey || '';
+        if (lanUpdEl) lanUpdEl.checked = cfg.lanUpdateEnabled !== false;
         onLanSyncRoleChange();
         renderLanSyncBadge(cfg, json.pendingSnCount || 0, json.pendingSyncCount || null);
         if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
@@ -31036,12 +31052,14 @@ async function loadLanSyncSettings() {
 async function saveLanSyncSettings() {
     const role = document.getElementById('lanSyncRole')?.value || 'STANDALONE';
     const syncEnabled = role !== 'STANDALONE';
+    const lanUpdEl = document.getElementById('lanUpdateEnabled');
     const payload = {
         syncEnabled,
         syncRole: role,
         agentCode: document.getElementById('lanSyncAgentCode')?.value?.trim() || '',
         masterUrl: document.getElementById('lanSyncMasterUrl')?.value?.trim() || '',
-        syncKey: document.getElementById('lanSyncKey')?.value?.trim() || ''
+        syncKey: document.getElementById('lanSyncKey')?.value?.trim() || '',
+        lanUpdateEnabled: lanUpdEl ? lanUpdEl.checked : true
     };
     try {
         const res = await fetch(`${API}/sync/config`, {
