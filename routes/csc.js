@@ -12,6 +12,7 @@ const { logAudit } = require('../utils/auditLogger');
 const { escapeLike } = require('../utils/helpers');
 const { resolveOrCreateCustomer } = require('../database/customerAutoRegister');
 const { registerGlobalTransaction, updateGlobalTransaction, deactivateGlobalTransaction } = require('../database/globalTxnRegistry');
+const { syncAndRefreshSn } = require('../utils/lanSync');
 
 // Standard expected service delivery days catalog
 function toDateOnly(val) {
@@ -954,6 +955,10 @@ router.post(['/', '/applications'], async (req, res) => {
             newData: insertRecord,
             details: `Service: ${serviceType}, Total: ₹${numTotalFee}, Paid: ₹${numPaid}, Due: ₹${numDue}, Ack: ${ackNumber || 'N/A'}, Status: ${status || 'Applied'}`
         });
+
+        if (globalTxn) {
+            await syncAndRefreshSn('CSCApplications', 'AppID', newId, globalTxn);
+        }
 
         res.status(201).json({
             success: true,

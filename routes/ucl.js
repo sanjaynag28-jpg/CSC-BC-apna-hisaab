@@ -31,6 +31,7 @@ const { logAudit } = require('../utils/auditLogger');
 const { escapeLike, assertOwnedAccount, clampInt, parseId, parseOptionalId } = require('../utils/helpers');
 const { resolveOrCreateCustomer } = require('../database/customerAutoRegister');
 const { registerGlobalTransaction, updateGlobalTransaction, deactivateGlobalTransaction } = require('../database/globalTxnRegistry');
+const { syncAndRefreshSn } = require('../utils/lanSync');
 const { addKhataEntry, refreshCustomerBalance } = require('../database/khataEngine');
 
 function parseUclMoneyField(rawVal, defaultVal) {
@@ -831,6 +832,8 @@ router.post('/', async (req, res) => {
             description: `UCL Update ${savedRecord.serialNo} - ${customerName}`,
             newData: { serialNo: savedRecord.serialNo, customerName, totalAmount }
         });
+
+        await syncAndRefreshSn('UCLUpdates', 'UCLID', savedRecord?.uclId, savedRecord);
 
         res.json({
             success: true,

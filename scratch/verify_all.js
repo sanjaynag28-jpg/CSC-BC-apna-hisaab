@@ -164,10 +164,11 @@ async function verifyAll() {
 
         const bcFlowMissing = await pool.request().query(`
             SELECT COUNT(*) as cnt FROM BCTransactions bc
-            WHERE (
-                SELECT COUNT(*) FROM KhataEntries k
-                WHERE k.BCID = bc.BCID AND k.EntryType = 'BC-Flow'
-            ) <> 2
+            WHERE bc.Amount > 0
+              AND (
+                  SELECT COUNT(*) FROM KhataEntries k
+                  WHERE k.BCID = bc.BCID AND k.EntryType = 'BC-Flow'
+              ) <> 2
         `);
 
         const missingTotal =

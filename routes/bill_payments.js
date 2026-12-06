@@ -9,6 +9,7 @@ const { logAudit } = require('../utils/auditLogger');
 const { escapeLike, todayLocal } = require('../utils/helpers');
 const { resolveOrCreateCustomer } = require('../database/customerAutoRegister');
 const { registerGlobalTransaction, deactivateGlobalTransaction, updateGlobalTransaction } = require('../database/globalTxnRegistry');
+const { syncAndRefreshSn } = require('../utils/lanSync');
 const { writeBillPayLedger } = require('../database/billPayLedger');
 const { resolveTenantBillAccounts } = require('../utils/billPaymentAccounts');
 const { syncBillPaymentToKhata, refreshCustomerBalance } = require('../database/khataEngine');
@@ -736,6 +737,10 @@ router.post('/', async (req, res) => {
                 userId
             });
         } catch (_) { }
+
+        if (globalTxn) {
+            await syncAndRefreshSn('BillPayments', 'PaymentID', newPaymentId, globalTxn);
+        }
 
         res.status(201).json({
             success: true,

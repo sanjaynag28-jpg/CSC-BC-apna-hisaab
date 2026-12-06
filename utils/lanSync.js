@@ -786,8 +786,9 @@ function markTombstonesSynced(db, tombstones) {
     return n;
 }
 
-async function runAgentSyncCycle() {
+async function runAgentSyncCycle(options = {}) {
     if (syncInFlight) return { ok: false, skipped: true, reason: 'already_running' };
+    const httpTimeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : SYNC_HTTP_TIMEOUT_MS;
     const db = getDb();
     ensureSyncSchema(db);
     const cfg = getSyncConfigSync(db);
@@ -842,7 +843,7 @@ async function runAgentSyncCycle() {
             };
 
             const ctrl = new AbortController();
-            const timer = setTimeout(() => ctrl.abort(), SYNC_HTTP_TIMEOUT_MS);
+            const timer = setTimeout(() => ctrl.abort(), httpTimeoutMs);
             let resp = null;
             try {
                 resp = await fetch(`${cfg.masterUrl}/api/sync/exchange`, {
@@ -1020,6 +1021,66 @@ function triggerAgentSyncSoon(delayMs = 400) {
     } catch (_) { }
 }
 
+/**
+ * Fast inline sync called right after an Agent transaction commits so the
+ * HTTP response (and immediate Customer Slip) gets the Master's official SNCode
+ * instead of PENDING-*, falling back cleanly within timeoutMs if Master is offline.
+ */
+async function syncAgentNowForSn(options = {}) {
+    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 1500;
+    try {
+        const db = getDb();
+        const cfg = getSyncConfigSync(db);
+        if (!cfg.syncEnabled || cfg.syncRole !== 'AGENT' || !cfg.masterUrl) {
+            return { ok: false, skipped: true };
+        }
+        if (syncSoonTimer) {
+            clearTimeout(syncSoonTimer);
+            syncSoonTimer = null;
+        }
+        const deadline = Date.now() + timeoutMs;
+        while (syncInFlight && Date.now() < deadline) {
+            await new Promise(r => setTimeout(r, 40));
+        }
+        if (syncInFlight) return { ok: false, skipped: true, reason: 'in_flight_timeout' };
+        const remaining = Math.max(400, deadline - Date.now());
+        return await runAgentSyncCycle({ timeoutMs: remaining });
+    } catch (err) {
+        return { ok: false, offline: true, error: String(err?.message || err) };
+    }
+}
+
+async function syncAndRefreshSn(table, pkCol, pkVal, targetObj, options = {}) {
+    const syncRes = await syncAgentNowForSn(options);
+    if (!table || !pkCol || !pkVal || !targetObj || typeof targetObj !== 'object') {
+        return syncRes;
+    }
+    try {
+        const db = getDb();
+        const cols = new Set(getTableColumns(db, table));
+        const selectCols = [];
+        for (const c of ['GlobalSerialNo', 'SNCode', 'ModuleCode', 'DocCode', 'ModuleCodeSerial', 'SerialNo', 'SyncStatus']) {
+            if (cols.has(c)) selectCols.push(`"${c}"`);
+        }
+        if (!selectCols.length) return syncRes;
+        const row = db.prepare(`SELECT ${selectCols.join(', ')} FROM "${table}" WHERE "${pkCol}" = ? LIMIT 1`).get(pkVal);
+        if (!row) return syncRes;
+
+        const modCode = row.ModuleCode || row.DocCode || row.ModuleCodeSerial || null;
+        if ('GlobalSerialNo' in targetObj || row.GlobalSerialNo != null) targetObj.GlobalSerialNo = row.GlobalSerialNo;
+        if ('SNCode' in targetObj || row.SNCode != null) targetObj.SNCode = row.SNCode;
+        if ('ModuleCode' in targetObj || modCode != null) targetObj.ModuleCode = modCode;
+        if ('SyncStatus' in targetObj || row.SyncStatus != null) targetObj.SyncStatus = row.SyncStatus;
+        if ('SerialNo' in targetObj && row.SerialNo != null) targetObj.SerialNo = row.SerialNo;
+
+        if ('globalSerialNo' in targetObj) targetObj.globalSerialNo = row.GlobalSerialNo ?? targetObj.globalSerialNo;
+        if ('snCode' in targetObj) targetObj.snCode = row.SNCode ?? targetObj.snCode;
+        if ('moduleCode' in targetObj) targetObj.moduleCode = modCode ?? targetObj.moduleCode;
+        if ('serialNo' in targetObj) targetObj.serialNo = (row.SNCode || row.SerialNo) ?? targetObj.serialNo;
+    } catch (_) { }
+    return syncRes;
+}
+
 function startLanSyncBackgroundLoop() {
     if (syncTimer) clearInterval(syncTimer);
     syncTimer = setInterval(() => {
@@ -1109,6 +1170,8 @@ module.exports = {
     applyMasterShopProfileOnAgent,
     setSyncAppliedListener,
     triggerAgentSyncSoon,
+    syncAgentNowForSn,
+    syncAndRefreshSn,
     repairAgentCrossUserAccountLinks,
     recalculateBalancesAfterSync
 };

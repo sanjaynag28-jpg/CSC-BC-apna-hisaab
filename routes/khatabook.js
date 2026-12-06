@@ -6,6 +6,7 @@ const { logAudit } = require('../utils/auditLogger');
 const { todayLocal } = require('../utils/helpers');
 const { resolveOrCreateCustomer } = require('../database/customerAutoRegister');
 const { registerGlobalTransaction, deactivateGlobalTransaction } = require('../database/globalTxnRegistry');
+const { syncAndRefreshSn } = require('../utils/lanSync');
 
 // Base root redirect to summary
 router.get('/', (req, res) => res.redirect('/api/khatabook/summary'));
@@ -427,6 +428,8 @@ router.post('/entry', async (req, res) => {
 
             return newKhata;
         });
+
+        await syncAndRefreshSn('KhataEntries', 'KhataID', savedEntry?.KhataID, savedEntry);
 
         res.json({
             success: true,

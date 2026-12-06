@@ -4,6 +4,7 @@ const { query, withTransaction } = require('../database/db');
 const { logAudit } = require('../utils/auditLogger');
 const { parseId, parseOptionalId, todayLocal, isValidDateOnly, parseMoney, assertOwnedAccount, assertOwnedEntity } = require('../utils/helpers');
 const { registerGlobalTransaction, deactivateGlobalTransaction } = require('../database/globalTxnRegistry');
+const { syncAndRefreshSn } = require('../utils/lanSync');
 
 // GET all bills
 router.get('/', async (req, res) => {
@@ -142,6 +143,8 @@ router.post('/', async (req, res) => {
             newData: newBill,
             details: `Bill: ${BillName}, Type: ${BillType || 'Other'}, Amount: ₹${amount}, DueDate: ${DueDate}`
         });
+
+        await syncAndRefreshSn('Bills', 'BillID', newBill?.BillID, newBill);
 
         res.json({ success: true, data: newBill });
     } catch (err) {

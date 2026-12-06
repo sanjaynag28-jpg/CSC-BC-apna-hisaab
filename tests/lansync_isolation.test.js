@@ -10,7 +10,8 @@ process.env.CMBC_DEFER_DB_INIT = '1';
 
 const { getDb, initDatabase, closePool, getBaseDbPath, getReplicaDbPath, getActiveDbPath, switchActiveDb, readSyncMode } = require('../database/db');
 const { ensureSyncSchema } = require('../database/syncSchema');
-const { repairAgentCrossUserAccountLinks, recalculateBalancesAfterSync } = require('../utils/lanSync');
+const { repairAgentCrossUserAccountLinks, recalculateBalancesAfterSync, syncAndRefreshSn } = require('../utils/lanSync');
+const { ensureSyncSchema: ensureSync, invalidateSyncConfigCache } = require('../database/syncSchema');
 const { runConsistencyPass } = require('../utils/consistencyEngine');
 
 test('LAN sync cross-user AccountID repair & consistency engine keep balances isolated and accurate', async (t) => {
@@ -79,7 +80,6 @@ test('LAN sync cross-user AccountID repair & consistency engine keep balances is
 test('2-DB mode switching isolates Own PC (cash_management.db) from Shared Master (master_replica.db)', async (t) => {
     t.after(async () => {
         await closePool();
-        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { }
     });
     fs.mkdirSync(tmpDir, { recursive: true });
     await initDatabase();
@@ -103,4 +103,82 @@ test('2-DB mode switching isolates Own PC (cash_management.db) from Shared Maste
 
     const ownCheck = backToOwnDb.prepare(`SELECT CustomerName FROM Customers WHERE CustomerName = 'Own PC Customer'`).all();
     assert.equal(ownCheck.length, 1);
+});
+
+test('syncAndRefreshSn confirms official SN immediately when Master is online and falls back cleanly when offline', async (t) => {
+    const origFetch = global.fetch;
+    t.after(async () => {
+        global.fetch = origFetch;
+        await closePool();
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { }
+    });
+
+    await initDatabase();
+    const db = getDb();
+    ensureSync(db);
+    db.prepare(`
+        UPDATE LanSyncConfig
+        SET SyncEnabled = 1, SyncRole = 'AGENT', MasterUrl = 'http://127.0.0.1:49999',
+            SyncKey = '1234', AgentCode = 'SANJAY', SyncUserID = 1, LastSyncAt = '2026-12-06 16:00:00'
+        WHERE ConfigID = 1
+    `).run();
+    invalidateSyncConfigCache();
+
+    // 1. Online case: Master immediately returns confirmed SN-5001
+    const onlineRes = db.prepare(`
+        INSERT INTO BCTransactions (UserID, ServiceType, CustomerName, Amount, GlobalSerialNo, SNCode, ModuleCode, SyncStatus, SyncDirty, SyncUUID, Status)
+        VALUES (1, 'Balance Enquiry', 'Online Test', 0, 1, 'PENDING-SANJAY-1', 'PENDING-BC-SANJAY-1', 'PENDING_SN', 1, 'uuid-online-1', 'Success')
+    `).run();
+    const onlineRow = {
+        BCID: onlineRes.lastInsertRowid,
+        GlobalSerialNo: 1,
+        SNCode: 'PENDING-SANJAY-1',
+        ModuleCode: 'PENDING-BC-SANJAY-1',
+        SyncStatus: 'PENDING_SN'
+    };
+
+    global.fetch = async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+            success: true,
+            confirmedNumbers: [{
+                table: 'BCTransactions',
+                syncUUID: 'uuid-online-1',
+                globalSerialNo: 5001,
+                snCode: 'SN-5001',
+                moduleCode: 'BC-501'
+            }],
+            serverRows: {},
+            tombstones: [],
+            serverNow: '2026-12-06 16:45:00'
+        })
+    });
+
+    await syncAndRefreshSn('BCTransactions', 'BCID', onlineRow.BCID, onlineRow, { timeoutMs: 1000 });
+    assert.equal(onlineRow.SNCode, 'SN-5001');
+    assert.equal(onlineRow.ModuleCode, 'BC-501');
+    assert.equal(onlineRow.GlobalSerialNo, 5001);
+    assert.equal(onlineRow.SyncStatus, 'SYNCED');
+
+    // 2. Offline case: Master unreachable -> no throw, keeps PENDING-SANJAY-2
+    const offlineRes = db.prepare(`
+        INSERT INTO BCTransactions (UserID, ServiceType, CustomerName, Amount, GlobalSerialNo, SNCode, ModuleCode, SyncStatus, SyncDirty, SyncUUID, Status)
+        VALUES (1, 'Balance Enquiry', 'Offline Test', 0, 2, 'PENDING-SANJAY-2', 'PENDING-BC-SANJAY-2', 'PENDING_SN', 1, 'uuid-offline-2', 'Success')
+    `).run();
+    const offlineRow = {
+        BCID: offlineRes.lastInsertRowid,
+        GlobalSerialNo: 2,
+        SNCode: 'PENDING-SANJAY-2',
+        ModuleCode: 'PENDING-BC-SANJAY-2',
+        SyncStatus: 'PENDING_SN'
+    };
+
+    global.fetch = async () => {
+        throw new Error('connect ECONNREFUSED 127.0.0.1:49999');
+    };
+
+    const offSync = await syncAndRefreshSn('BCTransactions', 'BCID', offlineRow.BCID, offlineRow, { timeoutMs: 500 });
+    assert.equal(offSync.ok, false);
+    assert.equal(offlineRow.SNCode, 'PENDING-SANJAY-2');
 });

@@ -1,8 +1,8 @@
 {
-  "version": "1.0.123",
+  "version": "1.0.124",
   "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "2-DB architecture: separate master_replica.db for Shared Network & cash_management.db for Own PC"
+  "notes": "Auto update: 11 file(s) changed (routes, scratch, tests, utils)"
 }

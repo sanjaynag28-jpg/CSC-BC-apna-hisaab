@@ -6,6 +6,7 @@ const { logAudit } = require('../utils/auditLogger');
 const { todayLocal, assertOwnedAccount } = require('../utils/helpers');
 const { resolveOrCreateCustomer } = require('../database/customerAutoRegister');
 const { registerGlobalTransaction, deactivateGlobalTransaction } = require('../database/globalTxnRegistry');
+const { syncAndRefreshSn } = require('../utils/lanSync');
 
 // GET all invoices (Billing list)
 router.get('/', async (req, res) => {
@@ -545,6 +546,8 @@ router.post('/', async (req, res) => {
 
             return createdInvoice;
         });
+
+        await syncAndRefreshSn('Invoices', 'InvoiceID', newInvoice?.InvoiceID, newInvoice);
 
         res.json({
             success: true,

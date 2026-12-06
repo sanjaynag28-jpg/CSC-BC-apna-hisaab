@@ -7,6 +7,7 @@ const {
     escapeLike, clampInt, monthRange, parseMoney
 } = require('../utils/helpers');
 const { registerGlobalTransaction, updateGlobalTransaction, deactivateGlobalTransaction } = require('../database/globalTxnRegistry');
+const { syncAndRefreshSn } = require('../utils/lanSync');
 
 // GET transactions with filters
 router.get('/', async (req, res) => {
@@ -317,6 +318,8 @@ router.post('/', async (req, res) => {
             return inserted;
         });
 
+        await syncAndRefreshSn('Transactions', 'TransactionID', result?.TransactionID, result);
+
         res.json({ success: true, data: result, id: result.TransactionID, transactionId: result.TransactionID });
     } catch (err) {
         console.error('Transaction create error:', err);
@@ -486,6 +489,8 @@ router.put('/:id', async (req, res) => {
 
             return updated;
         });
+
+        await syncAndRefreshSn('Transactions', 'TransactionID', result?.TransactionID, result);
 
         res.json({ success: true, data: result, id: result.TransactionID, transactionId: result.TransactionID });
     } catch (err) {

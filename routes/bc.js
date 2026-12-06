@@ -6,6 +6,7 @@ const { logAudit } = require('../utils/auditLogger');
 const { todayLocal, escapeLike, clampInt, monthRange } = require('../utils/helpers');
 const { resolveOrCreateCustomer } = require('../database/customerAutoRegister');
 const { registerGlobalTransaction, updateGlobalTransaction, deactivateGlobalTransaction } = require('../database/globalTxnRegistry');
+const { syncAndRefreshSn } = require('../utils/lanSync');
 
 // Notes se PortalName (AEPS portal source) nikalna - purana data + fallback ke liye
 // User requirement: sirf "Digipay" ya "Digipay Lite" hi portal name use karna hai.
@@ -622,6 +623,8 @@ router.post(['/', '/transactions'], async (req, res) => {
             return { bc: insertedBC, khataSettled: bcKhataSettled };
         });
 
+        await syncAndRefreshSn('BCTransactions', 'BCID', result.bc?.BCID, result.bc);
+
         res.json({
             success: true,
             data: result.bc,
@@ -874,6 +877,8 @@ router.put('/:id', async (req, res) => {
             return { bc: updatedBC, khataSettled: bcKhataSettled };
         });
 
+        await syncAndRefreshSn('BCTransactions', 'BCID', result.bc?.BCID, result.bc);
+
         res.json({
             success: true,
             data: result.bc,
@@ -1118,6 +1123,8 @@ router.post('/settlement', async (req, res) => {
                 toAccount: toAccQ.recordset[0] || null
             };
         });
+
+        await syncAndRefreshSn('Transactions', 'TransactionID', savedTransfer.transfer?.TransactionID, savedTransfer.transfer);
 
         res.json({
             success: true,
