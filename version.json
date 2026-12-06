@@ -1,8 +1,8 @@
 {
-  "version": "1.0.113",
+  "version": "1.0.114",
   "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Full project bugfix, live customer data & LAN sync shop profile/SSE/SN fixes"
+  "notes": "Fix Agent PC shop profile sync for all local users"
 }

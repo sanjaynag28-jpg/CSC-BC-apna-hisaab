@@ -537,38 +537,41 @@ function readMasterShopProfile(db, masterUserId = 1) {
 function applyMasterShopProfileOnAgent(db, agentUserId, profile) {
     if (!profile || !profile.settingsMap) return;
     try {
-        const uid = Number(agentUserId || 1);
+        const targetIds = [...new Set([Number(agentUserId || 1), 1])];
         const map = profile.settingsMap || {};
         const shopName = profile.shopName || map.ShopName || null;
         const mobileNumber = profile.mobileNumber || map.ShopPhone || null;
 
-        try {
-            const u = db.prepare('SELECT "SettingsJson" FROM "Users" WHERE "UserID" = ? LIMIT 1').get(uid);
-            if (u) {
-                let curJson = {};
-                if (u.SettingsJson) {
-                    try { curJson = JSON.parse(u.SettingsJson) || {}; } catch (_) { curJson = {}; }
-                }
-                const merged = { ...curJson, ...map };
-                db.prepare(`
-                    UPDATE "Users"
-                    SET "ShopName" = COALESCE(?, "ShopName"),
-                        "MobileNumber" = COALESCE(?, "MobileNumber"),
-                        "SettingsJson" = ?,
-                        "UpdatedAt" = datetime('now', 'localtime')
-                    WHERE "UserID" = ?
-                `).run(shopName, mobileNumber, JSON.stringify(merged), uid);
-            }
-        } catch (_) { }
-
         const updStmt = db.prepare('UPDATE "SystemSettings" SET "SettingValue" = ?, "UpdatedAt" = datetime(\'now\', \'localtime\') WHERE IFNULL("UserID", 1) = ? AND "SettingKey" = ?');
         const insStmt = db.prepare('INSERT INTO "SystemSettings" ("SettingKey", "SettingValue", "SettingGroup", "UserID", "UpdatedAt") VALUES (?, ?, \'Shop\', ?, datetime(\'now\', \'localtime\'))');
-        for (const [k, v] of Object.entries(map)) {
-            if (!k) continue;
-            const valStr = v === undefined || v === null ? '' : String(v);
-            const info = updStmt.run(valStr, uid, k);
-            if (!info.changes) {
-                insStmt.run(k, valStr, uid);
+
+        for (const uid of targetIds) {
+            try {
+                const u = db.prepare('SELECT "SettingsJson" FROM "Users" WHERE "UserID" = ? LIMIT 1').get(uid);
+                if (u) {
+                    let curJson = {};
+                    if (u.SettingsJson) {
+                        try { curJson = JSON.parse(u.SettingsJson) || {}; } catch (_) { curJson = {}; }
+                    }
+                    const merged = { ...curJson, ...map };
+                    db.prepare(`
+                        UPDATE "Users"
+                        SET "ShopName" = COALESCE(?, "ShopName"),
+                            "MobileNumber" = COALESCE(?, "MobileNumber"),
+                            "SettingsJson" = ?,
+                            "UpdatedAt" = datetime('now', 'localtime')
+                        WHERE "UserID" = ?
+                    `).run(shopName, mobileNumber, JSON.stringify(merged), uid);
+                }
+            } catch (_) { }
+
+            for (const [k, v] of Object.entries(map)) {
+                if (!k) continue;
+                const valStr = v === undefined || v === null ? '' : String(v);
+                const info = updStmt.run(valStr, uid, k);
+                if (!info.changes) {
+                    insStmt.run(k, valStr, uid);
+                }
             }
         }
     } catch (_) { }
