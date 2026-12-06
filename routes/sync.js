@@ -10,10 +10,13 @@
 const express = require('express');
 const router = express.Router();
 const os = require('os');
+const fs = require('fs');
+const path = require('path');
+const Database = require('better-sqlite3');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { getDb } = require('../database/db');
+const { getDb, closePool, getReplicaDbPath, readSyncMode, switchActiveDb } = require('../database/db');
 const { JWT_SECRET, isLoopback } = require('../middleware/auth');
 const { ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
 const { processMasterExchange, runAgentSyncCycle, getPendingSyncCount, discoverMasterOnLan, discoverMastersOnLan, readMasterShopProfile, applyMasterShopProfileOnAgent } = require('../utils/lanSync');
@@ -528,6 +531,7 @@ router.post('/verify-agent', async (req, res) => {
                 shopName: (shopProfile && shopProfile.shopName) || u.ShopName || 'Main Shop',
                 ownerName: u.OwnerName || u.Username,
                 agentCode: cleanCode,
+                masterUserId,
                 shopProfile
             }
         });
@@ -536,11 +540,74 @@ router.post('/verify-agent', async (req, res) => {
     }
 });
 
-// POST /api/sync/agent-login - Authenticate Agent against Master (or offline cache) & return isolated local JWT
+async function downloadAndActivateMasterReplica(masterUrl, syncKey, meta = {}) {
+    const replicaPath = getReplicaDbPath();
+    const tmpDownload = `${replicaPath}.download_${Date.now()}.tmp`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 30000);
+    try {
+        const resp = await fetch(`${masterUrl}/api/sync/snapshot`, {
+            method: 'GET',
+            headers: { 'X-Sync-Key': syncKey || '' },
+            signal: ctrl.signal
+        });
+        if (!resp.ok) {
+            const j = await resp.json().catch(() => ({}));
+            throw new Error(j.error || `Snapshot download failed (HTTP ${resp.status})`);
+        }
+        const buf = Buffer.from(await resp.arrayBuffer());
+        fs.mkdirSync(path.dirname(replicaPath), { recursive: true });
+        fs.writeFileSync(tmpDownload, buf);
+
+        // Integrity check before replacing replica DB
+        const chkDb = new Database(tmpDownload, { readonly: true, fileMustExist: true });
+        try {
+            const chk = chkDb.pragma('quick_check', { simple: true });
+            if (String(chk).toLowerCase() !== 'ok') {
+                throw new Error('Downloaded replica failed quick_check: ' + chk);
+            }
+        } finally {
+            chkDb.close();
+        }
+
+        await closePool();
+        for (const ext of ['-wal', '-shm']) {
+            try { if (fs.existsSync(replicaPath + ext)) fs.unlinkSync(replicaPath + ext); } catch (_) { }
+        }
+        if (fs.existsSync(replicaPath)) {
+            try { fs.unlinkSync(replicaPath); } catch (_) { }
+        }
+        fs.renameSync(tmpDownload, replicaPath);
+
+        const db = await switchActiveDb('SHARED_MASTER', {
+            masterUrl,
+            agentCode: meta.agentCode || 'AG1',
+            agentUsername: meta.agentUsername || '',
+            masterUserId: Number(meta.masterUserId || 1),
+            lastSnapshotAt: new Date().toISOString()
+        });
+        ensureSyncSchema(db);
+        const nowRow = db.prepare(`SELECT datetime('now', 'localtime') AS now`).get();
+        db.prepare(`
+            UPDATE "LanSyncConfig"
+            SET "SyncEnabled" = 1, "SyncRole" = 'AGENT', "AgentCode" = ?, "MasterUrl" = ?, "SyncKey" = ?,
+                "SyncUserId" = ?, "LastSyncAt" = ?, "LastPeerStatus" = 'ONLINE',
+                "LastSyncSummary" = 'Full Master DB Replica Active', "UpdatedAt" = datetime('now', 'localtime')
+            WHERE "ConfigID" = 1
+        `).run(meta.agentCode || 'AG1', masterUrl, syncKey || '', Number(meta.masterUserId || 1), nowRow?.now || null);
+        invalidateSyncConfigCache();
+        return db;
+    } finally {
+        clearTimeout(timer);
+        try { if (fs.existsSync(tmpDownload)) fs.unlinkSync(tmpDownload); } catch (_) { }
+    }
+}
+
+// POST /api/sync/agent-login - Authenticate Agent against Master (or offline cache) & activate isolated master_replica.db
 router.post('/agent-login', async (req, res) => {
     if (!requireSyncAdmin(req, res)) return;
     try {
-        const db = getDb();
+        let db = getDb();
         ensureSyncSchema(db);
         const body = req.body || {};
         const pin = String(body.pin || '').trim();
@@ -552,9 +619,10 @@ router.post('/agent-login', async (req, res) => {
             return res.status(400).json({ success: false, error: 'Agent Username aur Password dono daalein.' });
         }
 
+        const modeInfo = readSyncMode();
         if (!masterUrl) {
             const curCfg = getSyncConfigSync(db);
-            masterUrl = curCfg.masterUrl || '';
+            masterUrl = curCfg.masterUrl || modeInfo.masterUrl || '';
         }
 
         let verifiedProfile = null;
@@ -585,14 +653,41 @@ router.post('/agent-login', async (req, res) => {
             }
         }
 
-        let agentUserRow = db.prepare('SELECT * FROM "Users" WHERE LOWER("Username") = LOWER(?) AND "IsActive" = 1 LIMIT 1').get(username);
+        const replicaPath = getReplicaDbPath();
+        let agentUserRow = null;
+        let masterUserId = Number(verifiedProfile?.masterUserId || modeInfo.masterUserId || 1);
 
         if (masterReachable && verifiedProfile) {
+            const needFreshReplica = !fs.existsSync(replicaPath) || (modeInfo.masterUrl && modeInfo.masterUrl !== masterUrl);
+            if (needFreshReplica) {
+                db = await downloadAndActivateMasterReplica(masterUrl, pin, {
+                    agentCode: verifiedProfile.agentCode,
+                    agentUsername: verifiedProfile.username,
+                    masterUserId
+                });
+            } else {
+                db = await switchActiveDb('SHARED_MASTER', {
+                    masterUrl,
+                    agentCode: verifiedProfile.agentCode,
+                    agentUsername: verifiedProfile.username,
+                    masterUserId
+                });
+                ensureSyncSchema(db);
+                db.prepare(`
+                    UPDATE "LanSyncConfig"
+                    SET "SyncEnabled" = 1, "SyncRole" = 'AGENT', "AgentCode" = ?, "MasterUrl" = ?, "SyncKey" = ?, "SyncUserId" = ?,
+                        "UpdatedAt" = datetime('now', 'localtime')
+                    WHERE "ConfigID" = 1
+                `).run(verifiedProfile.agentCode, masterUrl, pin, masterUserId);
+                invalidateSyncConfigCache();
+            }
+
             const hash = await bcrypt.hash(password, 10);
+            agentUserRow = db.prepare('SELECT * FROM "Users" WHERE LOWER("Username") = LOWER(?) AND "IsActive" = 1 LIMIT 1').get(username);
             if (agentUserRow && Number(agentUserRow.UserID) !== 1 && agentUserRow.Role !== 'SuperAdmin' && agentUserRow.Role !== 'Staff') {
                 db.prepare(`
                     UPDATE "Users"
-                    SET "PasswordHash" = ?, "ShopName" = ?, "OwnerName" = ?, "Role" = 'User', "ParentUserID" = NULL, "IsActive" = 1, "UpdatedAt" = datetime('now', 'localtime')
+                    SET "PasswordHash" = ?, "ShopName" = ?, "OwnerName" = ?, "IsActive" = 1, "UpdatedAt" = datetime('now', 'localtime')
                     WHERE "UserID" = ?
                 `).run(hash, verifiedProfile.shopName, verifiedProfile.ownerName, agentUserRow.UserID);
                 agentUserRow = db.prepare('SELECT * FROM "Users" WHERE "UserID" = ?').get(agentUserRow.UserID);
@@ -603,53 +698,47 @@ router.post('/agent-login', async (req, res) => {
                     VALUES (?, ?, ?, ?, 'User', 1, ?, NULL, datetime('now', 'localtime'), datetime('now', 'localtime'))
                 `).run(verifiedProfile.username, hash, verifiedProfile.shopName, verifiedProfile.ownerName, apiToken);
                 agentUserRow = db.prepare('SELECT * FROM "Users" WHERE "UserID" = ?').get(ins.lastInsertRowid);
-            } else {
-                return res.status(400).json({ success: false, error: 'Main PC ka username local admin se alag rakhein (jaise ag1 / shop2).' });
             }
 
-            if (verifiedProfile && verifiedProfile.shopProfile) {
-                applyMasterShopProfileOnAgent(db, agentUserRow.UserID, verifiedProfile.shopProfile);
-                agentUserRow = db.prepare('SELECT * FROM "Users" WHERE "UserID" = ?').get(agentUserRow.UserID);
+            if (verifiedProfile.shopProfile) {
+                applyMasterShopProfileOnAgent(db, masterUserId, verifiedProfile.shopProfile);
             }
-            db.prepare(`
-                UPDATE "LanSyncConfig"
-                SET "SyncEnabled" = 1, "SyncRole" = 'AGENT', "AgentCode" = ?, "MasterUrl" = ?, "SyncKey" = ?, "SyncUserId" = ?,
-                    "UpdatedAt" = datetime('now', 'localtime')
-                WHERE "ConfigID" = 1
-            `).run(verifiedProfile.agentCode, masterUrl, pin, agentUserRow.UserID);
-            invalidateSyncConfigCache();
         } else {
-            // Main PC is offline -> allow cached Agent login locally
+            // Main PC is offline -> switch to existing master_replica.db and verify locally
+            if (!fs.existsSync(replicaPath)) {
+                return res.status(401).json({ success: false, error: 'Main PC offline hai aur is PC par Master Replica pehle se save nahi hai. Ek baar Main PC ON karke connect karein.' });
+            }
+            db = await switchActiveDb('SHARED_MASTER', { agentUsername: username });
+            ensureSyncSchema(db);
+            agentUserRow = db.prepare('SELECT * FROM "Users" WHERE LOWER("Username") = LOWER(?) AND "IsActive" = 1 LIMIT 1').get(username);
             if (!agentUserRow || Number(agentUserRow.UserID) === 1) {
-                return res.status(401).json({ success: false, error: 'Main PC offline hai aur is PC par ye Agent pehle se login nahi tha. Ek baar Main PC ON karke connect karein.' });
+                return res.status(401).json({ success: false, error: 'Main PC offline hai aur is PC par ye Agent pehle se login nahi tha.' });
             }
             const okLocal = await bcrypt.compare(password, agentUserRow.PasswordHash || '');
             if (!okLocal) {
                 return res.status(401).json({ success: false, error: 'Galat Agent Password.' });
             }
-            if (verifiedProfile && verifiedProfile.shopProfile) {
-                applyMasterShopProfileOnAgent(db, agentUserRow.UserID, verifiedProfile.shopProfile);
-                agentUserRow = db.prepare('SELECT * FROM "Users" WHERE "UserID" = ?').get(agentUserRow.UserID);
-            }
+            const curCfg = getSyncConfigSync(db);
+            masterUserId = Number(curCfg.syncUserId || modeInfo.masterUserId || 1);
             db.prepare(`
                 UPDATE "LanSyncConfig"
                 SET "SyncEnabled" = 1, "SyncRole" = 'AGENT', "SyncUserId" = ?, "UpdatedAt" = datetime('now', 'localtime')
                 WHERE "ConfigID" = 1
-            `).run(agentUserRow.UserID);
+            `).run(masterUserId);
             invalidateSyncConfigCache();
         }
 
-        // Trigger initial sync (non-blocking if offline)
+        // Trigger delta sync (non-blocking if offline)
         const syncRes = await runAgentSyncCycle().catch(() => ({ ok: false }));
 
         const userPayload = {
-            UserID: Number(agentUserRow.UserID),
+            UserID: Number(masterUserId),
             ActualUserID: Number(agentUserRow.UserID),
             Username: agentUserRow.Username,
-            ShopName: agentUserRow.ShopName,
-            OwnerName: agentUserRow.OwnerName,
+            ShopName: verifiedProfile?.shopName || agentUserRow.ShopName,
+            OwnerName: agentUserRow.OwnerName || agentUserRow.Username,
             ActorName: agentUserRow.OwnerName || agentUserRow.Username,
-            Role: 'User',
+            Role: agentUserRow.Role || 'User',
             IsStaff: false
         };
         const token = jwt.sign(userPayload, JWT_SECRET, { expiresIn: '30d' });
@@ -659,7 +748,7 @@ router.post('/agent-login', async (req, res) => {
             token,
             user: userPayload,
             syncResult: syncRes,
-            message: `✅ Shared Network Server se connect ho gaye! (${userPayload.ShopName})`
+            message: `✅ Shared Network Server (Master Replica DB) se connect ho gaye! (${userPayload.ShopName})`
         });
     } catch (err) {
         console.error('[Agent Login Error]:', err);
@@ -667,11 +756,11 @@ router.post('/agent-login', async (req, res) => {
     }
 });
 
-// POST /api/sync/switch-own-pc - Switch back to Own PC Server (Standalone local data)
-router.post('/switch-own-pc', (req, res) => {
+// POST /api/sync/switch-own-pc - Switch back to Own PC Server (cash_management.db)
+router.post('/switch-own-pc', async (req, res) => {
     if (!requireSyncAdmin(req, res)) return;
     try {
-        const db = getDb();
+        const db = await switchActiveDb('OWN_PC');
         ensureSyncSchema(db);
         db.prepare(`
             UPDATE "LanSyncConfig"
@@ -679,7 +768,7 @@ router.post('/switch-own-pc', (req, res) => {
             WHERE "ConfigID" = 1
         `).run();
         invalidateSyncConfigCache();
-        res.json({ success: true, message: '✅ Own PC Server (Apna Local Data) active ho gaya.' });
+        res.json({ success: true, message: '✅ Own PC Server (Apna Local Database) active ho gaya.' });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
@@ -706,6 +795,59 @@ router.get('/peers', (req, res) => {
         res.json({ success: true, peers: enriched });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// GET /api/sync/snapshot - Master serves atomic online SQLite snapshot for Agent's master_replica.db
+router.get('/snapshot', async (req, res) => {
+    let tmpFile = null;
+    try {
+        if (rejectIfPinBlocked(req, res)) return;
+        const db = getDb();
+        ensureSyncSchema(db);
+        const cfg = getSyncConfigSync(db);
+
+        if (!cfg.syncEnabled || cfg.syncRole !== 'MASTER') {
+            return res.status(403).json({ success: false, error: 'Ye PC Master Server mode me set nahi hai.' });
+        }
+
+        const providedKey = String(req.headers['x-sync-key'] || '').trim();
+        if (!cfg.syncKey || providedKey !== cfg.syncKey) {
+            recordPinFailure(req);
+            return res.status(401).json({ success: false, error: 'Galat Sync Key!' });
+        }
+        clearPinFailures(req);
+
+        tmpFile = path.join(os.tmpdir(), `cmbc_master_snap_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.db`);
+        await db.backup(tmpFile);
+
+        // Strip Master's LanSyncConfig/Peers from snapshot before sending
+        const snapDb = new Database(tmpFile);
+        try {
+            snapDb.exec(`
+                UPDATE "LanSyncConfig" SET "SyncEnabled" = 0, "SyncRole" = 'STANDALONE', "SyncKey" = '', "MasterUrl" = '' WHERE "ConfigID" = 1;
+                DELETE FROM "LanSyncPeers";
+            `);
+        } catch (_) { } finally {
+            snapDb.close();
+        }
+
+        const cleanup = () => {
+            if (tmpFile) {
+                const f = tmpFile;
+                tmpFile = null;
+                try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch (_) { }
+            }
+        };
+        res.on('finish', cleanup);
+        res.on('close', cleanup);
+        res.sendFile(tmpFile);
+    } catch (err) {
+        if (tmpFile) {
+            try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch (_) { }
+        }
+        console.error('[LAN Sync Snapshot Error]:', err);
+        if (!res.headersSent) res.status(500).json({ success: false, error: err.message });
     }
 });
 

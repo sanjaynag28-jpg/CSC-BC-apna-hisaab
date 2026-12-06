@@ -57,7 +57,9 @@ const PUBLIC_PATHS = [
     '/sync/pair',
     '/api/sync/pair',
     '/sync/verify-agent',
-    '/api/sync/verify-agent'
+    '/api/sync/verify-agent',
+    '/sync/snapshot',
+    '/api/sync/snapshot'
 ];
 
 function normalizePath(p) {
@@ -198,15 +200,21 @@ async function authenticateUser(req, res, next) {
             console.warn('⚠️ [Auth] Loopback auto-login active (UserID 1). Band karne ke liye ALLOW_LOCAL_AUTO_LOGIN=false set karein.');
         }
         try {
-            const { getDb } = require('../database/db');
+            const { getDb, readSyncMode } = require('../database/db');
             const { getSyncConfigSync } = require('../database/syncSchema');
             const db = getDb();
             const syncCfg = getSyncConfigSync(db);
-            if (syncCfg && syncCfg.syncEnabled && syncCfg.syncRole === 'AGENT' && Number(syncCfg.syncUserId) > 1) {
-                const agUser = db.prepare('SELECT UserID, Username, ShopName, OwnerName, MobileNumber, Role, ParentUserID FROM Users WHERE UserID = ? AND IsActive = 1 LIMIT 1').get(syncCfg.syncUserId);
+            const modeInfo = typeof readSyncMode === 'function' ? readSyncMode() : {};
+            if (syncCfg && syncCfg.syncEnabled && syncCfg.syncRole === 'AGENT') {
+                const agUser = modeInfo.agentUsername
+                    ? db.prepare('SELECT UserID, Username, ShopName, OwnerName, MobileNumber, Role, ParentUserID FROM Users WHERE LOWER(Username) = LOWER(?) AND IsActive = 1 LIMIT 1').get(modeInfo.agentUsername)
+                    : (Number(syncCfg.syncUserId) > 1 ? db.prepare('SELECT UserID, Username, ShopName, OwnerName, MobileNumber, Role, ParentUserID FROM Users WHERE UserID = ? AND IsActive = 1 LIMIT 1').get(syncCfg.syncUserId) : null);
                 if (agUser) {
+                    const dataScopeUserId = modeInfo.activeMode === 'SHARED_MASTER'
+                        ? Number(syncCfg.syncUserId || modeInfo.masterUserId || 1)
+                        : Number(agUser.UserID);
                     req.user = resolveShopScope({
-                        UserID: Number(agUser.UserID),
+                        UserID: dataScopeUserId,
                         ActualUserID: Number(agUser.UserID),
                         Username: agUser.Username,
                         ShopName: agUser.ShopName || 'Main Shop (Agent)',

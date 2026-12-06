@@ -14,7 +14,29 @@ if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
 }
 
-const dbPath = process.env.CMBC_DB_PATH ? path.resolve(process.env.CMBC_DB_PATH) : path.join(dataDir, 'cash_management.db');
+const baseDbPath = process.env.CMBC_DB_PATH ? path.resolve(process.env.CMBC_DB_PATH) : path.join(dataDir, 'cash_management.db');
+const replicaDbPath = path.join(path.dirname(baseDbPath), 'master_replica.db');
+const syncModePath = path.join(path.dirname(baseDbPath), '.sync_mode.json');
+
+function readSyncMode() {
+    try {
+        if (fs.existsSync(syncModePath)) {
+            const parsed = JSON.parse(fs.readFileSync(syncModePath, 'utf8'));
+            if (parsed && typeof parsed === 'object') return parsed;
+        }
+    } catch (_) { }
+    return { activeMode: 'OWN_PC' };
+}
+
+function resolveActiveDbPath() {
+    const mode = readSyncMode();
+    if (mode && mode.activeMode === 'SHARED_MASTER' && fs.existsSync(replicaDbPath)) {
+        return replicaDbPath;
+    }
+    return baseDbPath;
+}
+
+let dbPath = resolveActiveDbPath();
 let db = null;
 let dbSetupDone = false;
 let activeTransactions = 0;
@@ -888,6 +910,25 @@ async function getMasterPool() {
     return getPool();
 }
 
+async function switchActiveDb(mode, extraMeta = {}) {
+    const targetMode = mode === 'SHARED_MASTER' ? 'SHARED_MASTER' : 'OWN_PC';
+    return await runWithWriteMutex(async () => {
+        await closePool();
+        dbSetupDone = false;
+        const prev = readSyncMode();
+        const next = {
+            ...prev,
+            ...extraMeta,
+            activeMode: targetMode,
+            updatedAt: new Date().toISOString()
+        };
+        fs.mkdirSync(path.dirname(syncModePath), { recursive: true });
+        fs.writeFileSync(syncModePath, JSON.stringify(next, null, 2));
+        dbPath = resolveActiveDbPath();
+        return getDb();
+    });
+}
+
 module.exports = {
     getDb,
     initDatabase,
@@ -899,5 +940,10 @@ module.exports = {
     translateSql,
     withTransaction,
     closePool,
-    sql
+    sql,
+    getBaseDbPath: () => baseDbPath,
+    getReplicaDbPath: () => replicaDbPath,
+    getActiveDbPath: () => dbPath,
+    readSyncMode,
+    switchActiveDb
 };

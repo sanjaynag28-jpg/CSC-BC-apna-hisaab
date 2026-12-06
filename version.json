@@ -1,8 +1,8 @@
 {
-  "version": "1.0.122",
+  "version": "1.0.123",
   "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Complete LAN Sync FK mappings (KhataEntries/Bills/UCL) + regression test"
+  "notes": "2-DB architecture: separate master_replica.db for Shared Network & cash_management.db for Own PC"
 }
