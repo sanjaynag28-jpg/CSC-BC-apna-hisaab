@@ -110,6 +110,8 @@ const state = {
     stage: 'idle', // 'idle' | 'manifest' | 'safety' | 'download' | 'database' | 'restarting' | 'completed' | 'error'
     progressPercent: 0,
     progressMessage: 'System idle',
+    downloadedBytes: 0,
+    totalBytes: 0,
     recentLogs: [],
     onProgress: null,
     lastCheckedAt: null,
@@ -409,6 +411,28 @@ function downloadFile(url, destPath, timeoutMs = 60000, redirects = 0) {
                 res.resume();
                 return fail(new Error(`Download failed with HTTP ${res.statusCode}`));
             }
+            const totalBytes = Number(res.headers['content-length'] || 0) || 0;
+            let downloadedBytes = 0;
+            let lastEmit = 0;
+            state.downloadedBytes = 0;
+            state.totalBytes = totalBytes;
+            res.on('data', (chunk) => {
+                downloadedBytes += chunk.length;
+                state.downloadedBytes = downloadedBytes;
+                const now = Date.now();
+                if (now - lastEmit >= 250) {
+                    lastEmit = now;
+                    const dlMb = (downloadedBytes / (1024 * 1024)).toFixed(2);
+                    if (totalBytes > 0) {
+                        const totMb = (totalBytes / (1024 * 1024)).toFixed(2);
+                        const ratio = Math.min(1, downloadedBytes / totalBytes);
+                        const pct = Math.round(50 + ratio * 20);
+                        setProgress('download', pct, `GitHub se download ho raha hai: ${dlMb} MB / ${totMb} MB (${Math.round(ratio * 100)}%)`);
+                    } else {
+                        setProgress('download', 58, `GitHub se download ho raha hai: ${dlMb} MB...`);
+                    }
+                }
+            });
             ws = fs.createWriteStream(destPath);
             res.on('error', fail);
             ws.on('error', fail);
@@ -863,7 +887,42 @@ async function downloadLanZipBundle(url, syncKey, destPath, timeoutMs = 30000) {
             signal: ctrl.signal
         });
         if (!res.ok) throw new Error(`LAN bundle HTTP ${res.status}`);
-        const buf = Buffer.from(await res.arrayBuffer());
+        const totalBytes = Number(res.headers.get('content-length') || 0) || 0;
+        let downloadedBytes = 0;
+        let lastEmit = 0;
+        state.downloadedBytes = 0;
+        state.totalBytes = totalBytes;
+        const chunks = [];
+        if (res.body && typeof res.body.getReader === 'function') {
+            const reader = res.body.getReader();
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value && value.byteLength) {
+                    chunks.push(Buffer.from(value));
+                    downloadedBytes += value.byteLength;
+                    state.downloadedBytes = downloadedBytes;
+                    const now = Date.now();
+                    if (now - lastEmit >= 200) {
+                        lastEmit = now;
+                        const dlMb = (downloadedBytes / (1024 * 1024)).toFixed(2);
+                        const totMb = totalBytes > 0 ? (totalBytes / (1024 * 1024)).toFixed(2) : '?';
+                        const ratio = totalBytes > 0 ? Math.min(1, downloadedBytes / totalBytes) : 0.5;
+                        const pct = Math.round(50 + ratio * 20);
+                        setProgress('download', pct, `🌐 LAN se download ho raha hai: ${dlMb} MB / ${totMb} MB (${Math.round(ratio * 100)}%)`);
+                    }
+                }
+            }
+        } else {
+            const ab = await res.arrayBuffer();
+            const b = Buffer.from(ab);
+            chunks.push(b);
+            downloadedBytes = b.length;
+            state.downloadedBytes = downloadedBytes;
+        }
+        const buf = Buffer.concat(chunks);
+        const dlMb = (buf.length / (1024 * 1024)).toFixed(2);
+        setProgress('download', 70, `🌐 LAN bundle download complete: ${dlMb} MB (100%)`);
         fs.writeFileSync(destPath, buf);
         if (!verifyZipFile(destPath)) {
             try { fs.unlinkSync(destPath); } catch (_) { }
@@ -1091,11 +1150,20 @@ function buildStandaloneRelaunch() {
         'const { spawn } = require("child_process");',
         'const cwd = process.cwd();',
         'const supBat = path.join(cwd, "server-supervisor.bat");',
+        'const silentPs = path.join(cwd, "scripts", "silent-launch.ps1");',
         'setTimeout(() => {',
-        '  if (process.platform === "win32" && fs.existsSync(supBat)) {',
-        '    const cmd = process.env.ComSpec || "cmd.exe";',
-        '    const child = spawn(cmd, ["/d", "/c", supBat], { cwd, detached: true, stdio: "ignore", windowsHide: true });',
-        '    child.unref();',
+        '  if (process.platform === "win32") {',
+        '    const ps = (process.env.WINDIR || "C:\\\\Windows") + "\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe";',
+        '    if (fs.existsSync(silentPs)) {',
+        '      const child = spawn(ps, ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", silentPs, "-ProjectDir", cwd, "-Mode", "supervisor"], { cwd, detached: true, stdio: "ignore", windowsHide: true });',
+        '      child.unref();',
+        '    } else {',
+        '      const target = fs.existsSync(supBat) ? supBat : "server.js";',
+        '      const exe = fs.existsSync(supBat) ? (process.env.ComSpec || "cmd.exe") : process.execPath;',
+        '      const argStr = fs.existsSync(supBat) ? `"/d","/c","${supBat}"` : `"server.js"`;',
+        '      const child = spawn(ps, ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", `Start-Process -FilePath \'${exe}\' -ArgumentList @(${argStr}) -WorkingDirectory \'${cwd}\' -WindowStyle Hidden`], { cwd, detached: true, stdio: "ignore", windowsHide: true });',
+        '      child.unref();',
+        '    }',
         '  } else {',
         '    const child = spawn(process.execPath, ["server.js"], { cwd, detached: true, stdio: "ignore", windowsHide: true });',
         '    child.unref();',

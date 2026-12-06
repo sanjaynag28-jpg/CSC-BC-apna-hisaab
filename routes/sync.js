@@ -152,12 +152,19 @@ router.post('/config', (req, res) => {
             return res.status(400).json({ success: false, error: 'Agent PC ke liye Agent Code daalein (e.g. AG1, AG2)' });
         }
 
+        const existingCfg = getSyncConfigSync(db);
+        const WEAK_SYNC_PINS = new Set(['000000', '111111', '222222', '333333', '444444', '555555', '666666', '777777', '888888', '999999', '123456', '654321', '123123']);
         let syncKey = String(body.syncKey || '').trim();
         if (syncEnabled && !syncKey) {
-            syncKey = String(Math.floor(100000 + Math.random() * 900000));
+            do {
+                syncKey = String(crypto.randomInt(100000, 1000000));
+            } while (WEAK_SYNC_PINS.has(syncKey));
         }
         if (syncRole === 'MASTER' && !/^\d{6}$/.test(syncKey)) {
-            return res.status(400).json({ success: false, error: '6-digit numeric PIN daalein (jaise 123456)' });
+            return res.status(400).json({ success: false, error: '6-digit numeric PIN daalein (jaise 482917)' });
+        }
+        if (syncRole === 'MASTER' && WEAK_SYNC_PINS.has(syncKey) && syncKey !== existingCfg.syncKey) {
+            return res.status(400).json({ success: false, error: '123456 ya 111111 jaise aasan PIN surakshit nahi hain — koi majboot 6-digit PIN daalein.' });
         }
         let syncUserId = Number(body.syncUserId || getSyncConfigSync(db).syncUserId || 1);
         if (syncRole === 'MASTER') {
@@ -167,7 +174,6 @@ router.post('/config', (req, res) => {
             syncUserId = Number(req.user.UserID);
         }
 
-        const existingCfg = getSyncConfigSync(db);
         const lanUpdateEnabled = body.lanUpdateEnabled === undefined
             ? (existingCfg.lanUpdateEnabled ? 1 : 0)
             : (body.lanUpdateEnabled ? 1 : 0);
@@ -955,8 +961,8 @@ router.get('/update-bundle', (req, res) => {
             const { createZipFromFolder } = require('../utils/zip');
             const rootDir = path.join(__dirname, '..');
             const zipBuf = createZipFromFolder(rootDir, {
-                skipDirs: ['database', 'logs', 'uploads', 'backups', 'temp_update_extract', 'scratch', 'dist', 'build', 'tmp'],
-                skipExtensions: ['.db', '.db-wal', '.db-shm', '.log', '.zip']
+                skipDirs: ['database/data', 'logs', 'uploads', 'backups', 'temp_update_extract', 'scratch', 'dist', 'build', 'tmp'],
+                skipExtensions: ['.db', '.db-wal', '.db-shm', '.db-journal', '.log', '.zip']
             });
             cachedLanBundle = { version: ver, buf: zipBuf };
         }

@@ -25,7 +25,7 @@ function isLoopback(req) {
     }
 
     const host = (req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
-    // Only direct localhost:3000 or 127.0.0.1:3000 on Sanjay's PC
+    // Only direct localhost:4000 or 127.0.0.1:4000 on local PC
     if (!host.startsWith('localhost') && !host.startsWith('127.0.0.1')) {
         return false;
     }
