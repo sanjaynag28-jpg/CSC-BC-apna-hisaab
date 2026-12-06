@@ -16,7 +16,7 @@ const jwt = require('jsonwebtoken');
 const { getDb } = require('../database/db');
 const { JWT_SECRET } = require('../middleware/auth');
 const { ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
-const { processMasterExchange, runAgentSyncCycle, getPendingSnCount, getPendingSyncCount, discoverMasterOnLan, discoverMastersOnLan } = require('../utils/lanSync');
+const { processMasterExchange, runAgentSyncCycle, getPendingSyncCount, discoverMasterOnLan, discoverMastersOnLan } = require('../utils/lanSync');
 
 function localTsMs(value) {
     if (!value) return 0;
@@ -100,7 +100,7 @@ router.get('/config', (req, res) => {
         const db = getDb();
         ensureSyncSchema(db);
         const cfg = getSyncConfigSync(db);
-        const pendingSyncCount = getPendingSyncCount(db);
+        const pendingSyncCount = getPendingSyncCount(db, cfg);
         res.json({ success: true, config: cfg, pendingSnCount: pendingSyncCount.pendingSn, pendingSyncCount });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -236,7 +236,7 @@ router.get('/status', (req, res) => {
         const db = getDb();
         ensureSyncSchema(db);
         const cfg = getSyncConfigSync(db);
-        const pendingSyncCount = getPendingSyncCount(db);
+        const pendingSyncCount = getPendingSyncCount(db, cfg);
 
         // Agent view: "connected" only while the background loop is still
         // succeeding. A stale timestamp means the Master PC went down.
@@ -291,8 +291,8 @@ router.post('/run-now', async (req, res) => {
             return res.status(400).json({ success: false, error: 'Sync Now sirf Agent PC mode me chalta hai.' });
         }
         const result = await runAgentSyncCycle();
-        const pendingSyncCount = getPendingSyncCount(db);
         const latestCfg = getSyncConfigSync(db);
+        const pendingSyncCount = getPendingSyncCount(db, latestCfg);
         res.json({
             success: !!result.ok,
             result,
@@ -689,6 +689,11 @@ router.post('/exchange', (req, res) => {
         clearPinFailures(req);
 
         const result = processMasterExchange(req.body || {}, { ip: req.ip || req.connection?.remoteAddress || '' });
+        // Only wake up the Master's open screens when the Agent actually changed
+        // something. A normal 45-second heartbeat must stay completely silent.
+        res.locals.syncChanged = Number(result.appliedCount || 0) > 0
+            || Number(result.deletedCount || 0) > 0
+            || (Array.isArray(result.confirmedNumbers) && result.confirmedNumbers.length > 0);
         res.json({ success: true, ...result });
     } catch (err) {
         console.error('[LAN Sync Exchange Error]:', err);

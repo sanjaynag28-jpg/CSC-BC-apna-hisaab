@@ -571,20 +571,57 @@ function broadcastDataChange(eventData) {
 }
 
 // 4. Global Automatic Real-Time Broadcast Middleware:
-// Har ek successful POST, PUT, DELETE par sabhi connected screens ko instant live update bhejo
+// Har ek successful POST, PUT, DELETE par sabhi connected screens ko instant live update bhejo.
+//
+// Exception: background/telemetry traffic must never refresh a working screen.
+// - /sync/exchange is the Agent heartbeat (every 45s). Only broadcast when the
+//   Agent actually pushed/pulled/deleted something (res.locals.syncChanged).
+// - Log uploads, version reports, health pings and sync config GET/POST are
+//   housekeeping, not user data changes.
+const SILENT_BROADCAST_PATHS = [
+    '/logs',
+    '/sync',
+    '/system/version-report',
+    '/system/health',
+    '/system/status',
+    '/admin/fleet/ping'
+];
+
+function isSilentBroadcastPath(p) {
+    return SILENT_BROADCAST_PATHS.some(prefix => p === prefix || p.startsWith(prefix + '/'));
+}
+
 app.use('/api', (req, res, next) => {
-    if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
-        res.on('finish', () => {
-            if (res.statusCode >= 200 && res.statusCode < 300) {
+    if (!['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) return next();
+
+    const relPath = req.path || '';
+    const silent = isSilentBroadcastPath(relPath);
+    const clientId = String(req.headers['x-client-id'] || '');
+
+    res.on('finish', () => {
+        if (res.statusCode < 200 || res.statusCode >= 300) return;
+        if (silent) {
+            // Heartbeat: refresh Master screens only when data really changed.
+            if (relPath === '/sync/exchange' && res.locals && res.locals.syncChanged === true) {
                 broadcastDataChange({
                     type: 'DATA_CHANGED',
                     method: req.method,
                     path: req.originalUrl,
+                    clientId,
                     timestamp: Date.now()
                 });
             }
+            return;
+        }
+        broadcastDataChange({
+            type: 'DATA_CHANGED',
+            method: req.method,
+            path: req.originalUrl,
+            clientId,
+            timestamp: Date.now()
         });
-    }
+    });
+
     next();
 });
 

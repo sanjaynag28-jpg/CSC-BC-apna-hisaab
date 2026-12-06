@@ -701,35 +701,65 @@ function getPendingSnCount(db) {
     }
 }
 
-// Total local work still waiting to reach the Master (Agent view):
-// dirty rows + unsynced deletes + rows waiting for an official serial number.
-function getPendingSyncCount(db) {
+// Total local work still waiting to reach the Master (Agent view).
+// IMPORTANT: this must mirror exactly what runAgentSyncCycle() will push:
+// - only tables in SYNC_TABLES that have a SyncDirty column (UniversalTxnRegistry is
+//   never pushed on its own and would otherwise show thousands of false pending rows)
+// - only rows with a SyncUUID (rows without one cannot be matched on the Master)
+// - only the configured sync user's rows (that is the scope collectDeltaRows uses)
+// A row waiting for an official serial number is already included in the dirty
+// count, so it must not be added twice.
+function getPendingSyncCount(db, cfgOverride = null) {
     let dirty = 0;
     let tombstones = 0;
     let pendingSn = 0;
 
     try {
+        const cfg = cfgOverride || getSyncConfigSync(db);
+        const scopeUserId = Number(cfg?.syncUserId || 1);
+
         for (const def of SYNC_TABLES) {
+            if (def.table === 'UniversalTxnRegistry') continue;
             try {
                 const cols = db.prepare(`PRAGMA table_info("${def.table}")`).all().map(c => String(c.name).toLowerCase());
                 if (!cols.includes('syncdirty')) continue;
-                const r = db.prepare(`SELECT COUNT(*) AS cnt FROM "${def.table}" WHERE "SyncDirty" = 1`).get();
+
+                const where = [
+                    `"SyncUUID" IS NOT NULL`,
+                    `"SyncUUID" <> ''`,
+                    `("SyncDirty" = 1 OR "SyncStatus" = 'PENDING_SN')`
+                ];
+                const params = [];
+                if (cols.includes('userid')) {
+                    where.push(`"UserID" = ?`);
+                    params.push(scopeUserId);
+                }
+                const whereSql = where.join(' AND ');
+
+                const r = db.prepare(`SELECT COUNT(*) AS cnt FROM "${def.table}" WHERE ${whereSql}`).get(...params);
                 dirty += Number(r?.cnt || 0);
+
+                if (cols.includes('syncstatus')) {
+                    const snWhere = where.filter(w => !w.includes('PENDING_SN'));
+                    snWhere.push(`"SyncStatus" = 'PENDING_SN'`);
+                    const snParams = params.slice();
+                    const sn = db.prepare(`SELECT COUNT(*) AS cnt FROM "${def.table}" WHERE ${snWhere.join(' AND ')}`).get(...snParams);
+                    pendingSn += Number(sn?.cnt || 0);
+                }
             } catch (_) { }
         }
+
+        try {
+            const t = db.prepare(`
+                SELECT COUNT(*) AS cnt FROM "SyncTombstones"
+                WHERE "SyncedAt" IS NULL
+                  AND ("UserID" = ? OR "UserID" IS NULL)
+            `).get(scopeUserId);
+            tombstones = Number(t?.cnt || 0);
+        } catch (_) { }
     } catch (_) { }
 
-    try {
-        const r = db.prepare(`SELECT COUNT(*) AS cnt FROM "SyncTombstones" WHERE "SyncedAt" IS NULL`).get();
-        tombstones = Number(r?.cnt || 0);
-    } catch (_) { }
-
-    try {
-        const r = db.prepare(`SELECT COUNT(*) AS cnt FROM "UniversalTxnRegistry" WHERE "SyncStatus" = 'PENDING_SN'`).get();
-        pendingSn = Number(r?.cnt || 0);
-    } catch (_) { }
-
-    return { dirty, tombstones, pendingSn, total: dirty + tombstones + pendingSn };
+    return { dirty, tombstones, pendingSn, total: dirty + tombstones };
 }
 
 function startLanSyncBackgroundLoop() {

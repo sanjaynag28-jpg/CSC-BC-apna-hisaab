@@ -327,6 +327,22 @@ window.stopTopLoading = finishUniversalLoading;
 window.startUniversalLoading = startUniversalLoading;
 window.finishUniversalLoading = finishUniversalLoading;
 
+// Per-tab identity: lets the server tag SSE broadcasts so a tab can ignore the
+// echo of its own save (it already refreshed itself) and never double-refresh.
+const CM_CLIENT_ID = (() => {
+    try {
+        const key = 'cm_client_id';
+        let value = sessionStorage.getItem(key);
+        if (!value) {
+            value = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+            sessionStorage.setItem(key, value);
+        }
+        return value;
+    } catch (e) {
+        return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    }
+})();
+
 // 1. Monkey-Patch Global window.fetch for /api/ calls:
 // Universal Full-Screen Loading Animation + 100% No-Cache + Auto DB Liveness
 const nativeFetch = window.fetch;
@@ -424,6 +440,7 @@ window.fetch = async function (resource, init = {}) {
             requestHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');
             requestHeaders.set('Pragma', 'no-cache');
             requestHeaders.set('Expires', '0');
+            requestHeaders.set('X-Client-Id', CM_CLIENT_ID);
             init.headers = requestHeaders;
         }
 
@@ -733,16 +750,62 @@ function triggerRealTimeSync(source = 'local_action') {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Remote auto-refresh must never interrupt active data entry.
+// SSE / other-tab changes are applied silently in the background only when the
+// user is idle. If a form field is focused or a modal is open, the refresh is
+// postponed instead of yanking the screen away mid-typing.
+// ---------------------------------------------------------------------------
+let remoteRefreshTimer = null;
+let lastUserActivityAt = Date.now();
+
+['pointerdown', 'keydown', 'input', 'touchstart'].forEach((evt) => {
+    document.addEventListener(evt, () => { lastUserActivityAt = Date.now(); }, true);
+});
+
+function hasOpenModal() {
+    try {
+        const overlays = document.querySelectorAll('.modal-overlay.active, .modal-overlay.open');
+        for (const el of overlays) {
+            const cs = window.getComputedStyle(el);
+            if (cs.display !== 'none' && cs.visibility !== 'hidden') return true;
+        }
+    } catch (e) { }
+    return false;
+}
+
+function isUserBusyForAutoRefresh() {
+    try {
+        const ae = document.activeElement;
+        if (ae) {
+            const tag = String(ae.tagName || '').toUpperCase();
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || ae.isContentEditable) return true;
+        }
+    } catch (e) { }
+    if (hasOpenModal()) return true;
+    return (Date.now() - lastUserActivityAt) < 3000;
+}
+
+function scheduleRemoteRefresh(source) {
+    if (remoteRefreshTimer) clearTimeout(remoteRefreshTimer);
+    const attempt = () => {
+        if (isUserBusyForAutoRefresh()) {
+            remoteRefreshTimer = setTimeout(attempt, 3000);
+            return;
+        }
+        remoteRefreshTimer = null;
+        refreshAllActiveViews(source);
+    };
+    remoteRefreshTimer = setTimeout(attempt, 200);
+}
+
 // Multi-Tab Listener
 if (typeof BroadcastChannel !== 'undefined') {
     try {
         const listenBc = new BroadcastChannel('cash_mgmt_realtime_sync');
         listenBc.onmessage = (ev) => {
             if (ev.data && ev.data.type === 'DATA_CHANGED') {
-                if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
-                refreshDebounceTimer = setTimeout(() => {
-                    refreshAllActiveViews('multi_tab_sync');
-                }, 100);
+                scheduleRemoteRefresh('multi_tab_sync');
             }
         };
     } catch (e) { }
@@ -772,10 +835,9 @@ function handleLiveEventMessage(event) {
     try {
         const data = JSON.parse(event.data);
         if (data.type === 'DATA_CHANGED') {
-            if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
-            refreshDebounceTimer = setTimeout(() => {
-                refreshAllActiveViews('sse_realtime');
-            }, 80);
+            // Ignore the echo of this very tab's own save; it already refreshed.
+            if (data.clientId && data.clientId === CM_CLIENT_ID) return;
+            scheduleRemoteRefresh('sse_realtime');
         } else if (data.type === 'UPDATE_PROGRESS' || (data.module === 'SYSTEM_UPDATE' && (data.stage || data.percent > 0))) {
             // Front-facing foreground wizard: auto-update background me nahi, user ke saamne aayega
             if (typeof window.showForegroundUpdateProgress === 'function') {
@@ -30692,6 +30754,7 @@ window.openLanSyncFromTopbar = openLanSyncFromTopbar;
 async function refreshLanSyncTopbar() {
     const badge = document.getElementById('topbarLanSyncBadge');
     if (!badge) return;
+    if (document.hidden) return;
 
     const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
     const hasToken = Boolean(localStorage.getItem('token'));
@@ -30759,7 +30822,12 @@ window.refreshLanSyncTopbar = refreshLanSyncTopbar;
 function ensureLanSyncTopbarPolling() {
     if (lanSyncTopbarTimer) return;
     refreshLanSyncTopbar();
-    lanSyncTopbarTimer = setInterval(refreshLanSyncTopbar, 20000);
+    lanSyncTopbarTimer = setInterval(() => {
+        if (!document.hidden) refreshLanSyncTopbar();
+    }, 20000);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) refreshLanSyncTopbar();
+    });
 }
 window.ensureLanSyncTopbarPolling = ensureLanSyncTopbarPolling;
 

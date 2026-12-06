@@ -1,8 +1,8 @@
 {
-  "version": "1.0.110",
+  "version": "1.0.111",
   "critical": true,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "v1.0.110: Agent top-bar shows Master Connected/Offline + pending sync record count (dirty + unsynced deletes + pending SN); agent auto-login keeps the configured sync user; offline-first local work verified"
+  "notes": "v1.0.111: Sync status ab sirf real pending dikhata hai (UniversalTxnRegistry ki false dirty entries hataayi, user-scope match); background sync/log heartbeat se screen auto-refresh band; auto-refresh typing/modal ke waqt nahi hota; apni hi save ka double refresh fix"
 }
