@@ -61,6 +61,11 @@ function isStaffBlockedRequest(method, rawPath) {
         };
     }
 
+    // Agent PCs (logged in as Staff) need top-bar sync status badge and manual Sync Now.
+    if ((m === 'GET' && p === '/sync/status') || (m === 'POST' && p === '/sync/now')) {
+        return { blocked: false };
+    }
+
     if (ALWAYS_DENIED_PREFIXES.some(pref => matchesPrefix(p, pref))) {
         return {
             blocked: true,

@@ -1,8 +1,8 @@
 {
-  "version": "1.0.131",
+  "version": "1.0.132",
   "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Auto update: 2 file(s) changed (public)"
+  "notes": "Auto update: 4 file(s) changed (middleware, public)"
 }
