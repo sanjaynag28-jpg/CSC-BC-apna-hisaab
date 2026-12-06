@@ -701,6 +701,37 @@ function getPendingSnCount(db) {
     }
 }
 
+// Total local work still waiting to reach the Master (Agent view):
+// dirty rows + unsynced deletes + rows waiting for an official serial number.
+function getPendingSyncCount(db) {
+    let dirty = 0;
+    let tombstones = 0;
+    let pendingSn = 0;
+
+    try {
+        for (const def of SYNC_TABLES) {
+            try {
+                const cols = db.prepare(`PRAGMA table_info("${def.table}")`).all().map(c => String(c.name).toLowerCase());
+                if (!cols.includes('syncdirty')) continue;
+                const r = db.prepare(`SELECT COUNT(*) AS cnt FROM "${def.table}" WHERE "SyncDirty" = 1`).get();
+                dirty += Number(r?.cnt || 0);
+            } catch (_) { }
+        }
+    } catch (_) { }
+
+    try {
+        const r = db.prepare(`SELECT COUNT(*) AS cnt FROM "SyncTombstones" WHERE "SyncedAt" IS NULL`).get();
+        tombstones = Number(r?.cnt || 0);
+    } catch (_) { }
+
+    try {
+        const r = db.prepare(`SELECT COUNT(*) AS cnt FROM "UniversalTxnRegistry" WHERE "SyncStatus" = 'PENDING_SN'`).get();
+        pendingSn = Number(r?.cnt || 0);
+    } catch (_) { }
+
+    return { dirty, tombstones, pendingSn, total: dirty + tombstones + pendingSn };
+}
+
 function startLanSyncBackgroundLoop() {
     if (syncTimer) clearInterval(syncTimer);
     syncTimer = setInterval(() => {
@@ -776,6 +807,7 @@ module.exports = {
     processMasterExchange,
     runAgentSyncCycle,
     getPendingSnCount,
+    getPendingSyncCount,
     startLanSyncBackgroundLoop,
     discoverMasterOnLan,
     discoverMastersOnLan,

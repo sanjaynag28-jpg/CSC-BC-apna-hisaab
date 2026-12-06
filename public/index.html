@@ -1715,6 +1715,13 @@
                     <span class="fsb-dot"></span>
                     <span class="fsb-text">LIVE</span>
                 </div>
+                <!-- Multi-PC LAN Sync: Master connection + pending records (Agent) -->
+                <div class="lan-sync-topbar" id="topbarLanSyncBadge" style="display:none;"
+                    onclick="openLanSyncFromTopbar()" title="Multi-PC LAN Sync status">
+                    <span class="lst-dot"></span>
+                    <span class="lst-text" id="topbarLanSyncText">LAN Sync</span>
+                    <span class="lst-pending" id="topbarLanSyncPending"></span>
+                </div>
                 <!-- Live Database Status Indicator -->
                 <div class="db-live-indicator connected" id="dbLiveIndicator"
                     onclick="checkLiveDatabaseConnection(true)" title="SQL Server Real-Time Connection Status">

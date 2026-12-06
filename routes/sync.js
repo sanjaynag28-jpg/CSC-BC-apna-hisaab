@@ -16,7 +16,13 @@ const jwt = require('jsonwebtoken');
 const { getDb } = require('../database/db');
 const { JWT_SECRET } = require('../middleware/auth');
 const { ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
-const { processMasterExchange, runAgentSyncCycle, getPendingSnCount, discoverMasterOnLan, discoverMastersOnLan } = require('../utils/lanSync');
+const { processMasterExchange, runAgentSyncCycle, getPendingSnCount, getPendingSyncCount, discoverMasterOnLan, discoverMastersOnLan } = require('../utils/lanSync');
+
+function localTsMs(value) {
+    if (!value) return 0;
+    const t = new Date(String(value).replace(' ', 'T')).getTime();
+    return Number.isFinite(t) ? t : 0;
+}
 
 function normalizeUrl(raw) {
     let s = String(raw || '').trim();
@@ -94,8 +100,8 @@ router.get('/config', (req, res) => {
         const db = getDb();
         ensureSyncSchema(db);
         const cfg = getSyncConfigSync(db);
-        const pendingSnCount = getPendingSnCount(db);
-        res.json({ success: true, config: cfg, pendingSnCount });
+        const pendingSyncCount = getPendingSyncCount(db);
+        res.json({ success: true, config: cfg, pendingSnCount: pendingSyncCount.pendingSn, pendingSyncCount });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
@@ -230,7 +236,31 @@ router.get('/status', (req, res) => {
         const db = getDb();
         ensureSyncSchema(db);
         const cfg = getSyncConfigSync(db);
-        const pendingSnCount = getPendingSnCount(db);
+        const pendingSyncCount = getPendingSyncCount(db);
+
+        // Agent view: "connected" only while the background loop is still
+        // succeeding. A stale timestamp means the Master PC went down.
+        const nowMs = Date.now();
+        let masterConnected = false;
+        if (cfg.syncRole === 'AGENT') {
+            const lastMs = localTsMs(cfg.lastSyncAt);
+            masterConnected = /^ONLINE/i.test(String(cfg.lastPeerStatus || ''))
+                && lastMs > 0
+                && (nowMs - lastMs) < 180000;
+        }
+
+        // Master view: how many Agent PCs synced within the last 2 minutes.
+        let peersOnline = 0;
+        if (cfg.syncRole === 'MASTER') {
+            try {
+                peersOnline = db.prepare(`SELECT "LastSyncAt" FROM "LanSyncPeers"`).all()
+                    .filter(r => {
+                        const t = localTsMs(r.LastSyncAt);
+                        return t > 0 && (nowMs - t) < 120000;
+                    }).length;
+            } catch (_) { }
+        }
+
         res.json({
             success: true,
             syncEnabled: cfg.syncEnabled,
@@ -240,7 +270,11 @@ router.get('/status', (req, res) => {
             lastPushAt: cfg.lastPushAt,
             lastPeerStatus: cfg.lastPeerStatus,
             lastSyncSummary: cfg.lastSyncSummary,
-            pendingSnCount
+            pendingSnCount: pendingSyncCount.pendingSn,
+            pendingSyncCount,
+            masterConnected,
+            peersOnline,
+            serverTime: new Date().toISOString()
         });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -257,9 +291,15 @@ router.post('/run-now', async (req, res) => {
             return res.status(400).json({ success: false, error: 'Sync Now sirf Agent PC mode me chalta hai.' });
         }
         const result = await runAgentSyncCycle();
-        const pendingSnCount = getPendingSnCount(db);
+        const pendingSyncCount = getPendingSyncCount(db);
         const latestCfg = getSyncConfigSync(db);
-        res.json({ success: !!result.ok, result, config: latestCfg, pendingSnCount });
+        res.json({
+            success: !!result.ok,
+            result,
+            config: latestCfg,
+            pendingSnCount: pendingSyncCount.pendingSn,
+            pendingSyncCount
+        });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }

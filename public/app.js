@@ -726,6 +726,11 @@ function triggerRealTimeSync(source = 'local_action') {
             setTimeout(() => bc.close(), 500);
         } catch (e) { }
     }
+
+    // Keep the top-bar LAN sync badge (connected + pending) fresh after a save.
+    if (typeof window.refreshLanSyncTopbar === 'function') {
+        setTimeout(() => { try { window.refreshLanSyncTopbar(); } catch (e) { } }, 1200);
+    }
 }
 
 // Multi-Tab Listener
@@ -1149,6 +1154,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     initTheme();
     // Immediate verification that SQL Server is alive
     checkLiveDatabaseConnection(false).catch(() => { });
+    // Top-bar LAN sync badge: Master connection + pending records (Agent PCs)
+    if (typeof window.ensureLanSyncTopbarPolling === 'function') {
+        window.ensureLanSyncTopbarPolling();
+    }
 
     // Auto-report this PC's version to server (track kaunsa PC kis version par hai)
     reportPcVersion().catch(() => { });
@@ -30669,7 +30678,92 @@ async function connectToDiscoveredMaster(masterUrl, label) {
     await autoConnectAgentWithPin();
 }
 
-function renderLanSyncBadge(cfg, pendingSnCount = 0) {
+let lanSyncTopbarTimer = null;
+
+function openLanSyncFromTopbar() {
+    const nav = document.getElementById('nav-settings');
+    if (typeof showPage === 'function') showPage('settings', nav);
+    setTimeout(() => {
+        if (typeof switchSettingsTab === 'function') switchSettingsTab('sync');
+    }, 300);
+}
+window.openLanSyncFromTopbar = openLanSyncFromTopbar;
+
+async function refreshLanSyncTopbar() {
+    const badge = document.getElementById('topbarLanSyncBadge');
+    if (!badge) return;
+
+    const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+    const hasToken = Boolean(localStorage.getItem('token'));
+    if (!isLocalHost && !hasToken) {
+        badge.style.display = 'none';
+        return;
+    }
+
+    try {
+        const res = await fetch(`${API}/sync/status`, {
+            headers: typeof getAuthHeaders === 'function' ? getAuthHeaders(false) : {}
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (!json.success || !json.syncEnabled || !json.syncRole || json.syncRole === 'STANDALONE') {
+            badge.style.display = 'none';
+            return;
+        }
+
+        const textEl = document.getElementById('topbarLanSyncText');
+        const pendEl = document.getElementById('topbarLanSyncPending');
+        const pending = json.pendingSyncCount || {};
+        const pendingTotal = Number(pending.total != null ? pending.total : (json.pendingSnCount || 0));
+        const pendingSn = Number(pending.pendingSn != null ? pending.pendingSn : (json.pendingSnCount || 0));
+
+        badge.style.display = 'inline-flex';
+
+        if (json.syncRole === 'AGENT') {
+            const connected = json.masterConnected === true;
+            const hasPending = pendingTotal > 0;
+            const narrow = window.innerWidth < 1200;
+            badge.className = 'lan-sync-topbar ' + (connected ? (hasPending ? 'pending' : 'online') : 'offline');
+            if (textEl) {
+                textEl.textContent = connected
+                    ? (narrow ? 'Master ✓' : 'Master Connected')
+                    : (narrow ? 'Offline' : 'Master Offline');
+            }
+            if (pendEl) {
+                if (hasPending) {
+                    const snNote = pendingSn > 0 && pendingSn !== pendingTotal ? ` (SN ${pendingSn})` : '';
+                    pendEl.textContent = narrow
+                        ? `• ⏳ ${pendingTotal}${snNote}`
+                        : `• ⏳ ${pendingTotal} pending${snNote}`;
+                } else {
+                    pendEl.textContent = narrow ? '• ✓' : '• ✓ All synced';
+                }
+            }
+            badge.title = `Agent ${json.agentCode || ''}`
+                + ` • Master: ${connected ? 'Connected' : 'Offline'}`
+                + ` • Last sync: ${json.lastSyncAt || 'Never'}`
+                + (json.lastSyncSummary ? `\n${json.lastSyncSummary}` : '');
+        } else {
+            const agents = Number(json.peersOnline || 0);
+            badge.className = 'lan-sync-topbar online';
+            if (textEl) textEl.textContent = `Master • ${agents} agent${agents === 1 ? '' : 's'} online`;
+            if (pendEl) pendEl.textContent = '';
+            badge.title = `Main Server (Master) • Last peer sync: ${json.lastSyncAt || 'Never'}`;
+        }
+    } catch (_) {
+        // Network hiccup: keep the last known state, the next poll retries.
+    }
+}
+window.refreshLanSyncTopbar = refreshLanSyncTopbar;
+
+function ensureLanSyncTopbarPolling() {
+    if (lanSyncTopbarTimer) return;
+    refreshLanSyncTopbar();
+    lanSyncTopbarTimer = setInterval(refreshLanSyncTopbar, 20000);
+}
+window.ensureLanSyncTopbarPolling = ensureLanSyncTopbarPolling;
+
+function renderLanSyncBadge(cfg, pendingSnCount = 0, pendingSyncCount = null) {
     const badge = document.getElementById('lanSyncBadge');
     const lastEl = document.getElementById('lanSyncLastInfo');
     const pendEl = document.getElementById('lanSyncPendingInfo');
@@ -30693,8 +30787,21 @@ function renderLanSyncBadge(cfg, pendingSnCount = 0) {
         lastEl.textContent = `Last Sync: ${cfg?.lastSyncAt || 'Never'}${cfg?.lastSyncSummary ? ' (' + cfg.lastSyncSummary + ')' : ''}`;
     }
     if (pendEl) {
-        pendEl.textContent = pendingSnCount > 0 ? `⏳ ${pendingSnCount} Pending SN` : '';
+        if (cfg && cfg.syncRole === 'AGENT') {
+            const total = pendingSyncCount && pendingSyncCount.total != null
+                ? Number(pendingSyncCount.total)
+                : Number(pendingSnCount || 0);
+            const sn = pendingSyncCount && pendingSyncCount.pendingSn != null
+                ? Number(pendingSyncCount.pendingSn)
+                : Number(pendingSnCount || 0);
+            pendEl.textContent = total > 0
+                ? `⏳ ${total} Pending${sn > 0 ? ` (SN ${sn})` : ''}`
+                : '✓ Sabhi records sync hain';
+        } else {
+            pendEl.textContent = '';
+        }
     }
+    if (typeof refreshLanSyncTopbar === 'function') refreshLanSyncTopbar();
 }
 
 async function loadLanSyncSettings() {
@@ -30714,7 +30821,7 @@ async function loadLanSyncSettings() {
         if (urlEl) urlEl.value = cfg.masterUrl || '';
         if (keyEl) keyEl.value = cfg.syncKey || '';
         onLanSyncRoleChange();
-        renderLanSyncBadge(cfg, json.pendingSnCount || 0);
+        renderLanSyncBadge(cfg, json.pendingSnCount || 0, json.pendingSyncCount || null);
         if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
     } catch (_) { }
 }
@@ -30758,7 +30865,7 @@ async function runLanSyncNow() {
             headers: typeof getAuthHeaders === 'function' ? getAuthHeaders(true) : { 'Content-Type': 'application/json' }
         });
         const json = await res.json();
-        if (json.config) renderLanSyncBadge(json.config, json.pendingSnCount || 0);
+        if (json.config) renderLanSyncBadge(json.config, json.pendingSnCount || 0, json.pendingSyncCount || null);
         if (json.success) {
             const r = json.result || {};
             if (typeof showToast === 'function') {

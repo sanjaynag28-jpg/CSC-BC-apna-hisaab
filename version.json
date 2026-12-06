@@ -1,8 +1,8 @@
 {
-  "version": "1.0.109",
+  "version": "1.0.110",
   "critical": true,
-  "releasedAt": "2026-12-05",
+  "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "v1.0.109: Desktop Master License Wizard hardened (commit only config/licenses.json, skip no-op commits, preserve unknown fields, duplicate key guard, correct BAT errorlevel) + launch-wizard error reporting"
+  "notes": "v1.0.110: Agent top-bar shows Master Connected/Offline + pending sync record count (dirty + unsynced deletes + pending SN); agent auto-login keeps the configured sync user; offline-first local work verified"
 }
