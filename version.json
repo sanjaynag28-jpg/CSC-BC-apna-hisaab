@@ -1,8 +1,8 @@
 {
-  "version": "1.0.116",
+  "version": "1.0.117",
   "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Add Balance Enquiry tab & 0-amount save support in BC Modal"
+  "notes": "Fit all 5 BC service tabs in 1 line"
 }
