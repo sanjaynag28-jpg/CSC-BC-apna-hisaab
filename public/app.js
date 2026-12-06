@@ -3512,8 +3512,8 @@ function showPage(page, navEl) {
         documents: loadDocumentsPage,
         csc: loadCSCPage,
         billpayments: loadBillPaymentsPage,
-        ucl: loadUCLPage,
-        pac: loadPACPage,
+        ucl: typeof loadUCLPage === 'function' ? loadUCLPage : (() => {}),
+        pac: typeof loadPACPage === 'function' ? loadPACPage : (() => {}),
         tolls: typeof loadTollsPage === 'function' ? loadTollsPage : (() => {}),
         history: loadHistoryPage,
         settings: loadSettingsPage

@@ -724,11 +724,15 @@
                         const versionUpgraded = info && info.latestVersion && hJson && hJson.version === info.latestVersion && hJson.version !== window.__APP_VERSION__;
                         if (hJson && hJson.success && hJson.dbReady && hJson.startupStage === 'ready' && (bootChanged || versionUpgraded || (serverRebootDetected && currentPercent >= 95))) {
                             // Verify CSS and JS assets are also serving cleanly before reloading page
-                            const [cssRes, jsRes] = await Promise.all([
-                                fetch('/style.css?v=1795110000000', { cache: 'reload' }).catch(() => null),
-                                fetch('/app.js?v=1795452000000', { cache: 'reload' }).catch(() => null)
+                            const assetChecks = await Promise.all([
+                                fetch('/style.css?t=' + Date.now(), { cache: 'reload' }).catch(() => null),
+                                fetch('/app.js?t=' + Date.now(), { cache: 'reload' }).catch(() => null),
+                                fetch('/js/update-wizard.js?t=' + Date.now(), { cache: 'reload' }).catch(() => null),
+                                fetch('/js/lan-sync.js?t=' + Date.now(), { cache: 'reload' }).catch(() => null),
+                                fetch('/js/ucl-pac.js?t=' + Date.now(), { cache: 'reload' }).catch(() => null),
+                                fetch('/js/license-ui.js?t=' + Date.now(), { cache: 'reload' }).catch(() => null)
                             ]);
-                            if (!cssRes || !cssRes.ok || !jsRes || !jsRes.ok) {
+                            if (assetChecks.some(r => !r || !r.ok)) {
                                 updateWizardUI(97, 'ऐप की फ़ाइलें (CSS/JS) तैयार हो रही हैं...', 'restarting');
                                 return;
                             }
