@@ -989,7 +989,7 @@ function startLanSyncBackgroundLoop() {
                 runAgentSyncCycle().catch(() => { });
             }
         } catch (_) { }
-    }, 45000);
+    }, 15000);
     if (typeof syncTimer.unref === 'function') syncTimer.unref();
 }
 

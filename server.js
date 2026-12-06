@@ -1283,6 +1283,11 @@ async function connectDbInBackground() {
             });
             runRecurring();
             setInterval(runRecurring, 60 * 60 * 1000);
+            try {
+                require('./utils/consistencyEngine').startConsistencyEngine(15 * 60 * 1000);
+            } catch (ceErr) {
+                console.warn('⚠️ [ConsistencyEngine] Startup skip:', ceErr.message);
+            }
         }
     } catch (e) {
         dbStartupStage = 'reconnecting';
