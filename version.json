@@ -1,8 +1,8 @@
 {
-  "version": "1.0.133",
+  "version": "1.0.134",
   "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Auto update: 2 file(s) changed (public)"
+  "notes": "Restore complete app shell and LAN Agent feature scripts"
 }

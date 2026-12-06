@@ -9,6 +9,15 @@ const { createSqlIdempotencyStore } = require('../utils/idempotencyStore');
 const root = path.join(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
+test('main page loads complete app shell and modular feature scripts', () => {
+    const html = read('public/index.html');
+    assert.match(html, /<script src="app\.js\?v=/);
+    for (const script of ['update-wizard', 'license-ui', 'lan-sync', 'ucl-pac']) {
+        assert.match(html, new RegExp(`<script src="js/${script}\\.js\\?v=`));
+    }
+    assert.match(html, /<\/body>\s*<\/html>\s*$/);
+});
+
 test('authenticated routes never fall back to tenant 1 when identity is missing', () => {
     const routeFiles = fs.readdirSync(path.join(root, 'routes')).filter(file => file.endsWith('.js'));
     for (const file of routeFiles) {
