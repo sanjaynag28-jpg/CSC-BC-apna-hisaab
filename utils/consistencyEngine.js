@@ -44,20 +44,31 @@ function runConsistencyPass() {
                 stats.snFixed = Number(sInfo.changes || 0);
             } catch (_) { }
 
+            // 2b. On Agent PC, repair any cross-user AccountID links left by older sync versions
+            try {
+                const { getSyncConfigSync } = require('../database/syncSchema');
+                const cfg = getSyncConfigSync(db);
+                if (cfg && cfg.syncEnabled && cfg.syncRole === 'AGENT' && Number(cfg.syncUserId) > 1) {
+                    const { repairAgentCrossUserAccountLinks } = require('./lanSync');
+                    repairAgentCrossUserAccountLinks(db, cfg.syncUserId);
+                }
+            } catch (_) { }
+
             // 3. Reconcile drifted Account balances (only update rows with > 0.01 drift)
             try {
-                const accs = db.prepare('SELECT "AccountID", "OpeningBalance", "CurrentBalance" FROM "Accounts" WHERE "IsActive" = 1').all();
+                const accs = db.prepare('SELECT "AccountID", "UserID", "OpeningBalance", "CurrentBalance" FROM "Accounts" WHERE "IsActive" = 1').all();
                 const updAcc = db.prepare(`UPDATE "Accounts" SET "CurrentBalance" = ?, "UpdatedAt" = datetime('now', 'localtime') WHERE "AccountID" = ?`);
                 for (const a of accs) {
                     const accId = a.AccountID;
+                    const accUid = Number(a.UserID || 1);
                     const opening = Number(a.OpeningBalance || 0);
                     const ledgerRow = db.prepare(`
                         SELECT
-                            IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = ? AND TransType IN ('Income', 'Loan Received', 'Loan Recovery') AND IsDeleted = 0), 0) +
-                            IFNULL((SELECT SUM(Amount) FROM Transactions WHERE ToAccountID = ? AND TransType = 'Transfer' AND IsDeleted = 0), 0) -
-                            IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = ? AND TransType IN ('Expense', 'Loan Given', 'Loan Repay') AND IsDeleted = 0), 0) -
-                            IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = ? AND TransType = 'Transfer' AND IsDeleted = 0), 0) AS NetLedger
-                    `).get(accId, accId, accId, accId);
+                            IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = ? AND UserID = ? AND TransType IN ('Income', 'Loan Received', 'Loan Recovery') AND IsDeleted = 0), 0) +
+                            IFNULL((SELECT SUM(Amount) FROM Transactions WHERE ToAccountID = ? AND UserID = ? AND TransType = 'Transfer' AND IsDeleted = 0), 0) -
+                            IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = ? AND UserID = ? AND TransType IN ('Expense', 'Loan Given', 'Loan Repay') AND IsDeleted = 0), 0) -
+                            IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = ? AND UserID = ? AND TransType = 'Transfer' AND IsDeleted = 0), 0) AS NetLedger
+                    `).get(accId, accUid, accId, accUid, accId, accUid, accId, accUid);
                     const bcCashRow = db.prepare(`
                         SELECT
                             IFNULL((SELECT SUM(CASE
@@ -65,9 +76,9 @@ function runConsistencyPass() {
                                 WHEN ServiceType = 'Cash Withdrawal' THEN -Amount
                                 WHEN ServiceType = 'QR Pay' AND QROperation = 'Cash Given to Customer' THEN -Amount
                                 WHEN ServiceType = 'QR Pay' AND QROperation = 'Send - Cash Taken from Customer' THEN Amount
-                                ELSE 0 END) FROM BCTransactions WHERE CashAccountID = ? AND Status = 'Success'), 0) +
-                            IFNULL((SELECT SUM(IFNULL(b.CustomerCharge, 0)) FROM BCTransactions b WHERE b.CashAccountID = ? AND b.Status = 'Success' AND NOT EXISTS (SELECT 1 FROM KhataEntries k WHERE k.BCID = b.BCID AND k.EntryType = 'Gave')), 0) AS NetBCCash
-                    `).get(accId, accId);
+                                ELSE 0 END) FROM BCTransactions WHERE CashAccountID = ? AND UserID = ? AND Status = 'Success'), 0) +
+                            IFNULL((SELECT SUM(IFNULL(b.CustomerCharge, 0)) FROM BCTransactions b WHERE b.CashAccountID = ? AND b.UserID = ? AND b.Status = 'Success' AND NOT EXISTS (SELECT 1 FROM KhataEntries k WHERE k.BCID = b.BCID AND k.EntryType = 'Gave')), 0) AS NetBCCash
+                    `).get(accId, accUid, accId, accUid);
                     const bcPortalRow = db.prepare(`
                         SELECT
                             IFNULL((SELECT SUM(CASE
@@ -75,8 +86,8 @@ function runConsistencyPass() {
                                 WHEN ServiceType = 'QR Pay' AND QROperation IN ('Cash Given to Customer', 'Deposit/Payment') THEN Amount
                                 WHEN ServiceType = 'QR Pay' AND QROperation IN ('Send - Cash Taken from Customer', 'Send - Direct Transfer') THEN -Amount
                                 WHEN ServiceType IN ('Cash Deposit', 'Money Transfer') THEN -Amount
-                                ELSE 0 END) + SUM(IFNULL(CommissionEarned, 0)) FROM BCTransactions WHERE PortalAccountID = ? AND Status = 'Success'), 0) AS NetBCPortal
-                    `).get(accId);
+                                ELSE 0 END) + SUM(IFNULL(CommissionEarned, 0)) FROM BCTransactions WHERE PortalAccountID = ? AND UserID = ? AND Status = 'Success'), 0) AS NetBCPortal
+                    `).get(accId, accUid);
                     const expected = Math.round((opening + Number(ledgerRow?.NetLedger || 0) + Number(bcCashRow?.NetBCCash || 0) + Number(bcPortalRow?.NetBCPortal || 0)) * 100) / 100;
                     const current = Number(a.CurrentBalance || 0);
                     if (Math.abs(expected - current) > 0.01) {

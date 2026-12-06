@@ -480,18 +480,19 @@ async function handleStoredProcedure(execSql, rawParams) {
         const accId = params.AccountID || params.id || params.accId;
         if (!accId) return { recordset: [], rowsAffected: [0] };
 
-        const acc = d.prepare('SELECT OpeningBalance FROM Accounts WHERE AccountID = @id').get({ id: accId });
+        const acc = d.prepare('SELECT UserID, OpeningBalance FROM Accounts WHERE AccountID = @id').get({ id: accId });
         if (!acc) return { recordset: [], rowsAffected: [0] };
+        const accUid = Number(acc.UserID || 1);
         const opening = Number(acc.OpeningBalance || 0);
 
         // Ledger
         const ledgerRow = d.prepare(`
             SELECT 
-                IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = @id AND TransType IN ('Income', 'Loan Received', 'Loan Recovery') AND IsDeleted = 0), 0) +
-                IFNULL((SELECT SUM(Amount) FROM Transactions WHERE ToAccountID = @id AND TransType = 'Transfer' AND IsDeleted = 0), 0) -
-                IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = @id AND TransType IN ('Expense', 'Loan Given', 'Loan Repay') AND IsDeleted = 0), 0) -
-                IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = @id AND TransType = 'Transfer' AND IsDeleted = 0), 0) AS NetLedger
-        `).get({ id: accId });
+                IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = @id AND UserID = @uid AND TransType IN ('Income', 'Loan Received', 'Loan Recovery') AND IsDeleted = 0), 0) +
+                IFNULL((SELECT SUM(Amount) FROM Transactions WHERE ToAccountID = @id AND UserID = @uid AND TransType = 'Transfer' AND IsDeleted = 0), 0) -
+                IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = @id AND UserID = @uid AND TransType IN ('Expense', 'Loan Given', 'Loan Repay') AND IsDeleted = 0), 0) -
+                IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = @id AND UserID = @uid AND TransType = 'Transfer' AND IsDeleted = 0), 0) AS NetLedger
+        `).get({ id: accId, uid: accUid });
         const ledger = Number(ledgerRow?.NetLedger || 0);
 
         // BC Cash
@@ -502,9 +503,9 @@ async function handleStoredProcedure(execSql, rawParams) {
                     WHEN ServiceType = 'Cash Withdrawal' THEN -Amount
                     WHEN ServiceType = 'QR Pay' AND QROperation = 'Cash Given to Customer' THEN -Amount
                     WHEN ServiceType = 'QR Pay' AND QROperation = 'Send - Cash Taken from Customer' THEN Amount
-                    ELSE 0 END) FROM BCTransactions WHERE CashAccountID = @id AND Status = 'Success'), 0) +
-                IFNULL((SELECT SUM(IFNULL(b.CustomerCharge, 0)) FROM BCTransactions b WHERE b.CashAccountID = @id AND b.Status = 'Success' AND NOT EXISTS (SELECT 1 FROM KhataEntries k WHERE k.BCID = b.BCID AND k.EntryType = 'Gave')), 0) AS NetBCCash
-        `).get({ id: accId });
+                    ELSE 0 END) FROM BCTransactions WHERE CashAccountID = @id AND UserID = @uid AND Status = 'Success'), 0) +
+                IFNULL((SELECT SUM(IFNULL(b.CustomerCharge, 0)) FROM BCTransactions b WHERE b.CashAccountID = @id AND b.UserID = @uid AND b.Status = 'Success' AND NOT EXISTS (SELECT 1 FROM KhataEntries k WHERE k.BCID = b.BCID AND k.EntryType = 'Gave')), 0) AS NetBCCash
+        `).get({ id: accId, uid: accUid });
         const bcCash = Number(bcCashRow?.NetBCCash || 0);
 
         // BC Portal
@@ -515,8 +516,8 @@ async function handleStoredProcedure(execSql, rawParams) {
                     WHEN ServiceType = 'QR Pay' AND QROperation IN ('Cash Given to Customer', 'Deposit/Payment') THEN Amount
                     WHEN ServiceType = 'QR Pay' AND QROperation IN ('Send - Cash Taken from Customer', 'Send - Direct Transfer') THEN -Amount
                     WHEN ServiceType IN ('Cash Deposit', 'Money Transfer') THEN -Amount
-                    ELSE 0 END) + SUM(IFNULL(CommissionEarned, 0)) FROM BCTransactions WHERE PortalAccountID = @id AND Status = 'Success'), 0) AS NetBCPortal
-        `).get({ id: accId });
+                    ELSE 0 END) + SUM(IFNULL(CommissionEarned, 0)) FROM BCTransactions WHERE PortalAccountID = @id AND UserID = @uid AND Status = 'Success'), 0) AS NetBCPortal
+        `).get({ id: accId, uid: accUid });
         const bcPortal = Number(bcPortalRow?.NetBCPortal || 0);
 
         const currentBal = Math.round((opening + ledger + bcCash + bcPortal) * 100) / 100;

@@ -1,8 +1,8 @@
 {
-  "version": "1.0.120",
+  "version": "1.0.121",
   "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Wide 2-col Update Wizard with per-step/total progress & Check Update feedback"
+  "notes": "Fix Agent PC Physical Cash mismatch (repair cross-user AccountID links)"
 }
