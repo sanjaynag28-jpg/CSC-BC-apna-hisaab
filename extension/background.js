@@ -148,6 +148,8 @@ async function notifyTabsOfUpdate() {
     let done = 0;
     for (const tab of tabs) {
         if (!tab || !tab.id) continue;
+        // Cash Management dashboard tab par extension toast mat dikhao
+        if (tab.url && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(tab.url)) continue;
         try {
             await chrome.scripting.executeScript({
                 target: { tabId: tab.id },
@@ -206,6 +208,8 @@ async function reinjectIntoOpenTabs() {
     let done = 0;
     for (const tab of tabs) {
         if (!tab || !tab.id) continue;
+        // Cash Management dashboard tab par extension toast mat dikhao
+        if (tab.url && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(tab.url)) continue;
         try {
             await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
             done++;

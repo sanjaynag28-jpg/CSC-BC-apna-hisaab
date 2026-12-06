@@ -865,10 +865,9 @@ async function downloadLanZipBundle(url, syncKey, destPath, timeoutMs = 30000) {
         if (!res.ok) throw new Error(`LAN bundle HTTP ${res.status}`);
         const buf = Buffer.from(await res.arrayBuffer());
         fs.writeFileSync(destPath, buf);
-        const check = verifyZipFile(destPath);
-        if (!check.ok) {
+        if (!verifyZipFile(destPath)) {
             try { fs.unlinkSync(destPath); } catch (_) { }
-            throw new Error(check.reason || 'Invalid LAN ZIP bundle');
+            throw new Error('Invalid LAN ZIP bundle');
         }
         return destPath;
     } finally {

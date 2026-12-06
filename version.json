@@ -1,8 +1,8 @@
 {
-  "version": "1.0.125",
+  "version": "1.0.127",
   "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Auto update: 15 file(s) changed (database, extension, middleware, public, routes, server.js, ...)"
+  "notes": "Auto update: 5 file(s) changed (extension, package.json, utils, version.json)"
 }
