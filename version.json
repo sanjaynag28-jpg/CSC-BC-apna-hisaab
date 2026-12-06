@@ -1,8 +1,8 @@
 {
-  "version": "1.0.119",
+  "version": "1.0.120",
   "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Fix ConsistencyEngine getDb check (stop 15s crash loop)"
+  "notes": "Wide 2-col Update Wizard with per-step/total progress & Check Update feedback"
 }

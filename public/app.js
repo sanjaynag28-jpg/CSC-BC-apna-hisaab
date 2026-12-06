@@ -28918,12 +28918,33 @@ async function refreshAppVersionBadge(showGlow) {
     async function checkLiveUpdate(isUserClick = false) {
         if (updateCheckInProgress) return;
         updateCheckInProgress = true;
+        const topBtn = document.getElementById('topbarUpdateCheckBtn');
+        const oldBtnHtml = topBtn ? topBtn.innerHTML : '';
+        if (isUserClick && topBtn) {
+            topBtn.style.pointerEvents = 'none';
+            topBtn.style.opacity = '0.85';
+            topBtn.innerHTML = '<span style="display:inline-block;animation:spin 0.9s linear infinite;">⟳</span> <span>जांच हो रही है...</span>';
+            if (typeof showToast === 'function') {
+                showToast('GitHub se latest update check kiya ja raha hai...', 'info', 'Check Update');
+            }
+        }
         try {
             const res = await fetch('/api/system/check-update?t=' + Date.now(), { cache: 'no-store' });
-            if (!res.ok) return;
+            if (!res.ok) {
+                if (isUserClick && typeof showToast === 'function') {
+                    showToast('Update check nahi ho saka (HTTP ' + res.status + ')', 'warning', 'Update Check');
+                }
+                if (isUserClick && topBtn) {
+                    topBtn.innerHTML = oldBtnHtml;
+                    topBtn.style.pointerEvents = '';
+                    topBtn.style.opacity = '';
+                }
+                return;
+            }
             const data = await res.json();
             if (data && data.hasUpdate) {
                 currentTargetUpdateInfo = data;
+                if (isUserClick) window.__cmLastUpdateSignature = '';
                 // Repainting the same update banner every 10 minutes caused a
                 // visible flicker — only render when the update really changed.
                 const updateSignature = `${data.latestVersion || ''}|${data.currentVersion || ''}|${data.releasedAt || ''}|${data.critical ? 1 : 0}`;
@@ -28933,6 +28954,14 @@ async function refreshAppVersionBadge(showGlow) {
                     renderUpdateBanner(data);
                     renderDashboardUpdateBanner(data);
                     updateSettingsSystemTab(data);
+                }
+                if (isUserClick && topBtn) {
+                    topBtn.innerHTML = `<span>🚀</span> <span>Update v${escapeHtml(data.latestVersion || '')}</span>`;
+                    topBtn.style.pointerEvents = '';
+                    topBtn.style.opacity = '';
+                }
+                if (isUserClick && typeof showToast === 'function') {
+                    showToast(`Naya update v${escapeHtml(data.latestVersion || '')} available hai!`, 'success', 'Update Available');
                 }
 
                 // Zero-touch: Auto-apply critical updates only when user is not mid-form/modal
@@ -28963,11 +28992,22 @@ async function refreshAppVersionBadge(showGlow) {
                 const badge = document.getElementById('badge-update-alert');
                 if (badge) badge.style.display = 'none';
 
+                if (isUserClick && topBtn) {
+                    topBtn.innerHTML = '<span>✅</span> <span>Up to Date</span>';
+                    topBtn.style.pointerEvents = '';
+                    topBtn.style.opacity = '';
+                    setTimeout(() => { if (topBtn && oldBtnHtml) topBtn.innerHTML = oldBtnHtml; }, 3500);
+                }
                 if (isUserClick && typeof showToast === 'function') {
                     showToast(`Aapka app sabse latest version (v${data.currentVersion || '1.0.59'}) par hai! Koi naya update nahi hai.`, 'success', 'App Up to Date');
                 }
             }
         } catch (e) {
+            if (isUserClick && topBtn) {
+                topBtn.innerHTML = oldBtnHtml;
+                topBtn.style.pointerEvents = '';
+                topBtn.style.opacity = '';
+            }
             if (isUserClick && typeof showToast === 'function') {
                 showToast('Update check nahi ho saka: ' + e.message, 'warning', 'Update Check');
             }
@@ -29198,7 +29238,7 @@ async function refreshAppVersionBadge(showGlow) {
         if (!modal) {
             modal = document.createElement('div');
             modal.id = 'cmbcUpdateWizardModal';
-            modal.style.cssText = 'position: fixed; inset: 0; background: rgba(8, 12, 22, 0.94); backdrop-filter: blur(14px); z-index: 9999999; display: flex; align-items: center; justify-content: center; padding: 16px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; animation: wizardFadeIn 0.3s ease-out;';
+            modal.style.cssText = 'position: fixed; inset: 0; background: rgba(8, 12, 22, 0.94); backdrop-filter: blur(14px); z-index: 9999999; display: flex; align-items: center; justify-content: center; padding: 14px; font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif; animation: wizardFadeIn 0.3s ease-out;';
             document.body.appendChild(modal);
         }
 
@@ -29209,129 +29249,153 @@ async function refreshAppVersionBadge(showGlow) {
             <style>
                 @keyframes wizardFadeIn { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }
                 @keyframes pulseDot { 0% { opacity: 0.4; transform: scale(0.9); } 50% { opacity: 1; transform: scale(1.1); } 100% { opacity: 0.4; transform: scale(0.9); } }
-                @keyframes barGlow { 0% { box-shadow: 0 0 10px rgba(59,130,246,0.5); } 100% { box-shadow: 0 0 25px rgba(16,185,129,0.8); } }
-                .w-step-item { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); transition: all 0.3s ease; }
-                .w-step-active { background: rgba(37,99,235,0.14) !important; border-color: rgba(59,130,246,0.5) !important; box-shadow: 0 4px 15px rgba(37,99,235,0.2); }
-                .w-step-done { background: rgba(16,185,129,0.08) !important; border-color: rgba(16,185,129,0.4) !important; }
-                .w-icon-circle { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 800; flex-shrink: 0; }
+                @keyframes barGlow { 0% { box-shadow: 0 0 8px rgba(59,130,246,0.4); } 100% { box-shadow: 0 0 18px rgba(16,185,129,0.7); } }
+                .w-steps-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+                @media (max-width: 720px) { .w-steps-grid { grid-template-columns: 1fr; } }
+                .w-step-item { display: flex; flex-direction: column; gap: 6px; padding: 9px 12px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); transition: all 0.25s ease; min-width: 0; }
+                .w-step-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+                .w-step-active { background: rgba(37,99,235,0.14) !important; border-color: rgba(59,130,246,0.55) !important; box-shadow: 0 4px 12px rgba(37,99,235,0.18); }
+                .w-step-done { background: rgba(16,185,129,0.09) !important; border-color: rgba(16,185,129,0.4) !important; }
+                .w-icon-circle { width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; flex-shrink: 0; }
                 .w-icon-pending { background: #1e293b; color: #64748b; border: 1.5px solid #334155; }
-                .w-icon-active { background: #2563eb; color: #ffffff; border: 1.5px solid #60a5fa; box-shadow: 0 0 12px rgba(37,99,235,0.8); }
+                .w-icon-active { background: #2563eb; color: #ffffff; border: 1.5px solid #60a5fa; box-shadow: 0 0 10px rgba(37,99,235,0.8); }
                 .w-icon-done { background: #10b981; color: #ffffff; border: 1.5px solid #34d399; }
+                .w-step-track { width: 100%; height: 5px; background: #0f172a; border-radius: 999px; overflow: hidden; }
+                .w-step-fill { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, #3b82f6, #06b6d4); transition: width 0.3s ease; }
+                .w-step-done .w-step-fill { background: #10b981; }
             </style>
-            <div style="background: linear-gradient(160deg, #0f172a 0%, #1e293b 100%); width: 100%; max-width: 680px; border-radius: 20px; border: 1.5px solid rgba(96,165,250,0.3); box-shadow: 0 25px 70px rgba(0,0,0,0.8), 0 0 35px rgba(37,99,235,0.25); overflow: hidden; color: #ffffff; display: flex; flex-direction: column;">
+            <div style="background: linear-gradient(160deg, #0f172a 0%, #1e293b 100%); width: 100%; max-width: 960px; max-height: 92vh; border-radius: 18px; border: 1.5px solid rgba(96,165,250,0.3); box-shadow: 0 25px 70px rgba(0,0,0,0.8), 0 0 35px rgba(37,99,235,0.25); overflow: hidden; color: #ffffff; display: flex; flex-direction: column;">
                 
                 <!-- Wizard Header -->
-                <div style="padding: 20px 28px; background: rgba(255,255,255,0.02); border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: space-between;">
-                    <div style="display: flex; align-items: center; gap: 14px;">
-                        <div style="font-size: 32px; background: rgba(37,99,235,0.25); width: 48px; height: 48px; border-radius: 12px; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(59,130,246,0.4);">🚀</div>
+                <div style="padding: 12px 22px; background: rgba(255,255,255,0.02); border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;">
+                    <div style="display: flex; align-items: center; gap: 12px;">
+                        <div style="font-size: 24px; background: rgba(37,99,235,0.25); width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(59,130,246,0.4);">🚀</div>
                         <div>
-                            <div style="font-size: 17px; font-weight: 800; color: #f8fafc; letter-spacing: -0.2px;">
+                            <div style="font-size: 15px; font-weight: 800; color: #f8fafc; letter-spacing: -0.2px;">
                                 CSC & BC Apna Hisaab — System Update Wizard
                             </div>
-                            <div style="font-size: 12px; color: #94a3b8; margin-top: 2px;">
+                            <div style="font-size: 11.5px; color: #94a3b8; margin-top: 1px;">
                                 1-क्लिक स्वचालित सुरक्षित सिस्टम अपग्रेड प्रक्रिया
                             </div>
                         </div>
                     </div>
-                    <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px;">
-                        <div style="background: rgba(37,99,235,0.2); border: 1px solid #3b82f6; color: #93c5fd; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <div style="background: rgba(37,99,235,0.2); border: 1px solid #3b82f6; color: #93c5fd; padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700;">
                             v${safeCur} ➔ v${safeTarget}
                         </div>
-                        <div style="display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: #34d399;">
+                        <div style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: #34d399; font-weight: 700;">
                             <span style="display: inline-block; width: 7px; height: 7px; background: #34d399; border-radius: 50%; animation: pulseDot 1.5s infinite;"></span>
-                            लाइव ऑटो-अपडेटर
+                            लाइव
                         </div>
                     </div>
                 </div>
 
                 <!-- Wizard Body -->
-                <div id="wizardMainBody" style="padding: 24px 28px; display: flex; flex-direction: column; gap: 20px;">
+                <div id="wizardMainBody" style="padding: 14px 20px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto;">
                     
-                    <!-- Progress Section with Giant Percentage -->
-                    <div style="background: rgba(0,0,0,0.3); padding: 18px 22px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.06);">
-                        <div style="display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px;">
-                            <div id="wizardActiveStatusText" style="font-size: 14px; font-weight: 700; color: #60a5fa;">
+                    <!-- 1. TOP: Total Overall Progress Section -->
+                    <div style="background: rgba(0,0,0,0.3); padding: 12px 16px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.06);">
+                        <div style="display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 6px; gap: 12px;">
+                            <div id="wizardActiveStatusText" style="font-size: 13px; font-weight: 700; color: #60a5fa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                                 GitHub कनेक्शन व सुरक्षा जांच शुरू हो रही है...
                             </div>
-                            <div style="font-size: 28px; font-weight: 900; color: #38bdf8; font-variant-numeric: tabular-nums;">
-                                <span id="wizardPercentNumber">5</span>%
+                            <div style="font-size: 22px; font-weight: 900; color: #38bdf8; font-variant-numeric: tabular-nums; flex-shrink: 0;">
+                                Total: <span id="wizardPercentNumber">5</span>%
                             </div>
                         </div>
-                        
-                        <!-- Glowing Progress Bar Track -->
-                        <div style="width: 100%; height: 10px; background: #0f172a; border-radius: 999px; overflow: hidden; padding: 2px; box-shadow: inset 0 2px 4px rgba(0,0,0,0.5);">
+                        <div style="width: 100%; height: 9px; background: #0f172a; border-radius: 999px; overflow: hidden; padding: 1.5px; box-shadow: inset 0 2px 4px rgba(0,0,0,0.5);">
                             <div id="wizardProgressBar" style="width: 5%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #2563eb 0%, #06b6d4 50%, #10b981 100%); transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1); animation: barGlow 2s infinite alternate;"></div>
                         </div>
                     </div>
 
-                    <!-- 5-Step Visual Process Checklist -->
-                    <div style="display: flex; flex-direction: column; gap: 8px;" id="wizardStepsList">
-                        <div class="w-step-item w-step-active" id="wStep1">
-                            <div class="w-icon-circle w-icon-active" id="wStepIcon1">1</div>
-                            <div style="flex: 1;">
-                                <div style="font-size: 13px; font-weight: 700; color: #f1f5f9;">स्टेप 1: GitHub कनेक्शन व वर्ज़न मेनिफ़ेस्ट सत्यापन</div>
-                                <div style="font-size: 11px; color: #94a3b8;" id="wStepSub1">रिपॉजिटरी से नया कोड वर्ज़न व रिलीज़ पैकेज सत्यापित किया जा रहा है...</div>
+                    <!-- 2. MIDDLE: 5-Step Process Split into 2 Parts (Left & Right) -->
+                    <div class="w-steps-grid" id="wizardStepsList">
+                        <!-- Left Column: Steps 1, 2, 3 -->
+                        <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0;">
+                            <div class="w-step-item w-step-active" id="wStep1">
+                                <div class="w-step-top">
+                                    <div class="w-icon-circle w-icon-active" id="wStepIcon1">1</div>
+                                    <div style="flex: 1; min-width: 0;">
+                                        <div style="font-size: 12.5px; font-weight: 700; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">स्टेप 1: GitHub कनेक्शन व वर्ज़न सत्यापन</div>
+                                        <div style="font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" id="wStepSub1">नया कोड वर्ज़न व पैकेज सत्यापित हो रहा है...</div>
+                                    </div>
+                                    <div style="font-size: 11px; font-weight: 700; color: #60a5fa; flex-shrink: 0;" id="wStepState1">0%</div>
+                                </div>
+                                <div class="w-step-track"><div class="w-step-fill" id="wStepBar1"></div></div>
                             </div>
-                            <div style="font-size: 11px; font-weight: 700; color: #60a5fa;" id="wStepState1">प्रगति में...</div>
+
+                            <div class="w-step-item" id="wStep2">
+                                <div class="w-step-top">
+                                    <div class="w-icon-circle w-icon-pending" id="wStepIcon2">2</div>
+                                    <div style="flex: 1; min-width: 0;">
+                                        <div style="font-size: 12.5px; font-weight: 700; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">स्टेप 2: डेटा वॉल्ट सुरक्षा जांच</div>
+                                        <div style="font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" id="wStepSub2">डेटाबेस, .env व कस्टमर खाते सुरक्षित लॉक...</div>
+                                    </div>
+                                    <div style="font-size: 11px; font-weight: 700; color: #64748b; flex-shrink: 0;" id="wStepState2">0%</div>
+                                </div>
+                                <div class="w-step-track"><div class="w-step-fill" id="wStepBar2"></div></div>
+                            </div>
+
+                            <div class="w-step-item" id="wStep3">
+                                <div class="w-step-top">
+                                    <div class="w-icon-circle w-icon-pending" id="wStepIcon3">3</div>
+                                    <div style="flex: 1; min-width: 0;">
+                                        <div style="font-size: 12.5px; font-weight: 700; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">स्टेप 3: रिलीज़ पैकेज डाउनलोड व एक्सट्रैक्ट</div>
+                                        <div style="font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" id="wStepSub3">GitHub से v${safeTarget} फ़ाइलें डाउनलोड व एक्सट्रैक्ट...</div>
+                                    </div>
+                                    <div style="font-size: 11px; font-weight: 700; color: #64748b; flex-shrink: 0;" id="wStepState3">0%</div>
+                                </div>
+                                <div class="w-step-track"><div class="w-step-fill" id="wStepBar3"></div></div>
+                            </div>
                         </div>
 
-                        <div class="w-step-item" id="wStep2">
-                            <div class="w-icon-circle w-icon-pending" id="wStepIcon2">2</div>
-                            <div style="flex: 1;">
-                                <div style="font-size: 13px; font-weight: 700; color: #f1f5f9;">स्टेप 2: डेटा वॉल्ट सुरक्षा जांच (Zero Data Loss Guard)</div>
-                                <div style="font-size: 11px; color: #94a3b8;" id="wStepSub2">डेटाबेस, .env और कस्टमर खाते को सुरक्षित वॉल्ट में लॉक किया जा रहा है...</div>
+                        <!-- Right Column: Steps 4, 5 + Safety Card -->
+                        <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0;">
+                            <div class="w-step-item" id="wStep4">
+                                <div class="w-step-top">
+                                    <div class="w-icon-circle w-icon-pending" id="wStepIcon4">4</div>
+                                    <div style="flex: 1; min-width: 0;">
+                                        <div style="font-size: 12.5px; font-weight: 700; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">स्टेप 4: डेटाबेस स्कीमा व इंडेक्स सिंक</div>
+                                        <div style="font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" id="wStepSub4">SQLite टेबल्स, कॉलम्स व इंडेक्स सेल्फ-हीलिंग...</div>
+                                    </div>
+                                    <div style="font-size: 11px; font-weight: 700; color: #64748b; flex-shrink: 0;" id="wStepState4">0%</div>
+                                </div>
+                                <div class="w-step-track"><div class="w-step-fill" id="wStepBar4"></div></div>
                             </div>
-                            <div style="font-size: 11px; font-weight: 700; color: #64748b;" id="wStepState2">प्रतीक्षारत</div>
-                        </div>
 
-                        <div class="w-step-item" id="wStep3">
-                            <div class="w-icon-circle w-icon-pending" id="wStepIcon3">3</div>
-                            <div style="flex: 1;">
-                                <div style="font-size: 13px; font-weight: 700; color: #f1f5f9;">स्टेप 3: नवीनतम रिलीज़ कोड पैकेज डाउनलोड व एक्सट्रैक्शन</div>
-                                <div style="font-size: 11px; color: #94a3b8;" id="wStepSub3">GitHub से v${safeTarget} की नई फ़ाइलें सुरक्षित एक्सट्रैक्ट की जा रही हैं...</div>
+                            <div class="w-step-item" id="wStep5">
+                                <div class="w-step-top">
+                                    <div class="w-icon-circle w-icon-pending" id="wStepIcon5">5</div>
+                                    <div style="flex: 1; min-width: 0;">
+                                        <div style="font-size: 12.5px; font-weight: 700; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">स्टेप 5: बैकग्राउंड इंजन रीस्टार्ट व रीलॉन्च</div>
+                                        <div style="font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" id="wStepSub5">नए वर्ज़न पर रीस्टार्ट करके डैशबोर्ड लोड...</div>
+                                    </div>
+                                    <div style="font-size: 11px; font-weight: 700; color: #64748b; flex-shrink: 0;" id="wStepState5">0%</div>
+                                </div>
+                                <div class="w-step-track"><div class="w-step-fill" id="wStepBar5"></div></div>
                             </div>
-                            <div style="font-size: 11px; font-weight: 700; color: #64748b;" id="wStepState3">प्रतीक्षारत</div>
-                        </div>
 
-                        <div class="w-step-item" id="wStep4">
-                            <div class="w-icon-circle w-icon-pending" id="wStepIcon4">4</div>
-                            <div style="flex: 1;">
-                                <div style="font-size: 13px; font-weight: 700; color: #f1f5f9;">स्टेप 4: डेटाबेस स्कीमा ऑटो-रिपेयर व 115 इंडेक्स सिंक</div>
-                                <div style="font-size: 11px; color: #94a3b8;" id="wStepSub4">SQLite स्कीमा, टेबल्स, कॉलम्स और हाई-स्पीड इंडेक्सेस का सेल्फ-हीलिंग...</div>
+                            <div id="wizardSafetyBanner" style="flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11.5px; color: #93c5fd; background: rgba(37,99,235,0.1); padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(59,130,246,0.25);">
+                                <div style="display: flex; align-items: center; gap: 8px;">
+                                    <span style="font-size: 15px;">🔒</span>
+                                    <span><strong>डेटा सुरक्षा गारंटी:</strong> आपका कोई भी खाता, ग्राहक, बिल या .env डेटा कभी डिलीट नहीं होगा।</span>
+                                </div>
+                                <button id="wizardCloseBtn" onclick="document.getElementById('cmbcUpdateWizardModal')?.remove()" style="display: none; background: #ef4444; color: #fff; border: none; padding: 6px 12px; border-radius: 8px; font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap;">बंद करें</button>
                             </div>
-                            <div style="font-size: 11px; font-weight: 700; color: #64748b;" id="wStepState4">प्रतीक्षारत</div>
-                        </div>
-
-                        <div class="w-step-item" id="wStep5">
-                            <div class="w-icon-circle w-icon-pending" id="wStepIcon5">5</div>
-                            <div style="flex: 1;">
-                                <div style="font-size: 13px; font-weight: 700; color: #f1f5f9;">स्टेप 5: बैकग्राउंड इंजन रीस्टार्ट व सर्विस रीलॉन्च</div>
-                                <div style="font-size: 11px; color: #94a3b8;" id="wStepSub5">एप्लिकेशन इंजन को नए वर्ज़न पर रीस्टार्ट करके नया पेज लोड किया जा रहा है...</div>
-                            </div>
-                            <div style="font-size: 11px; font-weight: 700; color: #64748b;" id="wStepState5">प्रतीक्षारत</div>
                         </div>
                     </div>
 
-                    <!-- Live Terminal Logs Console -->
-                    <div style="background: #090d16; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 12px 16px;">
-                        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 11px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px;">
+                    <!-- 3. BOTTOM: Full-Width Live Terminal Logs Console -->
+                    <div style="background: #090d16; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 10px 14px;">
+                        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; font-size: 11px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px;">
                             <span>💻 लाइव प्रक्रिया टर्मिनल (Live Console Logs)</span>
                             <span style="color: #10b981;">● Online</span>
                         </div>
-                        <div id="wizardTerminalLogs" style="height: 110px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; color: #cbd5e1; line-height: 1.6; display: flex; flex-direction: column; gap: 2px;">
+                        <div id="wizardTerminalLogs" style="height: 88px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; color: #cbd5e1; line-height: 1.5; display: flex; flex-direction: column; gap: 2px;">
                             <div style="color: #64748b;">[${new Date().toLocaleTimeString()}] Wizard session initialized. Ready for update...</div>
                             <div style="color: #60a5fa;">[${new Date().toLocaleTimeString()}] Target release: v${safeTarget} | Local version: v${safeCur}</div>
                             <div style="color: #34d399;">[${new Date().toLocaleTimeString()}] Initiating silent zero-downtime update engine...</div>
                         </div>
-                    </div>
-
-                    <!-- Safety Guarantee Banner -->
-                    <div id="wizardSafetyBanner" style="display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11.5px; color: #93c5fd; background: rgba(37,99,235,0.1); padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(59,130,246,0.2);">
-                        <div style="display: flex; align-items: center; gap: 8px;">
-                            <span style="font-size: 14px;">🔒</span>
-                            <span><strong>डेटा सुरक्षा गारंटी:</strong> आपका कोई भी खाता, ग्राहक, बिल या .env डेटा कभी डिलीट नहीं होगा।</span>
-                        </div>
-                        <button id="wizardCloseBtn" onclick="document.getElementById('cmbcUpdateWizardModal')?.remove()" style="display: none; background: #ef4444; color: #fff; border: none; padding: 6px 14px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;">बंद करें (Close)</button>
                     </div>
 
                 </div>
@@ -29380,65 +29444,70 @@ async function refreshAppVersionBadge(showGlow) {
         barEl.style.width = p + '%';
         if (statusText && txtEl) txtEl.textContent = statusText;
 
-        function setStep(idx, state, sub = null) {
+        function setStep(idx, state, sub = null, stepPct = 0) {
             const row = document.getElementById('wStep' + idx);
             const icon = document.getElementById('wStepIcon' + idx);
             const stateEl = document.getElementById('wStepState' + idx);
             const subEl = document.getElementById('wStepSub' + idx);
+            const fillEl = document.getElementById('wStepBar' + idx);
             if (!row || !icon || !stateEl) return;
 
             if (state === 'done') {
                 row.className = 'w-step-item w-step-done';
                 icon.className = 'w-icon-circle w-icon-done';
                 icon.innerHTML = '✓';
-                stateEl.textContent = 'पूर्ण ✅';
+                stateEl.textContent = '100% ✓';
                 stateEl.style.color = '#34d399';
+                if (fillEl) fillEl.style.width = '100%';
             } else if (state === 'active') {
                 row.className = 'w-step-item w-step-active';
                 icon.className = 'w-icon-circle w-icon-active';
                 icon.innerHTML = idx;
-                stateEl.textContent = 'प्रगति में...';
+                const pctClean = Math.min(99, Math.max(5, Math.round(stepPct)));
+                stateEl.textContent = `${pctClean}%`;
                 stateEl.style.color = '#60a5fa';
+                if (fillEl) fillEl.style.width = `${pctClean}%`;
             } else {
                 row.className = 'w-step-item';
                 icon.className = 'w-icon-circle w-icon-pending';
                 icon.innerHTML = idx;
-                stateEl.textContent = 'प्रतीक्षारत';
+                stateEl.textContent = '0%';
                 stateEl.style.color = '#64748b';
+                if (fillEl) fillEl.style.width = '0%';
             }
             if (sub && subEl) subEl.textContent = sub;
         }
 
         if (p < 25) {
-            setStep(1, 'active');
+            setStep(1, 'active', null, (p / 25) * 100);
             setStep(2, 'pending');
             setStep(3, 'pending');
             setStep(4, 'pending');
             setStep(5, 'pending');
         } else if (p < 48) {
             setStep(1, 'done');
-            setStep(2, 'active');
+            setStep(2, 'active', null, ((p - 25) / 23) * 100);
             setStep(3, 'pending');
             setStep(4, 'pending');
             setStep(5, 'pending');
         } else if (p < 75) {
             setStep(1, 'done');
             setStep(2, 'done');
-            setStep(3, 'active');
+            setStep(3, 'active', null, ((p - 48) / 27) * 100);
             setStep(4, 'pending');
             setStep(5, 'pending');
         } else if (p < 92) {
             setStep(1, 'done');
             setStep(2, 'done');
             setStep(3, 'done');
-            setStep(4, 'active');
+            setStep(4, 'active', null, ((p - 75) / 17) * 100);
             setStep(5, 'pending');
         } else if (p < 100) {
             setStep(1, 'done');
             setStep(2, 'done');
             setStep(3, 'done');
             setStep(4, 'done');
-            setStep(5, 'active');
+            setStep(5, 'active', null, ((p - 92) / 8) * 100);
         } else {
             setStep(1, 'done');
             setStep(2, 'done');
