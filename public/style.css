@@ -18382,7 +18382,7 @@ body.light-theme .inv-view-modal-body {
     box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(226, 232, 240, 0.9) !important;
     margin: 0 auto !important;
     max-width: 860px !important;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif !important;
 }
 
 .inv-paper-header {

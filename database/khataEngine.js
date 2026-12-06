@@ -398,20 +398,22 @@ function getBCFlowLines(ServiceType, QROperation) {
 
 async function syncBCFlowToKhata(tQuery, {
     CustomerID, BCID, ServiceType, QROperation, Amount, EntryDate, BankName, RRN_UTR,
-    GlobalSerialNo = null, SNCode = null, ModuleCode = null
+    GlobalSerialNo = null, SNCode = null, ModuleCode = null, UserID = null
 }) {
     if (!CustomerID || !BCID || parseFloat(Amount) <= 0) return;
 
     let effGlobSN = GlobalSerialNo;
     let effSNCode = SNCode;
     let effModCode = ModuleCode;
-    if (!effGlobSN && BCID) {
+    let effUserId = UserID;
+    if (!effGlobSN || !effUserId) {
         try {
-            const bcRes = await tQuery(`SELECT GlobalSerialNo, SNCode, ModuleCode FROM BCTransactions WHERE BCID = @bcId`, { bcId: parseInt(BCID) });
+            const bcRes = await tQuery(`SELECT UserID, GlobalSerialNo, SNCode, ModuleCode FROM BCTransactions WHERE BCID = @bcId`, { bcId: parseInt(BCID) });
             if (bcRes.recordset.length > 0) {
-                effGlobSN = bcRes.recordset[0].GlobalSerialNo;
-                effSNCode = bcRes.recordset[0].SNCode;
-                effModCode = bcRes.recordset[0].ModuleCode;
+                effGlobSN = effGlobSN || bcRes.recordset[0].GlobalSerialNo;
+                effSNCode = effSNCode || bcRes.recordset[0].SNCode;
+                effModCode = effModCode || bcRes.recordset[0].ModuleCode;
+                effUserId = effUserId || bcRes.recordset[0].UserID;
             }
         } catch (_) { }
     }
@@ -421,9 +423,9 @@ async function syncBCFlowToKhata(tQuery, {
         UPDATE UniversalTxnRegistry
         SET IsActive = 0
         WHERE SourceModule = 'Khata'
-          AND RecordID IN (SELECT KhataID FROM KhataEntries WHERE BCID = @bcId AND EntryType = 'BC-Flow')
-    `, { bcId: parseInt(BCID) });
-    await tQuery(`DELETE FROM KhataEntries WHERE BCID = @bcId AND EntryType = 'BC-Flow'`, { bcId: parseInt(BCID) });
+          AND RecordID IN (SELECT KhataID FROM KhataEntries WHERE BCID = @bcId AND EntryType = 'BC-Flow' AND (@userId IS NULL OR UserID = @userId))
+    `, { bcId: parseInt(BCID), userId: effUserId });
+    await tQuery(`DELETE FROM KhataEntries WHERE BCID = @bcId AND EntryType = 'BC-Flow' AND (@userId IS NULL OR UserID = @userId)`, { bcId: parseInt(BCID), userId: effUserId });
 
     const amt = parseFloat(Amount);
     const date = EntryDate || todayLocal();
@@ -601,7 +603,7 @@ async function autoSettleCustomerDues(tQuery, CustomerID) {
                 )
                 VALUES (
                     @custId, @date, CONVERT(VARCHAR(5), GETDATE(), 108), 'Settlement', @amt, @invId, 'Advance', @desc, @ref, @userId,
-                    @GlobalSerialNo, @SNCode, @ModuleCode, 'Invoice', @invId
+                    @GlobalSerialNo, @SNCode, @ModuleCode, 'Invoices', @invId
                 )
             `, {
                 custId: parseInt(CustomerID), date: today, amt: payNow,

@@ -14,14 +14,27 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { getDb } = require('../database/db');
-const { JWT_SECRET } = require('../middleware/auth');
+const { JWT_SECRET, isLoopback } = require('../middleware/auth');
 const { ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
-const { processMasterExchange, runAgentSyncCycle, getPendingSyncCount, discoverMasterOnLan, discoverMastersOnLan } = require('../utils/lanSync');
+const { processMasterExchange, runAgentSyncCycle, getPendingSyncCount, discoverMasterOnLan, discoverMastersOnLan, readMasterShopProfile, applyMasterShopProfileOnAgent } = require('../utils/lanSync');
 
 function localTsMs(value) {
     if (!value) return 0;
     const t = new Date(String(value).replace(' ', 'T')).getTime();
     return Number.isFinite(t) ? t : 0;
+}
+
+function isPrivateOrLanHost(hostname) {
+    const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+    if (!h) return false;
+    if (h === 'localhost' || h === '::1' || h.endsWith('.local')) return true;
+    if (/^127\./.test(h)) return true;
+    if (/^10\./.test(h)) return true;
+    if (/^192\.168\./.test(h)) return true;
+    const m172 = h.match(/^172\.(\d{1,3})\./);
+    if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+    if (/^(fc|fd|fe80)/i.test(h)) return true;
+    return false;
 }
 
 function normalizeUrl(raw) {
@@ -32,10 +45,18 @@ function normalizeUrl(raw) {
     try {
         const u = new URL(s);
         if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+        if (!isPrivateOrLanHost(u.hostname)) return '';
         return u.origin;
     } catch (_) {
         return '';
     }
+}
+
+function requireSyncAdmin(req, res) {
+    const isAdmin = req.user && req.user.Role === 'SuperAdmin';
+    if (isAdmin || isLoopback(req)) return true;
+    res.status(403).json({ success: false, error: 'Access denied: Sirf SuperAdmin ya local PC se LAN Sync settings badli ja sakti hain.' });
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -109,6 +130,7 @@ router.get('/config', (req, res) => {
 
 // POST /api/sync/config
 router.post('/config', (req, res) => {
+    if (!requireSyncAdmin(req, res)) return;
     try {
         const db = getDb();
         ensureSyncSchema(db);
@@ -159,6 +181,7 @@ router.post('/config', (req, res) => {
 
 // POST /api/sync/setup-agent-login - Auto-create isolated local Agent login linked to Main PC
 router.post('/setup-agent-login', async (req, res) => {
+    if (!requireSyncAdmin(req, res)) return;
     try {
         const db = getDb();
         ensureSyncSchema(db);
@@ -187,10 +210,13 @@ router.post('/setup-agent-login', async (req, res) => {
         }
 
         const hash = await bcrypt.hash(password, 10);
-        const existing = db.prepare('SELECT "UserID" FROM "Users" WHERE LOWER("Username") = ? LIMIT 1').get(username);
+        const existing = db.prepare('SELECT "UserID", "Role" FROM "Users" WHERE LOWER("Username") = ? LIMIT 1').get(username);
         let agentUserId = null;
 
         if (existing) {
+            if (Number(existing.UserID) === 1 || existing.Role === 'SuperAdmin' || existing.Role === 'Staff') {
+                return res.status(403).json({ success: false, error: 'Existing admin/staff account ko Agent ke roop me overwrite nahi kiya ja sakta.' });
+            }
             agentUserId = Number(existing.UserID);
             db.prepare(`
                 UPDATE "Users"
@@ -376,6 +402,7 @@ router.post('/pair', (req, res) => {
 
 // POST /api/sync/auto-connect - Agent enters ONLY 6-digit PIN; auto-detects Master on Wi-Fi & creates Agent Login
 router.post('/auto-connect', async (req, res) => {
+    if (!requireSyncAdmin(req, res)) return;
     try {
         const db = getDb();
         ensureSyncSchema(db);
@@ -492,13 +519,16 @@ router.post('/verify-agent', async (req, res) => {
         clearPinFailures(req);
 
         const cleanCode = String(u.Username || 'AG1').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 12) || 'AG1';
+        const masterUserId = Number(cfg.syncUserId || u.ParentUserID || 1);
+        const shopProfile = readMasterShopProfile(db, masterUserId);
         res.json({
             success: true,
             user: {
                 username: u.Username,
-                shopName: u.ShopName || 'Main Shop',
+                shopName: (shopProfile && shopProfile.shopName) || u.ShopName || 'Main Shop',
                 ownerName: u.OwnerName || u.Username,
-                agentCode: cleanCode
+                agentCode: cleanCode,
+                shopProfile
             }
         });
     } catch (err) {
@@ -508,6 +538,7 @@ router.post('/verify-agent', async (req, res) => {
 
 // POST /api/sync/agent-login - Authenticate Agent against Master (or offline cache) & return isolated local JWT
 router.post('/agent-login', async (req, res) => {
+    if (!requireSyncAdmin(req, res)) return;
     try {
         const db = getDb();
         ensureSyncSchema(db);
@@ -558,7 +589,7 @@ router.post('/agent-login', async (req, res) => {
 
         if (masterReachable && verifiedProfile) {
             const hash = await bcrypt.hash(password, 10);
-            if (agentUserRow && Number(agentUserRow.UserID) !== 1) {
+            if (agentUserRow && Number(agentUserRow.UserID) !== 1 && agentUserRow.Role !== 'SuperAdmin' && agentUserRow.Role !== 'Staff') {
                 db.prepare(`
                     UPDATE "Users"
                     SET "PasswordHash" = ?, "ShopName" = ?, "OwnerName" = ?, "Role" = 'User', "ParentUserID" = NULL, "IsActive" = 1, "UpdatedAt" = datetime('now', 'localtime')
@@ -576,6 +607,10 @@ router.post('/agent-login', async (req, res) => {
                 return res.status(400).json({ success: false, error: 'Main PC ka username local admin se alag rakhein (jaise ag1 / shop2).' });
             }
 
+            if (verifiedProfile.shopProfile) {
+                applyMasterShopProfileOnAgent(db, agentUserRow.UserID, verifiedProfile.shopProfile);
+                agentUserRow = db.prepare('SELECT * FROM "Users" WHERE "UserID" = ?').get(agentUserRow.UserID);
+            }
             db.prepare(`
                 UPDATE "LanSyncConfig"
                 SET "SyncEnabled" = 1, "SyncRole" = 'AGENT', "AgentCode" = ?, "MasterUrl" = ?, "SyncKey" = ?, "SyncUserId" = ?,
@@ -591,6 +626,10 @@ router.post('/agent-login', async (req, res) => {
             const okLocal = await bcrypt.compare(password, agentUserRow.PasswordHash || '');
             if (!okLocal) {
                 return res.status(401).json({ success: false, error: 'Galat Agent Password.' });
+            }
+            if (verifiedProfile.shopProfile) {
+                applyMasterShopProfileOnAgent(db, agentUserRow.UserID, verifiedProfile.shopProfile);
+                agentUserRow = db.prepare('SELECT * FROM "Users" WHERE "UserID" = ?').get(agentUserRow.UserID);
             }
             db.prepare(`
                 UPDATE "LanSyncConfig"
@@ -630,6 +669,7 @@ router.post('/agent-login', async (req, res) => {
 
 // POST /api/sync/switch-own-pc - Switch back to Own PC Server (Standalone local data)
 router.post('/switch-own-pc', (req, res) => {
+    if (!requireSyncAdmin(req, res)) return;
     try {
         const db = getDb();
         ensureSyncSchema(db);

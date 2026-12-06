@@ -35,7 +35,10 @@ router.post('/login', async (req, res) => {
             return res.status(403).json({ success: false, error: 'Aapka shop account disabled/inactive hai. Super Admin (Sanjay Nag) se contact karein.' });
         }
 
-        const cleanPass = String(password || '').trim();
+        if (typeof password !== 'string' || !password) {
+            return res.status(400).json({ success: false, error: 'Password text format me hona chahiye.' });
+        }
+        const cleanPass = password.trim();
         let match = bcrypt.compareSync(password, user.PasswordHash) ||
                     bcrypt.compareSync(cleanPass, user.PasswordHash);
 
@@ -229,7 +232,7 @@ router.post('/change-password', async (req, res) => {
 
         const actorId = Number(req.user.ActualUserID || req.user.UserID);
         const { currentPassword, newPassword } = req.body || {};
-        if (!currentPassword || !newPassword) {
+        if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
             return res.status(400).json({ success: false, error: 'Current aur new password dono zaroori hain.' });
         }
 

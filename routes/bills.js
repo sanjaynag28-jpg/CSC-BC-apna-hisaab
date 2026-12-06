@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { query, withTransaction } = require('../database/db');
 const { logAudit } = require('../utils/auditLogger');
-const { parseId, parseOptionalId, todayLocal, isValidDateOnly, parseMoney } = require('../utils/helpers');
+const { parseId, parseOptionalId, todayLocal, isValidDateOnly, parseMoney, assertOwnedAccount, assertOwnedEntity } = require('../utils/helpers');
 const { registerGlobalTransaction, deactivateGlobalTransaction } = require('../database/globalTxnRegistry');
 
 // GET all bills
@@ -83,8 +83,25 @@ router.post('/', async (req, res) => {
             return res.status(400).json({ success: false, error: 'Due date galat hai' });
         }
 
+        const partyId = parseOptionalId(PartyID);
+        const accountId = parseOptionalId(AccountID);
+        const categoryId = parseOptionalId(CategoryID);
+
         let newBill = null;
         await withTransaction(async (tQuery) => {
+            if (partyId) await assertOwnedEntity(tQuery, 'Parties', 'PartyID', partyId, userId, 'Party');
+            if (accountId) await assertOwnedAccount(tQuery, accountId, userId, 'Account');
+            if (categoryId) {
+                const catCheck = await tQuery(`
+                    SELECT CategoryID FROM Categories
+                    WHERE CategoryID = @categoryId AND (UserID = @userId OR UserID IS NULL) AND IsActive = 1
+                `, { categoryId, userId });
+                if (catCheck.recordset.length === 0) {
+                    const err = new Error('Selected Category aapke account me nahi mila');
+                    err.status = 403;
+                    throw err;
+                }
+            }
             const result = await tQuery(`
                 INSERT INTO Bills (UserID, BillName, BillType, Amount, DueDate, PartyID, AccountID, CategoryID, Notes, IsRecurring, Frequency)
                 OUTPUT INSERTED.*
@@ -92,8 +109,8 @@ router.post('/', async (req, res) => {
             `, {
                 userId,
                 name: String(BillName).trim(), type: BillType || 'Other', amount: amount,
-                dueDate: DueDate, partyId: parseOptionalId(PartyID), accountId: parseOptionalId(AccountID),
-                categoryId: parseOptionalId(CategoryID), notes: Notes || null,
+                dueDate: DueDate, partyId, accountId,
+                categoryId, notes: Notes || null,
                 isRecurring: IsRecurring ? 1 : 0, frequency: Frequency || null
             });
             newBill = result.recordset[0];
@@ -129,7 +146,7 @@ router.post('/', async (req, res) => {
         res.json({ success: true, data: newBill });
     } catch (err) {
         console.error('Bill create error:', err);
-        res.status(500).json({ success: false, error: 'Bill save nahi ho paya' });
+        res.status(err.status || 500).json({ success: false, error: err.status ? err.message : 'Bill save nahi ho paya' });
     }
 });
 

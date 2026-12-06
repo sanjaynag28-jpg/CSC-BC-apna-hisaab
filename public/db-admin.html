@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Database Studio - Cash Management BC</title>
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
         :root {
@@ -26,7 +26,7 @@
 
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
             background-color: var(--bg-body);
             color: var(--text-main);
             min-height: 100vh;
@@ -358,7 +358,7 @@
             </div>
             <div class="status-badge" id="dbStatusBadge">
                 <span class="dot"></span>
-                <span id="dbStatusText">SQL Server Online</span>
+                <span id="dbStatusText">SQLite Online</span>
             </div>
         </div>
         <div class="header-actions">
@@ -425,7 +425,7 @@
             <!-- Tab 3: SQL Runner -->
             <div class="tab-content" id="tabSql">
                 <div class="sql-editor-container">
-                    <textarea id="sqlQueryInput" class="sql-textarea" placeholder="SELECT TOP 50 * FROM Customers WHERE IsActive = 1;"></textarea>
+                    <textarea id="sqlQueryInput" class="sql-textarea" placeholder="SELECT * FROM Customers WHERE IsActive = 1 LIMIT 50;"></textarea>
                     <div style="display: flex; align-items: center; justify-content: space-between;">
                         <div style="font-size: 12px; color: var(--text-muted);">
                             <i class="fa-solid fa-shield-halved"></i> Read-only mode: Only SELECT statements are permitted.
@@ -509,7 +509,7 @@
             renderTablesList(allTables);
             loadTableData(tableName, 1);
             loadTableSchema(tableName);
-            document.getElementById('sqlQueryInput').value = `SELECT TOP 50 * FROM [${tableName}];`;
+            document.getElementById('sqlQueryInput').value = `SELECT * FROM [${tableName}] LIMIT 50;`;
         }
 
         async function loadTableData(tableName, page = 1) {
@@ -533,6 +533,7 @@
                 if (data.length === 0) {
                     grid.innerHTML = `<div style="padding: 40px; text-align: center; color: var(--text-muted);">No records found in ${escapeHtml(tableName)}.</div>`;
                     document.getElementById('paginationInfo').innerText = `Total 0 records`;
+                    document.getElementById('paginationControls').innerHTML = '';
                     return;
                 }
 

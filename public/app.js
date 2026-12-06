@@ -75,7 +75,7 @@ window.onDashboardFullyLoaded = function () {
         const keysToRemove = [];
         for (let i = 0; i < localStorage.length; i++) {
             const key = localStorage.key(i);
-            if (key && (key.startsWith('cm_cache_') || key.startsWith('offline_sync_') || key.startsWith('cm_pending_'))) {
+            if (key && (key.startsWith('cm_cache_') || key.startsWith('offline_sync_') || (key.startsWith('cm_pending_') && key !== 'cm_pending_grabber'))) {
                 keysToRemove.push(key);
             }
         }
@@ -8726,10 +8726,11 @@ function openSlipFromData(encodedJson, isPrint, bcId) {
         }
 
         const phoneRow = document.getElementById('slipPhoneRow');
-        if (trans.CustomerPhone) {
+        const effectivePhone = trans.LinkedCustomerPhone || trans.CustomerPhone;
+        if (effectivePhone) {
             phoneRow.style.setProperty('display', 'flex', 'important');
             phoneRow.classList.remove('is-hidden');
-            document.getElementById('slipPhone').innerHTML = `<span>${escapeHtml(trans.CustomerPhone)}</span> <button type="button" class="btn-copy-mini" tabindex="-1" data-copy-phone="${escapeHtml(trans.CustomerPhone)}" title="Mobile number copy karein"><i data-lucide="copy" width="11" height="11"></i></button>`;
+            document.getElementById('slipPhone').innerHTML = `<span>${escapeHtml(effectivePhone)}</span> <button type="button" class="btn-copy-mini" tabindex="-1" data-copy-phone="${escapeHtml(effectivePhone)}" title="Mobile number copy karein"><i data-lucide="copy" width="11" height="11"></i></button>`;
         } else {
             phoneRow.style.setProperty('display', 'none', 'important');
             phoneRow.classList.add('is-hidden');
@@ -10270,7 +10271,7 @@ function shareReceiptWhatsApp() {
         : '';
 
     const snLine = (t.SNCode || t.GlobalSerialNo) ? `*Universal SN:* ${t.SNCode || ('SN-' + t.GlobalSerialNo)}\n` : '';
-    const text = `*${sName}*\n*DIGITAL BANKING & GRAHAK SEVA*\n===============================\n${snLine}*Date:* ${dateStr} ${timeStr}\n*Receipt No:* BC-${t.BCID || '0001'}\n*Service:* ${t.ServiceType}\n*Portal:* ${(() => { const p = (t.PortalName && String(t.PortalName).trim()) || t.PortalNameDisplay || (t.Notes ? String(t.Notes).split('|')[0].trim() : ''); return /Lite|Technology|Unified/i.test(p) ? 'Digipay Lite' : (/Digipay/i.test(p) ? 'Digipay' : 'Manual / Dashboard'); })()}\n*Customer:* ${t.CustomerName}\n${t.CustomerPhone ? `*Mobile:* ${t.CustomerPhone}\n` : ''}${t.BankName ? `*Bank:* ${t.BankName}\n` : ''}${aLine}${t.AccountNumber ? `*A/c:* ${t.AccountNumber}\n` : ''}*Amount:* ₹${Number(t.Amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n${balLine}*RRN/UTR:* ${t.RRN_UTR || '-'}\n*Status:* SUCCESSFUL\n${sPhone}===============================\n${currentShopSettings.ShopFooterMsg || 'Thank you for visiting! Phir padhaarein.'}`;
+    const text = `*${sName}*\n*DIGITAL BANKING & GRAHAK SEVA*\n===============================\n${snLine}*Date:* ${dateStr} ${timeStr}\n*Receipt No:* BC-${t.BCID || '0001'}\n*Service:* ${t.ServiceType}\n*Portal:* ${(() => { const p = (t.PortalName && String(t.PortalName).trim()) || t.PortalNameDisplay || (t.Notes ? String(t.Notes).split('|')[0].trim() : ''); return /Lite|Technology|Unified/i.test(p) ? 'Digipay Lite' : (/Digipay/i.test(p) ? 'Digipay' : 'Manual / Dashboard'); })()}\n*Customer:* ${t.CustomerName}\n${(t.LinkedCustomerPhone || t.CustomerPhone) ? `*Mobile:* ${t.LinkedCustomerPhone || t.CustomerPhone}\n` : ''}${t.BankName ? `*Bank:* ${t.BankName}\n` : ''}${aLine}${t.AccountNumber ? `*A/c:* ${t.AccountNumber}\n` : ''}*Amount:* ₹${Number(t.Amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n${balLine}*RRN/UTR:* ${t.RRN_UTR || '-'}\n*Status:* SUCCESSFUL\n${sPhone}===============================\n${currentShopSettings.ShopFooterMsg || 'Thank you for visiting! Phir padhaarein.'}`;
 
     const phone = t.CustomerPhone ? '91' + t.CustomerPhone.replace(/\D/g, '') : '';
     const url = phone.length >= 12

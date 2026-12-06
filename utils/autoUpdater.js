@@ -1209,12 +1209,7 @@ function installDependenciesIfNeeded(force = false) {
         tryRunNpm();
     } catch (firstErr) {
         logUpdate(`Primary npm install failed (${firstErr.message}); trying npmmirror fallback...`);
-        try {
-            tryRunNpm(['--registry=https://registry.npmmirror.com']);
-        } catch (mirrorErr) {
-            logUpdate(`Mirror npm install failed (${mirrorErr.message}); trying SSL bypass fallback...`);
-            tryRunNpm(['--registry=https://registry.npmmirror.com', '--strict-ssl=false']);
-        }
+        tryRunNpm(['--registry=https://registry.npmmirror.com']);
     }
 
     const stillMissing = findMissingDependencies(packageJson.dependencies);

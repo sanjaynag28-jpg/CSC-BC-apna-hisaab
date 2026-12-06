@@ -446,7 +446,10 @@ router.post('/entry', async (req, res) => {
 // DELETE Khata entry
 router.delete('/entry/:id', async (req, res) => {
     try {
-        const entryId = parseInt(req.params.id);
+        const entryId = parseInt(req.params.id, 10);
+        if (!Number.isInteger(entryId) || entryId <= 0) {
+            return res.status(400).json({ success: false, error: 'Invalid Khata entry ID' });
+        }
         const userId = req.user.UserID;
 
         await withTransaction(async (tQuery) => {
@@ -458,7 +461,7 @@ router.delete('/entry/:id', async (req, res) => {
             `, { id: entryId, userId });
 
             if (check.recordset.length === 0) {
-                throw new Error('Khata entry nahi mili');
+                throw Object.assign(new Error('Khata entry nahi mili'), { status: 404 });
             }
 
             const oldEntry = check.recordset[0];

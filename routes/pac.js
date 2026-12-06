@@ -244,10 +244,13 @@ router.delete('/old-used', async (req, res) => {
 router.put('/:id', async (req, res) => {
     try {
         const userId = req.user.UserID;
-        const id = parseInt(req.params.id);
+        const id = parseInt(req.params.id, 10);
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({ success: false, error: 'Invalid PAC ID' });
+        }
         const { status, notes, usedForCustomerName, usedForSID } = req.body;
 
-        await query(`
+        const updRes = await query(`
             UPDATE PACEntries
             SET Status = ISNULL(@status, Status),
                 Notes = ISNULL(@notes, Notes),
@@ -265,6 +268,9 @@ router.put('/:id', async (req, res) => {
             usedForSID: usedForSID || null
         });
 
+        if (!updRes.rowsAffected?.[0]) {
+            return res.status(404).json({ success: false, error: 'PAC code nahi mila' });
+        }
         res.json({ success: true, message: 'PAC code update ho gaya' });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -277,14 +283,20 @@ router.put('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
     try {
         const userId = req.user.UserID;
-        const id = parseInt(req.params.id);
+        const id = parseInt(req.params.id, 10);
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({ success: false, error: 'Invalid PAC ID' });
+        }
 
-        await query(`
+        const delRes = await query(`
             UPDATE PACEntries
             SET IsDeleted = 1, UpdatedAt = GETDATE()
-            WHERE PACID = @id AND UserID = @userId
+            WHERE PACID = @id AND UserID = @userId AND IsDeleted = 0
         `, { id, userId });
 
+        if (!delRes.rowsAffected?.[0]) {
+            return res.status(404).json({ success: false, error: 'PAC code nahi mila' });
+        }
         res.json({ success: true, message: 'PAC code hata diya gaya' });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });

@@ -780,8 +780,8 @@ CREATE INDEX IF NOT EXISTS "idx_Customers_IX_Customers_Phone" ON "Customers" ("P
 CREATE INDEX IF NOT EXISTS "idx_Customers_IX_Customers_UserID" ON "Customers" ("UserID");
 CREATE INDEX IF NOT EXISTS "idx_Documents_IX_Documents_Customer_Entity" ON "Documents" ("CustomerID", "EntityType", "EntityID");
 CREATE INDEX IF NOT EXISTS "idx_Documents_IX_Documents_UserID" ON "Documents" ("UserID");
-CREATE UNIQUE INDEX IF NOT EXISTS "idx_FieldDefinitions_UX_FieldDefinitions_Module_FieldKey" ON "FieldDefinitions" ("ModuleCode", "FieldKey");
-CREATE UNIQUE INDEX IF NOT EXISTS "idx_FieldDefinitions_UX_FieldDefinitions_Service_FieldKey" ON "FieldDefinitions" ("ServiceID", "FieldKey");
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_FieldDefinitions_UX_FieldDefinitions_Module_FieldKey" ON "FieldDefinitions" ("ModuleCode", "FieldKey") WHERE "ServiceID" IS NULL AND "ModuleCode" IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_FieldDefinitions_UX_FieldDefinitions_Service_FieldKey" ON "FieldDefinitions" ("ServiceID", "FieldKey") WHERE "ServiceID" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_InvoiceItems_IX_InvoiceItems_InvoiceID" ON "InvoiceItems" ("InvoiceID");
 CREATE INDEX IF NOT EXISTS "idx_Invoices_IX_Invoices_AccountID" ON "Invoices" ("AccountID");
 CREATE INDEX IF NOT EXISTS "idx_Invoices_IX_Invoices_Customer" ON "Invoices" ("CustomerID", "InvoiceDate");

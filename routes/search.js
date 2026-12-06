@@ -97,7 +97,9 @@ router.get(['/', '/universal'], async (req, res) => {
 
             // B. BC Transactions (Search by Txn ID, Customer, Mobile, Service, RRN/UTR, Bank, Account, Aadhaar, SNCode, ModuleCode)
             shouldRun('bc') ? query(`
-                SELECT TOP (${topN}) b.BCID, b.GlobalSerialNo, b.SNCode, b.ModuleCode, b.ServiceType, b.CustomerName, b.CustomerPhone, 
+                SELECT TOP (${topN}) b.BCID, b.GlobalSerialNo, b.SNCode, b.ModuleCode, b.ServiceType,
+                               COALESCE(NULLIF(LTRIM(RTRIM(c.CustomerName)), ''), b.CustomerName) as CustomerName,
+                               COALESCE(NULLIF(LTRIM(RTRIM(c.Phone)), ''), b.CustomerPhone) as CustomerPhone,
                                b.CustomerAadhaarLast4, b.Amount, b.Status, b.TransDate, 
                                b.TransTime, b.CreatedAt, b.RRN_UTR, b.BankName, b.AccountNumber, b.CustomerID,
                                c.AadhaarNumber as LinkedCustomerAadhaar
@@ -110,7 +112,9 @@ router.get(['/', '/universal'], async (req, res) => {
                     b.SNCode LIKE @q OR
                     b.ModuleCode LIKE @q OR
                     b.CustomerName LIKE @q OR 
+                    c.CustomerName LIKE @q OR
                     b.CustomerPhone LIKE @q OR 
+                    c.Phone LIKE @q OR
                     b.CustomerAadhaarLast4 LIKE @q OR
                     (@cleanDigits <> '' AND LEN(@cleanDigits) >= 3 AND (
                         REPLACE(REPLACE(ISNULL(b.CustomerAadhaarLast4, ''), ' ', ''), '-', '') LIKE @digitPattern OR
@@ -194,7 +198,10 @@ router.get(['/', '/universal'], async (req, res) => {
 
             // F. CSC Applications (Search by Customer, Token/Ack, Service, Certificate No, Aadhaar, SNCode, ModuleCode)
             shouldRun('csc') ? query(`
-                SELECT TOP (${topN}) a.AppID, a.GlobalSerialNo, a.SNCode, a.ModuleCode, a.CustomerID, a.CustomerName, a.CustomerPhone, a.CustomerAadhaar,
+                SELECT TOP (${topN}) a.AppID, a.GlobalSerialNo, a.SNCode, a.ModuleCode, a.CustomerID,
+                               COALESCE(NULLIF(LTRIM(RTRIM(c.CustomerName)), ''), a.CustomerName) as CustomerName,
+                               COALESCE(NULLIF(LTRIM(RTRIM(c.Phone)), ''), a.CustomerPhone) as CustomerPhone,
+                               COALESCE(NULLIF(LTRIM(RTRIM(c.AadhaarNumber)), ''), a.CustomerAadhaar) as CustomerAadhaar,
                                a.ServiceType, a.AckNumber, a.PortalName,
                                a.ApplyDate, a.CreatedAt, a.TotalFee, a.PaidAmount, a.DueAmount, a.Status, a.CertificateDocNo
                 FROM CSCApplications a
@@ -206,7 +213,9 @@ router.get(['/', '/universal'], async (req, res) => {
                     a.SNCode LIKE @q OR
                     a.ModuleCode LIKE @q OR
                     a.CustomerName LIKE @q OR 
+                    c.CustomerName LIKE @q OR
                     a.CustomerPhone LIKE @q OR 
+                    c.Phone LIKE @q OR
                     a.CustomerAadhaar LIKE @q OR 
                     (@cleanDigits <> '' AND LEN(@cleanDigits) >= 3 AND (
                         REPLACE(REPLACE(ISNULL(a.CustomerAadhaar, ''), ' ', ''), '-', '') LIKE @digitPattern OR

@@ -67,7 +67,10 @@ async function runBackup() {
                 if (String(integrity).toLowerCase() !== 'ok') throw new Error('quick_check=' + integrity);
                 console.log('✅ Backup verify ho gaya (PRAGMA quick_check = ok).');
             } catch (vErr) {
-                console.warn('⚠️ Backup verify notice:', vErr.message);
+                console.error('❌ Backup integrity verification failed:', vErr.message);
+                try { if (fs.existsSync(backupPath)) fs.unlinkSync(backupPath); } catch (_) { }
+                await closePool();
+                process.exit(1);
             }
             const removed = await purgeOldBackups(localBackupDir);
             if (removed > 0) console.log(`🧹 ${removed} purani backup delete kar di gayi.`);

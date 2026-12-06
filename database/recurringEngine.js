@@ -94,11 +94,23 @@ async function processRecurringTransactions(filterUserId = null) {
         // Poora catch-up batch ek transaction me - crash beech me hua to
         // half-generated state na chhode
         const batchGenerated = await withTransaction(async (tQuery) => {
+            const freshRes = await tQuery(
+                `SELECT * FROM RecurringTransactions WHERE RecurringID = @rid AND IsActive = 1 AND NextDueDate <= @today`,
+                { rid: r.RecurringID, today }
+            );
+            const fresh = freshRes.recordset?.[0];
+            if (!fresh) return 0;
+
+            current = toDateStr(fresh.NextDueDate);
+            const freshEnd = toDateStr(fresh.EndDate);
+            const freshDesc = fresh.Description || `${fresh.TransType} (Recurring)`;
+            const freshAnchor = new Date((toDateStr(fresh.StartDate) || current) + 'T00:00:00').getDate();
+
             let created = 0;
             // Har due occurrence ek Transaction banaye — aaj (or EndDate) tak catch-up
-            while (current <= today && (!endDate || current <= endDate) && guard < 600) {
+            while (current <= today && (!freshEnd || current <= freshEnd) && guard < 600) {
                 guard++;
-                const ref = `RECUR-${r.RecurringID}-${current}`;
+                const ref = `RECUR-${fresh.RecurringID}-${current}`;
                 // UPDLOCK/HOLDLOCK se check-then-insert atomic ho jata hai -
                 // concurrent runs duplicate transaction nahi bana sakte
                 const res = await tQuery(`
@@ -109,23 +121,23 @@ async function processRecurringTransactions(filterUserId = null) {
                         SELECT 1 FROM Transactions WITH (UPDLOCK, HOLDLOCK) WHERE Reference = @ref AND UserID = @userId
                     );
                 `, {
-                    userId: r.UserID || 1,
-                    date: current, type: r.TransType, amount: r.Amount,
-                    acc: r.AccountID, toAcc: r.TransType === 'Transfer' ? (r.ToAccountID || null) : null,
-                    cat: r.CategoryID || null, party: r.PartyID || null,
-                    desc, ref, rid: r.RecurringID
+                    userId: fresh.UserID || 1,
+                    date: current, type: fresh.TransType, amount: fresh.Amount,
+                    acc: fresh.AccountID, toAcc: fresh.TransType === 'Transfer' ? (fresh.ToAccountID || null) : null,
+                    cat: fresh.CategoryID || null, party: fresh.PartyID || null,
+                    desc: freshDesc, ref, rid: fresh.RecurringID
                 });
                 if (res.rowsAffected && res.rowsAffected[0] > 0) created++;
-                current = nextDueDate(current, r.Frequency, anchorDay);
+                current = nextDueDate(current, fresh.Frequency, freshAnchor);
             }
 
             // NextDueDate ko pehli future date pe le jao; EndDate cross ho gaya to deactivate
-            const stillActive = !(endDate && current > endDate);
+            const stillActive = !(freshEnd && current > freshEnd);
             await tQuery(`
                 UPDATE RecurringTransactions
                 SET NextDueDate = @next, LastRunDate = @last, IsActive = @active
                 WHERE RecurringID = @rid
-            `, { next: current, last: today, active: stillActive, rid: r.RecurringID });
+            `, { next: current, last: today, active: stillActive, rid: fresh.RecurringID });
 
             // Affected account balances isi transaction me update karo (sirf is user ke owned accounts)
             const accIds = [...new Set([r.AccountID, r.ToAccountID].filter(Boolean))];

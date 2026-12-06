@@ -1,8 +1,8 @@
 {
-  "version": "1.0.112",
+  "version": "1.0.113",
   "critical": false,
   "releasedAt": "2026-12-06",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "v1.0.112: Background refresh ab poori tarah silent — LAN status poll / auto refresh / license / update banner koi loader ya flicker nahi karte; server auto-update sirf tab hota hai jab koi screen khuli na ho; critical update bhi 3 minute idle ke baad hi"
+  "notes": "Full project bugfix, live customer data & LAN sync shop profile/SSE/SN fixes"
 }

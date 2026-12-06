@@ -2104,7 +2104,21 @@ router.get('/export/csv', async (req, res) => {
         const csvTruncated = allRows.length > CSV_ROW_CAP;
         const rows = csvTruncated ? allRows.slice(0, CSV_ROW_CAP) : allRows;
         rows.forEach(r => {
-            const dateStr = r.RecordDate ? new Date(r.RecordDate).toISOString().split('T')[0] : '';
+            let dateStr = '';
+            if (r.RecordDate) {
+                const rawD = String(r.RecordDate);
+                if (/^\d{4}-\d{2}-\d{2}/.test(rawD)) {
+                    dateStr = rawD.slice(0, 10);
+                } else {
+                    const dt = new Date(r.RecordDate);
+                    if (!isNaN(dt.getTime())) {
+                        const y = dt.getFullYear();
+                        const m = String(dt.getMonth() + 1).padStart(2, '0');
+                        const d = String(dt.getDate()).padStart(2, '0');
+                        dateStr = `${y}-${m}-${d}`;
+                    }
+                }
+            }
             const timeStr = r.RecordTime ? String(r.RecordTime).substring(0, 5) : '';
             csv += [
                 csvCell(dateStr), csvCell(timeStr), csvCell(r.SourceModule), csvCell(r.EntryType),

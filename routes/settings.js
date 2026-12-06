@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { query, withTransaction, sql } = require('../database/db');
+const { isLoopback } = require('../middleware/auth');
 
 // Default Shop & Print Settings
 const DEFAULT_SETTINGS = {
@@ -205,8 +206,8 @@ router.post('/csc/import/excel', upload.single('file'), async (req, res) => {
 router.post('/reset-test-data', async (req, res) => {
     try {
         // Strict guard: Only SuperAdmin on local loopback can perform database wipe
-        if (!req.user || req.user.Role !== 'SuperAdmin' || req.user.UserID !== 1) {
-            return res.status(403).json({ success: false, error: 'Suraksha: Kewal SuperAdmin hi data reset kar sakta hai.' });
+        if (!req.user || req.user.Role !== 'SuperAdmin' || req.user.UserID !== 1 || !isLoopback(req)) {
+            return res.status(403).json({ success: false, error: 'Suraksha: Kewal local PC se SuperAdmin hi data reset kar sakta hai.' });
         }
 
         const { confirmation } = req.body || {};

@@ -268,7 +268,27 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1, stampUp
                 const localUpd = String(existingRow.UpdatedAt || '');
                 const isPendingOnMaster = isMaster && (mapped.SyncStatus === 'PENDING_SN' || String(mapped.SNCode || '').startsWith('PENDING-'));
 
-                if (row.__forceApply || !localUpd || incomingUpd >= localUpd || isPendingOnMaster) {
+                if (isPendingOnMaster && existingRow.SyncStatus === 'SYNCED') {
+                    // Master already allocated an official SN for this row (e.g. retried Agent push).
+                    // Never overwrite Master's SYNCED row with PENDING_SN; echo confirmed SN back to Agent.
+                    try {
+                        const cur = db.prepare(`SELECT * FROM "${def.table}" WHERE "${def.pk}" = ?`).get(existingRow.id);
+                        if (cur) {
+                            confirmedNumbers.push({
+                                table: def.table,
+                                syncUUID,
+                                globalSerialNo: cur.GlobalSerialNo || null,
+                                snCode: cur.SNCode || null,
+                                moduleCode: cur.ModuleCode || null
+                            });
+                            if (localUpd && (!incomingUpd || localUpd > incomingUpd)) {
+                                attachFkSyncUUIDs(db, def, cur, existing);
+                                cur.__forceApply = true;
+                                (rejected[def.table] = rejected[def.table] || []).push(cur);
+                            }
+                        }
+                    } catch (_) { }
+                } else if (row.__forceApply || !localUpd || incomingUpd >= localUpd || isPendingOnMaster) {
                     const updCols = allowedCols.filter(c => c !== 'SyncUUID');
                     if (updCols.length) {
                         const setSql = updCols.map(c => `"${c}" = ?`).join(', ');
@@ -390,6 +410,170 @@ function applyIncomingTombstones(db, tombstones, targetUserId = 1, isMaster = fa
     return deleted;
 }
 
+function recalculateBalancesAfterSync(db, incomingRows, deletedCount = 0) {
+    const ledgerTouched = Boolean(
+        deletedCount > 0 ||
+        (incomingRows && (
+            (incomingRows.Transactions && incomingRows.Transactions.length) ||
+            (incomingRows.BCTransactions && incomingRows.BCTransactions.length) ||
+            (incomingRows.KhataEntries && incomingRows.KhataEntries.length) ||
+            (incomingRows.BillPayments && incomingRows.BillPayments.length) ||
+            (incomingRows.Invoices && incomingRows.Invoices.length)
+        ))
+    );
+    if (!ledgerTouched) return;
+    try {
+        const accs = db.prepare('SELECT "AccountID", "OpeningBalance" FROM "Accounts"').all();
+        const updAcc = db.prepare(`UPDATE "Accounts" SET "CurrentBalance" = ?, "UpdatedAt" = datetime('now', 'localtime') WHERE "AccountID" = ?`);
+        for (const a of accs) {
+            const accId = a.AccountID;
+            const opening = Number(a.OpeningBalance || 0);
+            const ledgerRow = db.prepare(`
+                SELECT
+                    IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = ? AND TransType IN ('Income', 'Loan Received', 'Loan Recovery') AND IsDeleted = 0), 0) +
+                    IFNULL((SELECT SUM(Amount) FROM Transactions WHERE ToAccountID = ? AND TransType = 'Transfer' AND IsDeleted = 0), 0) -
+                    IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = ? AND TransType IN ('Expense', 'Loan Given', 'Loan Repay') AND IsDeleted = 0), 0) -
+                    IFNULL((SELECT SUM(Amount) FROM Transactions WHERE AccountID = ? AND TransType = 'Transfer' AND IsDeleted = 0), 0) AS NetLedger
+            `).get(accId, accId, accId, accId);
+            const bcCashRow = db.prepare(`
+                SELECT
+                    IFNULL((SELECT SUM(CASE
+                        WHEN ServiceType IN ('Cash Deposit', 'Money Transfer') THEN Amount
+                        WHEN ServiceType = 'Cash Withdrawal' THEN -Amount
+                        WHEN ServiceType = 'QR Pay' AND QROperation = 'Cash Given to Customer' THEN -Amount
+                        WHEN ServiceType = 'QR Pay' AND QROperation = 'Send - Cash Taken from Customer' THEN Amount
+                        ELSE 0 END) FROM BCTransactions WHERE CashAccountID = ? AND Status = 'Success'), 0) +
+                    IFNULL((SELECT SUM(IFNULL(b.CustomerCharge, 0)) FROM BCTransactions b WHERE b.CashAccountID = ? AND b.Status = 'Success' AND NOT EXISTS (SELECT 1 FROM KhataEntries k WHERE k.BCID = b.BCID AND k.EntryType = 'Gave')), 0) AS NetBCCash
+            `).get(accId, accId);
+            const bcPortalRow = db.prepare(`
+                SELECT
+                    IFNULL((SELECT SUM(CASE
+                        WHEN ServiceType = 'Cash Withdrawal' THEN Amount
+                        WHEN ServiceType = 'QR Pay' AND QROperation IN ('Cash Given to Customer', 'Deposit/Payment') THEN Amount
+                        WHEN ServiceType = 'QR Pay' AND QROperation IN ('Send - Cash Taken from Customer', 'Send - Direct Transfer') THEN -Amount
+                        WHEN ServiceType IN ('Cash Deposit', 'Money Transfer') THEN -Amount
+                        ELSE 0 END) + SUM(IFNULL(CommissionEarned, 0)) FROM BCTransactions WHERE PortalAccountID = ? AND Status = 'Success'), 0) AS NetBCPortal
+            `).get(accId);
+            const bal = Math.round((opening + Number(ledgerRow?.NetLedger || 0) + Number(bcCashRow?.NetBCCash || 0) + Number(bcPortalRow?.NetBCPortal || 0)) * 100) / 100;
+            updAcc.run(bal, accId);
+        }
+
+        const custs = db.prepare('SELECT "CustomerID", "OpeningBalance" FROM "Customers"').all();
+        const updCust = db.prepare(`UPDATE "Customers" SET "CurrentBalance" = ?, "BalanceType" = ?, "UpdatedAt" = datetime('now', 'localtime') WHERE "CustomerID" = ?`);
+        for (const c of custs) {
+            const cid = c.CustomerID;
+            const opening = Number(c.OpeningBalance || 0);
+            const hasOpeningRow = db.prepare(`SELECT COUNT(*) AS cnt FROM KhataEntries WHERE CustomerID = ? AND ReferenceNo = 'OPENING-BAL'`).get(cid);
+            const hasOpening = (hasOpeningRow?.cnt || 0) > 0;
+            const balRow = db.prepare(`
+                SELECT
+                    IFNULL((SELECT SUM(Amount) FROM KhataEntries WHERE CustomerID = ? AND EntryType = 'Gave'), 0) AS TotalGave,
+                    IFNULL((SELECT SUM(Amount) FROM KhataEntries WHERE CustomerID = ? AND EntryType = 'Got'), 0) AS TotalGot
+            `).get(cid, cid);
+            const g = Number(balRow?.TotalGave || 0);
+            const got = Number(balRow?.TotalGot || 0);
+            const bal = Math.round((hasOpening ? (g - got) : (opening + g - got)) * 100) / 100;
+            const bType = bal > 0 ? 'ToReceive' : (bal < 0 ? 'ToPay' : 'Settled');
+            updCust.run(bal, bType, cid);
+        }
+
+        const parties = db.prepare('SELECT "PartyID", "OpeningBalance" FROM "Parties"').all();
+        const updParty = db.prepare(`UPDATE "Parties" SET "CurrentBalance" = ?, "UpdatedAt" = datetime('now', 'localtime') WHERE "PartyID" = ?`);
+        for (const p of parties) {
+            const pid = p.PartyID;
+            const opening = Number(p.OpeningBalance || 0);
+            const pRow = db.prepare(`
+                SELECT
+                    IFNULL((SELECT SUM(Amount) FROM Transactions WHERE PartyID = ? AND TransType = 'Loan Given' AND IsDeleted = 0), 0) -
+                    IFNULL((SELECT SUM(Amount) FROM Transactions WHERE PartyID = ? AND TransType = 'Loan Recovery' AND IsDeleted = 0), 0) -
+                    IFNULL((SELECT SUM(Amount) FROM Transactions WHERE PartyID = ? AND TransType = 'Loan Received' AND IsDeleted = 0), 0) +
+                    IFNULL((SELECT SUM(Amount) FROM Transactions WHERE PartyID = ? AND TransType = 'Loan Repay' AND IsDeleted = 0), 0) AS NetBalance
+            `).get(pid, pid, pid, pid);
+            const pBal = Math.round((opening + Number(pRow?.NetBalance || 0)) * 100) / 100;
+            updParty.run(pBal, pid);
+        }
+    } catch (_) { }
+}
+
+function readMasterShopProfile(db, masterUserId = 1) {
+    try {
+        const uid = Number(masterUserId || 1);
+        const settingsMap = {};
+        try {
+            const rows = db.prepare('SELECT "SettingKey", "SettingValue" FROM "SystemSettings" WHERE IFNULL("UserID", 1) = ?').all(uid);
+            for (const r of rows) {
+                if (r && r.SettingKey) settingsMap[r.SettingKey] = r.SettingValue ?? '';
+            }
+        } catch (_) { }
+
+        let shopName = null;
+        let mobileNumber = null;
+        try {
+            const u = db.prepare('SELECT "ShopName", "MobileNumber", "SettingsJson" FROM "Users" WHERE "UserID" = ? LIMIT 1').get(uid);
+            if (u) {
+                if (u.SettingsJson) {
+                    try {
+                        const parsed = JSON.parse(u.SettingsJson);
+                        if (parsed && typeof parsed === 'object') Object.assign(settingsMap, parsed);
+                    } catch (_) { }
+                }
+                if (u.ShopName) {
+                    shopName = u.ShopName;
+                    settingsMap.ShopName = u.ShopName;
+                }
+                if (u.MobileNumber) {
+                    mobileNumber = u.MobileNumber;
+                    settingsMap.ShopPhone = u.MobileNumber;
+                }
+            }
+        } catch (_) { }
+
+        return { shopName, mobileNumber, settingsMap };
+    } catch (_) {
+        return null;
+    }
+}
+
+function applyMasterShopProfileOnAgent(db, agentUserId, profile) {
+    if (!profile || !profile.settingsMap) return;
+    try {
+        const uid = Number(agentUserId || 1);
+        const map = profile.settingsMap || {};
+        const shopName = profile.shopName || map.ShopName || null;
+        const mobileNumber = profile.mobileNumber || map.ShopPhone || null;
+
+        try {
+            const u = db.prepare('SELECT "SettingsJson" FROM "Users" WHERE "UserID" = ? LIMIT 1').get(uid);
+            if (u) {
+                let curJson = {};
+                if (u.SettingsJson) {
+                    try { curJson = JSON.parse(u.SettingsJson) || {}; } catch (_) { curJson = {}; }
+                }
+                const merged = { ...curJson, ...map };
+                db.prepare(`
+                    UPDATE "Users"
+                    SET "ShopName" = COALESCE(?, "ShopName"),
+                        "MobileNumber" = COALESCE(?, "MobileNumber"),
+                        "SettingsJson" = ?,
+                        "UpdatedAt" = datetime('now', 'localtime')
+                    WHERE "UserID" = ?
+                `).run(shopName, mobileNumber, JSON.stringify(merged), uid);
+            }
+        } catch (_) { }
+
+        const updStmt = db.prepare('UPDATE "SystemSettings" SET "SettingValue" = ?, "UpdatedAt" = datetime(\'now\', \'localtime\') WHERE IFNULL("UserID", 1) = ? AND "SettingKey" = ?');
+        const insStmt = db.prepare('INSERT INTO "SystemSettings" ("SettingKey", "SettingValue", "SettingGroup", "UserID", "UpdatedAt") VALUES (?, ?, \'Shop\', ?, datetime(\'now\', \'localtime\'))');
+        for (const [k, v] of Object.entries(map)) {
+            if (!k) continue;
+            const valStr = v === undefined || v === null ? '' : String(v);
+            const info = updStmt.run(valStr, uid, k);
+            if (!info.changes) {
+                insStmt.run(k, valStr, uid);
+            }
+        }
+    } catch (_) { }
+}
+
 function processMasterExchange(body, meta = {}) {
     const db = getDb();
     ensureSyncSchema(db);
@@ -419,6 +603,7 @@ function processMasterExchange(body, meta = {}) {
             confirmedNumbers = up.confirmedNumbers;
             rejectedRows = up.rejected || {};
             deletedCount = applyIncomingTombstones(db, incomingTombstones, masterUserId, true);
+            recalculateBalancesAfterSync(db, incomingRows, deletedCount);
         } finally {
             db.prepare('UPDATE "SyncApplyGuard" SET "Suppress" = ? WHERE "GuardID" = 1').run(prevSuppress ? 1 : 0);
         }
@@ -468,7 +653,8 @@ function processMasterExchange(body, meta = {}) {
             } catch (_) { }
         }
 
-        return { serverNow, appliedCount, deletedCount, confirmedNumbers, serverRows, tombstones: serverTombstones };
+        const shopProfile = readMasterShopProfile(db, masterUserId);
+        return { serverNow, appliedCount, deletedCount, confirmedNumbers, serverRows, tombstones: serverTombstones, shopProfile };
     });
 
     return tx();
@@ -647,6 +833,10 @@ async function runAgentSyncCycle() {
                     const confirmedCount = applyConfirmedNumbersOnAgent(db, payload.confirmedNumbers || []);
                     const { appliedCount } = upsertIncomingRows(db, payload.serverRows || {}, false, agentUserId);
                     const deletedCount = applyIncomingTombstones(db, payload.tombstones || [], agentUserId, false);
+                    recalculateBalancesAfterSync(db, payload.serverRows || {}, deletedCount);
+                    if (payload.shopProfile) {
+                        applyMasterShopProfileOnAgent(db, agentUserId, payload.shopProfile);
+                    }
                     return { confirmedCount, appliedCount, deletedCount };
                 } finally {
                     db.prepare('UPDATE "SyncApplyGuard" SET "Suppress" = ? WHERE "GuardID" = 1').run(prev ? 1 : 0);
@@ -680,6 +870,9 @@ async function runAgentSyncCycle() {
             WHERE "ConfigID" = 1
         `).run(pullWatermark || pullSince || getNowLocalSql(db), pushNow, summary);
         invalidateSyncConfigCache();
+        if (onSyncApplied && (totalApplied > 0 || totalConfirmed > 0 || totalDeleted > 0)) {
+            try { onSyncApplied({ appliedCount: totalApplied, confirmedCount: totalConfirmed, deletedCount: totalDeleted }); } catch (_) { }
+        }
         return { ok: true, appliedCount: totalApplied, confirmedCount: totalConfirmed, deletedCount: totalDeleted };
     } catch (err) {
         try {
@@ -760,6 +953,27 @@ function getPendingSyncCount(db, cfgOverride = null) {
     } catch (_) { }
 
     return { dirty, tombstones, pendingSn, total: dirty + tombstones };
+}
+
+let onSyncApplied = null;
+let syncSoonTimer = null;
+
+function setSyncAppliedListener(fn) {
+    onSyncApplied = typeof fn === 'function' ? fn : null;
+}
+
+function triggerAgentSyncSoon(delayMs = 400) {
+    try {
+        const db = getDb();
+        const cfg = getSyncConfigSync(db);
+        if (!cfg.syncEnabled || cfg.syncRole !== 'AGENT' || !cfg.masterUrl) return;
+        if (syncSoonTimer) clearTimeout(syncSoonTimer);
+        syncSoonTimer = setTimeout(() => {
+            syncSoonTimer = null;
+            runAgentSyncCycle().catch(() => { });
+        }, Math.max(100, Number(delayMs) || 400));
+        if (typeof syncSoonTimer.unref === 'function') syncSoonTimer.unref();
+    } catch (_) { }
 }
 
 function startLanSyncBackgroundLoop() {
@@ -846,5 +1060,9 @@ module.exports = {
     applyIncomingTombstones,
     upsertIncomingRows,
     markRowsPushed,
-    markTombstonesSynced
+    markTombstonesSynced,
+    readMasterShopProfile,
+    applyMasterShopProfileOnAgent,
+    setSyncAppliedListener,
+    triggerAgentSyncSoon
 };

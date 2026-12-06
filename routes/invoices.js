@@ -619,7 +619,7 @@ router.put('/:id/pay', async (req, res) => {
 
             // 2. Resolve Account & Check Existing Mirror
             const existingMirror = await tQuery(`
-                SELECT TransactionID, AccountID FROM Transactions
+                SELECT TransactionID, AccountID, Amount FROM Transactions
                 WHERE UserID = @userId AND SourceModule = 'Invoices' AND SourceID = @invId
                   AND LineType = 'PAYMENT_IN' AND IsDeleted = 0
             `, { userId, invId });

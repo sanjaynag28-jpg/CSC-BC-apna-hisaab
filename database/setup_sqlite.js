@@ -143,7 +143,7 @@ function repairSingleTable(db, tName, tMeta) {
 }
 
 function applyIndexesAndTriggers(db, schemaSql) {
-    const indexRegex = /CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+["`]?([A-Za-z0-9_]+)["`]?\s+ON\s+[\s\S]*?;/gi;
+    const indexRegex = /CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+["`]?([A-Za-z0-9_]+)["`]?\s+ON\s+[\s\S]*?;/gi;
     let im;
     while ((im = indexRegex.exec(schemaSql)) !== null) {
         try { db.exec(im[0]); } catch (_) { }

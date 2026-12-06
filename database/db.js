@@ -109,16 +109,39 @@ function getDb(options = {}) {
 
         db.function('DATEDIFF', (unit, d1, d2) => {
             if (!d1 || !d2) return 0;
-            const t1 = new Date(d1).getTime();
-            const t2 = new Date(d2).getTime();
-            return Math.round((t2 - t1) / (1000 * 60 * 60 * 24));
+            const dt1 = new Date(d1);
+            const dt2 = new Date(d2);
+            if (isNaN(dt1.getTime()) || isNaN(dt2.getTime())) return 0;
+            const u = String(unit || 'day').toLowerCase();
+            if (u === 'year' || u === 'yyyy' || u === 'yy') return dt2.getFullYear() - dt1.getFullYear();
+            if (u === 'month' || u === 'mm' || u === 'm') {
+                return (dt2.getFullYear() - dt1.getFullYear()) * 12 + (dt2.getMonth() - dt1.getMonth());
+            }
+            const diffMs = dt2.getTime() - dt1.getTime();
+            if (u === 'week' || u === 'wk' || u === 'ww') return Math.round(diffMs / (1000 * 60 * 60 * 24 * 7));
+            if (u === 'hour' || u === 'hh') return Math.round(diffMs / (1000 * 60 * 60));
+            if (u === 'minute' || u === 'mi' || u === 'n') return Math.round(diffMs / (1000 * 60));
+            if (u === 'second' || u === 'ss' || u === 's') return Math.round(diffMs / 1000);
+            return Math.round(diffMs / (1000 * 60 * 60 * 24));
         });
 
         db.function('DATEADD', (unit, n, d) => {
             if (!d) return null;
             const dt = new Date(d);
-            dt.setDate(dt.getDate() + Number(n));
-            return dt.toISOString().slice(0, 10);
+            if (isNaN(dt.getTime())) return null;
+            const num = Number(n) || 0;
+            const u = String(unit || 'day').toLowerCase();
+            if (u === 'year' || u === 'yyyy' || u === 'yy') dt.setFullYear(dt.getFullYear() + num);
+            else if (u === 'month' || u === 'mm' || u === 'm') dt.setMonth(dt.getMonth() + num);
+            else if (u === 'week' || u === 'wk' || u === 'ww') dt.setDate(dt.getDate() + num * 7);
+            else if (u === 'hour' || u === 'hh') dt.setHours(dt.getHours() + num);
+            else if (u === 'minute' || u === 'mi' || u === 'n') dt.setMinutes(dt.getMinutes() + num);
+            else if (u === 'second' || u === 'ss' || u === 's') dt.setSeconds(dt.getSeconds() + num);
+            else dt.setDate(dt.getDate() + num);
+            const y = dt.getFullYear();
+            const m = String(dt.getMonth() + 1).padStart(2, '0');
+            const day = String(dt.getDate()).padStart(2, '0');
+            return `${y}-${m}-${day}`;
         });
 
         db.function('CONVERT', (type, val, style) => {
@@ -398,12 +421,12 @@ function translateSql(queryStr) {
     s = s.replace(/SYSUTCDATETIME\s*\(\s*\)/gi, "datetime('now')");
 
     // 12a. Universal subquery SELECT TOP n converter (with balanced parenthesis)
-    if (s.includes('TOP')) {
+    if (/\bTOP\b/i.test(s)) {
         s = s.replace(/\(\s*SELECT\s+TOP\s+(\d+|\(\d+\))\s+/gi, (m, num) => {
             return `(SELECT /*TOP_${num.replace(/[()]/g, '')}*/ `;
         });
         let tagMatch;
-        while ((tagMatch = s.match(/\(SELECT\s+\/\*TOP_(\d+)\*\/\s+/))) {
+        while ((tagMatch = s.match(/\(SELECT\s+\/\*TOP_(\d+)\*\/\s+/i))) {
             const tagIndex = tagMatch.index;
             const num = tagMatch[1];
             let depth = 1;
@@ -428,13 +451,15 @@ function translateSql(queryStr) {
 
     // 12b. SELECT TOP n ... -> SELECT ... LIMIT n (Single query)
     const topMatch = s.match(/^(\s*SELECT(?:\s+DISTINCT)?)\s+TOP\s+(\d+|\(\d+\))\s+([\s\S]+)$/i);
-    if (topMatch && !s.includes('UNION') && !s.includes('EXCEPT')) {
+    if (topMatch && !/\b(?:UNION|EXCEPT)\b/i.test(s)) {
         const sel = topMatch[1];
         const num = topMatch[2].replace(/[()]/g, '');
-        const rest = topMatch[3];
+        let rest = topMatch[3].trim();
+        const hadSemi = rest.endsWith(';');
+        if (hadSemi) rest = rest.slice(0, -1).trim();
         // If query does not already have a LIMIT
         if (!/\bLIMIT\s+\d+/i.test(rest)) {
-            s = `${sel} ${rest} LIMIT ${num}`;
+            s = `${sel} ${rest} LIMIT ${num}${hadSemi ? ';' : ''}`;
         }
     }
 
@@ -558,7 +583,7 @@ async function handleStoredProcedure(execSql, rawParams) {
                 IFNULL((SELECT SUM(Amount) FROM Transactions WHERE PartyID = @id AND TransType = 'Loan Repay' AND IsDeleted = 0), 0) AS NetBalance
         `).get({ id: pId });
 
-        const bal = opening + Number(balRow?.NetBalance || 0);
+        const bal = Math.round((opening + Number(balRow?.NetBalance || 0)) * 100) / 100;
         d.prepare("UPDATE Parties SET CurrentBalance = @bal, UpdatedAt = datetime('now', 'localtime') WHERE PartyID = @id").run({ bal, id: pId });
         return { recordset: [{ CurrentBalance: bal }], rowsAffected: [1] };
     }
@@ -601,6 +626,54 @@ function runWithWriteMutex(taskFn) {
     });
 }
 
+function splitSqlStatements(sqlText) {
+    const out = [];
+    let cur = '';
+    let inSingle = false;
+    let inDouble = false;
+    let inLineComment = false;
+    let inBlockComment = false;
+    for (let i = 0; i < sqlText.length; i++) {
+        const ch = sqlText[i];
+        const next = sqlText[i + 1];
+        if (inLineComment) {
+            if (ch === '\n') { inLineComment = false; cur += ch; }
+            continue;
+        }
+        if (inBlockComment) {
+            if (ch === '*' && next === '/') { inBlockComment = false; i++; }
+            continue;
+        }
+        if (!inSingle && !inDouble) {
+            if (ch === '-' && next === '-') { inLineComment = true; i++; continue; }
+            if (ch === '/' && next === '*') { inBlockComment = true; i++; continue; }
+            if (ch === "'") { inSingle = true; cur += ch; continue; }
+            if (ch === '"') { inDouble = true; cur += ch; continue; }
+            if (ch === ';') {
+                if (cur.trim()) out.push(cur.trim());
+                cur = '';
+                continue;
+            }
+        } else if (inSingle) {
+            if (ch === "'" && next === "'") { cur += "''"; i++; continue; }
+            if (ch === "'") inSingle = false;
+        } else if (inDouble) {
+            if (ch === '"' && next === '"') { cur += '""'; i++; continue; }
+            if (ch === '"') inDouble = false;
+        }
+        cur += ch;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+}
+
+function isSelectStatement(stmtSql) {
+    if (/\bRETURNING\b/i.test(stmtSql)) return true;
+    if (/^\s*(?:SELECT|PRAGMA)\b/i.test(stmtSql)) return true;
+    if (/^\s*WITH\b/i.test(stmtSql) && !/^WITH\b[\s\S]*?\b(?:INSERT|UPDATE|DELETE)\b/i.test(stmtSql)) return true;
+    return false;
+}
+
 async function query(queryStr, rawParams = {}) {
     const s = String(queryStr || '').trim();
     const strippedLead = s.replace(/^(?:\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/))+/, '').trim();
@@ -614,110 +687,111 @@ async function query(queryStr, rawParams = {}) {
         return await handleStoredProcedure(strippedLead, rawParams);
     }
 
-    // Prevent standalone writes (including commented / CTE writes) from interleaving with an open transaction
-    if (!txAls.getStore() && isWriteQuery) {
-        await txMutex;
-    }
+    const execQueryBody = async () => {
+        const d = getDb();
+        const cleanSql = translateSql(s);
+        const params = normalizeParams(rawParams);
 
-    const d = getDb();
-    const cleanSql = translateSql(s);
-    const params = normalizeParams(rawParams);
-
-    // Auto-fill missing named parameters with null so better-sqlite3 doesn't complain
-    const paramMatches = cleanSql.match(/@([a-zA-Z0-9_]+)/g);
-    if (paramMatches) {
-        for (const m of paramMatches) {
-            const k = m.slice(1);
-            if (!(k in params)) params[k] = null;
-        }
-    }
-
-    try {
-        // Strip SQL comments to check for multi-statement execution
-        const stripped = cleanSql.replace(/--.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').trim();
-        const stmts = stripped.split(';').map(x => x.trim()).filter(x => x.length > 0);
-
-        if (stmts.length > 1) {
-            const allRecordsets = [];
-            const allRowsAffected = [];
-            let lastInsertId = undefined;
-            for (let i = 0; i < stmts.length; i++) {
-                const singleSql = stmts[i];
-                const pMatches = singleSql.match(/@([a-zA-Z0-9_]+)/g);
-                const stmtParams = {};
-                if (pMatches) {
-                    for (const m of pMatches) {
-                        const k = m.slice(1);
-                        stmtParams[k] = (k in params) ? params[k] : null;
-                    }
-                }
-                const isSel = /^\s*(SELECT|PRAGMA|WITH)\b/i.test(singleSql) || /\bRETURNING\b/i.test(singleSql);
-                const isIns = /^\s*INSERT\b/i.test(singleSql);
-                const stmt = d.prepare(singleSql);
-                if (isSel) {
-                    const rows = stmt.all(stmtParams);
-                    if (isIns && rows.length > 0) {
-                        stampCreatedByAfterInsert(d, singleSql, null);
-                    }
-                    allRecordsets.push(rows);
-                    allRowsAffected.push(rows.length);
-                } else {
-                    const info = stmt.run(stmtParams);
-                    if (isIns && info.changes > 0 && info.lastInsertRowid) {
-                        stampCreatedByAfterInsert(d, singleSql, info.lastInsertRowid);
-                    }
-                    allRowsAffected.push(info.changes);
-                    if (info.lastInsertRowid) lastInsertId = info.lastInsertRowid;
-                }
+        // Auto-fill missing named parameters with null so better-sqlite3 doesn't complain
+        const paramMatches = cleanSql.match(/@([a-zA-Z0-9_]+)/g);
+        if (paramMatches) {
+            for (const m of paramMatches) {
+                const k = m.slice(1);
+                if (!(k in params)) params[k] = null;
             }
-            return {
-                recordset: allRecordsets[0] || [],
-                recordsets: allRecordsets.length ? allRecordsets : [[]],
-                rowsAffected: allRowsAffected.length ? allRowsAffected : [0],
-                ...(lastInsertId !== undefined ? { insertId: lastInsertId } : {})
-            };
         }
 
-        const isSelect = /^\s*(SELECT|PRAGMA|WITH)\b/i.test(cleanSql) || /\bRETURNING\b/i.test(cleanSql);
-        const isInsert = /^\s*INSERT\b/i.test(cleanSql);
-        const stmt = d.prepare(cleanSql);
+        try {
+            const stmts = splitSqlStatements(cleanSql);
 
-        if (isSelect) {
-            const rows = stmt.all(params);
-            if (isInsert && rows.length > 0) {
-                stampCreatedByAfterInsert(d, cleanSql, null);
-                const actor = getCurrentActor();
-                if (actor && actor.actorUserId) {
-                    for (const r of rows) {
-                        if (r && typeof r === 'object') {
-                            if (r.CreatedByUserID === undefined || r.CreatedByUserID === null) r.CreatedByUserID = actor.actorUserId;
-                            if (r.CreatedByName === undefined || r.CreatedByName === null) r.CreatedByName = actor.actorName || null;
+            if (stmts.length > 1) {
+                const allRecordsets = [];
+                const allRowsAffected = [];
+                let lastInsertId = undefined;
+                for (let i = 0; i < stmts.length; i++) {
+                    const singleSql = stmts[i];
+                    const pMatches = singleSql.match(/@([a-zA-Z0-9_]+)/g);
+                    const stmtParams = {};
+                    if (pMatches) {
+                        for (const m of pMatches) {
+                            const k = m.slice(1);
+                            stmtParams[k] = (k in params) ? params[k] : null;
+                        }
+                    }
+                    const isSel = isSelectStatement(singleSql);
+                    const isIns = /^\s*INSERT\b/i.test(singleSql);
+                    const stmt = d.prepare(singleSql);
+                    if (isSel) {
+                        const rows = stmt.all(stmtParams);
+                        if (isIns && rows.length > 0) {
+                            stampCreatedByAfterInsert(d, singleSql, null);
+                        }
+                        allRecordsets.push(rows);
+                        allRowsAffected.push(rows.length);
+                    } else {
+                        const info = stmt.run(stmtParams);
+                        if (isIns && info.changes > 0 && info.lastInsertRowid) {
+                            stampCreatedByAfterInsert(d, singleSql, info.lastInsertRowid);
+                        }
+                        allRowsAffected.push(info.changes);
+                        if (info.lastInsertRowid) lastInsertId = info.lastInsertRowid;
+                    }
+                }
+                return {
+                    recordset: allRecordsets[0] || [],
+                    recordsets: allRecordsets.length ? allRecordsets : [[]],
+                    rowsAffected: allRowsAffected.length ? allRowsAffected : [0],
+                    ...(lastInsertId !== undefined ? { insertId: lastInsertId } : {})
+                };
+            }
+
+            const isSelect = isSelectStatement(cleanSql);
+            const isInsert = /^\s*INSERT\b/i.test(cleanSql);
+            const stmt = d.prepare(cleanSql);
+
+            if (isSelect) {
+                const rows = stmt.all(params);
+                if (isInsert && rows.length > 0) {
+                    stampCreatedByAfterInsert(d, cleanSql, null);
+                    const actor = getCurrentActor();
+                    if (actor && actor.actorUserId) {
+                        for (const r of rows) {
+                            if (r && typeof r === 'object') {
+                                if (r.CreatedByUserID === undefined || r.CreatedByUserID === null) r.CreatedByUserID = actor.actorUserId;
+                                if (r.CreatedByName === undefined || r.CreatedByName === null) r.CreatedByName = actor.actorName || null;
+                            }
                         }
                     }
                 }
+                return {
+                    recordset: rows,
+                    recordsets: [rows],
+                    rowsAffected: [rows.length]
+                };
+            } else {
+                const info = stmt.run(params);
+                if (isInsert && info.changes > 0 && info.lastInsertRowid) {
+                    stampCreatedByAfterInsert(d, cleanSql, info.lastInsertRowid);
+                }
+                return {
+                    recordset: [],
+                    recordsets: [[]],
+                    rowsAffected: [info.changes],
+                    insertId: info.lastInsertRowid
+                };
             }
-            return {
-                recordset: rows,
-                recordsets: [rows],
-                rowsAffected: [rows.length]
-            };
-        } else {
-            const info = stmt.run(params);
-            if (isInsert && info.changes > 0 && info.lastInsertRowid) {
-                stampCreatedByAfterInsert(d, cleanSql, info.lastInsertRowid);
-            }
-            return {
-                recordset: [],
-                recordsets: [[]],
-                rowsAffected: [info.changes],
-                insertId: info.lastInsertRowid
-            };
+        } catch (err) {
+            console.error('❌ SQLite Query Error:', err.message);
+            console.error('   SQL:', cleanSql);
+            throw err;
         }
-    } catch (err) {
-        console.error('❌ SQLite Query Error:', err.message);
-        console.error('   SQL:', cleanSql);
-        throw err;
+    };
+
+    // Prevent standalone writes (including commented / CTE writes) from interleaving with an open transaction
+    if (!txAls.getStore() && isWriteQuery) {
+        return await runWithWriteMutex(execQueryBody);
     }
+    return await execQueryBody();
 }
 
 async function withTransaction(callback) {

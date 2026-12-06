@@ -1,3 +1,4 @@
+process.env.CMBC_DEFER_DB_INIT = '1';
 const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
@@ -75,9 +76,21 @@ async function runRestore() {
 
         // Clean stale WAL/SHM sidecars if left from pre-restore DB
         for (const ext of ['-wal', '-shm']) {
-            try {
-                if (fs.existsSync(liveDbPath + ext)) fs.unlinkSync(liveDbPath + ext);
-            } catch (_) { }
+            if (fs.existsSync(liveDbPath + ext)) {
+                fs.unlinkSync(liveDbPath + ext);
+            }
+        }
+
+        // 4. Verify restored live DB integrity
+        const restoredDb = new Database(liveDbPath, { readonly: true, fileMustExist: true });
+        try {
+            const postChk = restoredDb.prepare('PRAGMA integrity_check').get();
+            const postVal = postChk && (postChk.integrity_check || Object.values(postChk)[0]);
+            if (String(postVal || '').toLowerCase() !== 'ok') {
+                throw new Error(`Post-restore integrity check failed: ${postVal}`);
+            }
+        } finally {
+            restoredDb.close();
         }
 
         console.log('');

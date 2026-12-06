@@ -278,7 +278,7 @@
 
         ov = document.createElement('div');
         ov.id = 'serverModePickerOverlay';
-        ov.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(15,23,42,0.85);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:14px;font-family:system-ui,-apple-system,Segoe UI,sans-serif;';
+        ov.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(15,23,42,0.85);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:14px;font-family:"Segoe UI",-apple-system,BlinkMacSystemFont,Roboto,"Helvetica Neue",Arial,sans-serif;';
         ov.innerHTML = `
             <div style="width:100%;max-width:560px;max-height:92vh;display:flex;flex-direction:column;background:#ffffff;color:#0f172a;border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,0.45);overflow:hidden;">
                 <div style="background:linear-gradient(135deg,#1e293b 0%,#2563eb 60%,#7c3aed 100%);color:#fff;padding:14px 20px;flex-shrink:0;">
@@ -1183,7 +1183,7 @@
                 background: linear-gradient(135deg, #059669, #0284c7); color: white;
                 padding: 10px 20px; border-radius: 30px; font-size: 13px; font-weight: 800;
                 box-shadow: 0 10px 30px rgba(0,0,0,0.5); z-index: 9999999;
-                display: flex; align-items: center; gap: 12px; font-family: system-ui;
+                display: flex; align-items: center; gap: 12px; font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
                 border: 1.5px solid rgba(255,255,255,0.4); animation: slideDown 0.3s ease;
             `;
             const verLabel = document.createElement('span');

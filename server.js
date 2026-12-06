@@ -120,7 +120,7 @@ const hostPattern = currentHostname ? `|${currentHostname}(\\.(local|lan))?` : '
 
 // Middleware - CORS restricted to LOCAL & SAME WI-FI / LAN origins + supported bank/CSC portals.
 const ALLOWED_ORIGIN_RE = new RegExp('^(' + [
-    `https?://(localhost|127\\.0\\.0\\.1${hostPattern}|[a-z0-9_-]+\\.(local|lan)|192\\.168\\.\\d{1,3}\\.\\d{1,3}|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3})(:\\d+)?`,
+    `https?://(localhost|127\\.0\\.0\\.1|\\[::1\\]${hostPattern}|[a-z0-9_-]+\\.(local|lan)|192\\.168\\.\\d{1,3}\\.\\d{1,3}|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3})(:\\d+)?`,
     'chrome-extension://[a-z]+',
     'moz-extension://[a-z0-9-]+',
     'https?://([a-z0-9-]+\\.)*csc\\.gov\\.in(:\\d+)?',
@@ -171,16 +171,6 @@ app.use((req, res, next) => {
     }
     next();
 });
-app.use(cors((req, callback) => {
-    const origin = req.headers.origin;
-    const allowed = isAllowedOrigin(origin) || (req.path === '/api/health' && origin === 'null');
-    if (!allowed) return callback(new Error('Origin not allowed by CORS'));
-    return callback(null, {
-        origin: true,
-        methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-        allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Idempotency-Key', 'Access-Control-Request-Private-Network', 'X-Api-Token']
-    });
-}));
 // Active request tracking — auto-update sirf tab chalega jab koi request in-flight na ho.
 // SSE (/api/live-events) ko count nahi karte warna stream hamesha "busy" rahega.
 let activeRequests = 0;
@@ -507,7 +497,9 @@ app.get('/api/extension/download', (req, res) => {
 // "kisi bhi tranjectin karne par sab kuch auto update hoga realtime koi refresh karne ki jaroorat na pade"
 const sseClients = new Set();
 
-app.get('/api/live-events', async (req, res) => {
+const { authenticateUser } = require('./middleware/auth');
+
+app.get('/api/live-events', authenticateUser, async (req, res) => {
     let databaseConnected = false;
     try {
         databaseConnected = await isDbAlive();
@@ -530,6 +522,8 @@ app.get('/api/live-events', async (req, res) => {
     res.setHeader('X-Accel-Buffering', 'no');
     if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
+    res._sseUserId = req.user ? Number(req.user.UserID) : null;
+    res._sseRole = req.user ? req.user.Role : null;
     sseClients.add(res);
 
     // Initial connection handshake
@@ -559,9 +553,12 @@ app.get('/api/live-events', async (req, res) => {
     });
 });
 
-function broadcastDataChange(eventData) {
+function broadcastDataChange(eventData, targetUserId = null) {
     const payload = `data: ${JSON.stringify(eventData)}\n\n`;
     for (const client of sseClients) {
+        if (targetUserId != null && client._sseRole !== 'SuperAdmin' && Number(client._sseUserId) !== Number(targetUserId)) {
+            continue;
+        }
         try {
             client.write(payload);
         } catch (e) {
@@ -609,7 +606,7 @@ app.use('/api', (req, res, next) => {
                     path: req.originalUrl,
                     clientId,
                     timestamp: Date.now()
-                });
+                }, req.user?.UserID || null);
             }
             return;
         }
@@ -619,7 +616,10 @@ app.use('/api', (req, res, next) => {
             path: req.originalUrl,
             clientId,
             timestamp: Date.now()
-        });
+        }, req.user?.UserID || null);
+        try {
+            require('./utils/lanSync').triggerAgentSyncSoon(400);
+        } catch (_) { }
     });
 
     next();
@@ -710,8 +710,8 @@ app.get('/api/app-version', (req, res) => {
     });
 });
 
-// System Auto-Update status & check (read-only)
-app.get('/api/system/update-status', (req, res) => {
+// System Auto-Update status & check (authenticated)
+app.get('/api/system/update-status', authenticateUser, (req, res) => {
     res.json({ success: true, data: autoUpdater.getUpdateStatus() });
 });
 
@@ -806,7 +806,6 @@ app.use(express.static(path.join(__dirname, 'public'), staticOptions));
 app.use('/extension', express.static(path.join(__dirname, 'extension'), staticOptions));
 
 // Multi-Tenant Authentication Middleware & Shared-Shop Staff Context
-const { authenticateUser } = require('./middleware/auth');
 const { runWithActor } = require('./utils/requestContext');
 const { enforceStaffPermissions } = require('./middleware/staffPermissions');
 app.use('/api', authenticateUser);
@@ -842,6 +841,9 @@ app.get('/api/extension/diagnostics', (req, res) => {
 });
 
 app.get('/api/extension/test', (req, res) => {
+    if ((!req.user || req.user.Role !== 'SuperAdmin') && !isStrictLoopback(req)) {
+        return res.status(403).json({ success: false, error: 'Access denied: SuperAdmin or local loopback required.' });
+    }
     const { execFile } = require('child_process');
     const script = path.join(EXT_DIR, 'test_parser.js');
     if (!fs.existsSync(script)) {
@@ -1104,7 +1106,17 @@ async function mountDeferredRoutesAndFinalize() {
     app.use('/api/history', require('./routes/history'));
     app.use('/api/sync', require('./routes/sync'));
     try {
-        require('./utils/lanSync').startLanSyncBackgroundLoop();
+        const lanSync = require('./utils/lanSync');
+        lanSync.setSyncAppliedListener(() => {
+            broadcastDataChange({
+                type: 'DATA_CHANGED',
+                method: 'SYNC',
+                path: '/api/sync/exchange',
+                clientId: 'lan-sync',
+                timestamp: Date.now()
+            });
+        });
+        lanSync.startLanSyncBackgroundLoop();
     } catch (syncStartErr) {
         console.warn('⚠️ LAN Sync background loop skipped:', syncStartErr.message);
     }
@@ -1286,6 +1298,7 @@ async function connectDbInBackground() {
             version: getAppVersion()
         });
         console.error('⚠️ SQLite DB startup notice:', e.message);
+        dbStartupAttempt++;
         setTimeout(() => { connectDbInBackground(); }, 4000);
     }
 }
@@ -1369,7 +1382,7 @@ function scheduleBootAutoUpdate() {
             if (res && res.updated) return;
             if (res && res.skipped) {
                 // Disabled / local changes / cooldown par boot retry ka koi matlab nahi.
-                if (/AUTO_UPDATE_DISABLED|Local changes|cooldown/i.test(String(res.reason || ''))) return;
+                if (/AUTO_UPDATE_DISABLED|Local (?:uncommitted )?changes|cooldown/i.test(String(res.reason || ''))) return;
                 if (attempts < maxAttempts) setTimeout(tryBootUpdate, 15000);
             }
         } catch (_) {

@@ -49,7 +49,7 @@ function getISTTimestamp() {
 // Helper to record error into ClientErrorLogs table
 async function recordToClientErrorLogs(item, reqUser, userAgent) {
     try {
-        const userId = reqUser?.UserID || item.userId || null;
+        const userId = reqUser?.UserID || null;
         const errType = String(item.type || item.errorType || 'ClientError').substring(0, 100);
         const errMsg = String(item.message || item.errorMessage || 'Unknown error').substring(0, 2000);
         const errStack = String(item.stack || item.errorStack || '').substring(0, 8000);
@@ -190,9 +190,11 @@ router.post('/client-error', async (req, res) => {
         list.unshift(jsonEntry);
         if (list.length > MAX_JSON_ENTRIES) list = list.slice(0, MAX_JSON_ENTRIES);
 
-        fs.writeFile(JSON_FILE, JSON.stringify(list, null, 2), (err) => {
-            if (err) console.error('Failed to update browser_errors.json:', err.message);
-        });
+        try {
+            fs.writeFileSync(JSON_FILE, JSON.stringify(list, null, 2));
+        } catch (err) {
+            console.error('Failed to update browser_errors.json:', err.message);
+        }
 
         // 3. Insert into ClientErrorLogs SQL Server table for remote client tracking
         await recordToClientErrorLogs(payload, req.user, userAgent);

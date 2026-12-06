@@ -322,14 +322,14 @@ router.get('/', async (req, res) => {
 
         if (search && search.trim()) {
             whereClause += ` AND (
-                bp.CustomerName LIKE @searchEsc OR
-                bp.CustomerPhone LIKE @searchEsc OR
-                bp.ConsumerNumber LIKE @searchEsc OR
-                bp.BillNumber LIKE @searchEsc OR
-                bp.ProviderName LIKE @searchEsc OR
-                bp.TxnReference LIKE @searchEsc OR
-                bp.ModuleCode LIKE @searchEsc OR
-                bp.SNCode LIKE @searchEsc
+                bp.CustomerName LIKE @searchEsc ESCAPE '\\' OR
+                bp.CustomerPhone LIKE @searchEsc ESCAPE '\\' OR
+                bp.ConsumerNumber LIKE @searchEsc ESCAPE '\\' OR
+                bp.BillNumber LIKE @searchEsc ESCAPE '\\' OR
+                bp.ProviderName LIKE @searchEsc ESCAPE '\\' OR
+                bp.TxnReference LIKE @searchEsc ESCAPE '\\' OR
+                bp.ModuleCode LIKE @searchEsc ESCAPE '\\' OR
+                bp.SNCode LIKE @searchEsc ESCAPE '\\'
             )`;
             params.searchEsc = `%${escapeLike(search.trim())}%`;
         }
@@ -359,7 +359,12 @@ router.get('/', async (req, res) => {
         const limitNum = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
         const offset = (pageNum - 1) * limitNum;
         const dataSql = `
-            SELECT bp.*, c.FamilyName, c.Relationship, c.IsFamilyHead
+            SELECT bp.*,
+                   COALESCE(NULLIF(LTRIM(RTRIM(c.CustomerName)), ''), bp.CustomerName) AS CustomerName,
+                   COALESCE(NULLIF(LTRIM(RTRIM(c.Phone)), ''), bp.CustomerPhone) AS CustomerPhone,
+                   c.Phone AS LinkedCustomerPhone,
+                   c.AadhaarNumber AS LinkedCustomerAadhaar,
+                   c.FamilyName, c.Relationship, c.IsFamilyHead
             FROM BillPayments bp
             LEFT JOIN Customers c ON bp.CustomerID = c.CustomerID
             ${whereClause}
@@ -392,9 +397,9 @@ router.get('/', async (req, res) => {
             records: dataResult.recordset,
             pagination: {
                 total: totalRecords,
-                page: parseInt(page, 10),
-                limit: parseInt(limit, 10),
-                totalPages: Math.ceil(totalRecords / parseInt(limit, 10))
+                page: pageNum,
+                limit: limitNum,
+                totalPages: Math.ceil(totalRecords / limitNum)
             },
             stats: {
                 todayCollected: sRow.TodayCollections || 0,
@@ -448,8 +453,16 @@ router.get('/:id', async (req, res) => {
     try {
         const userId = req.user.UserID;
         const id = parseInt(req.params.id, 10);
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({ success: false, error: 'Invalid Payment ID' });
+        }
         const result = await query(
-            `SELECT bp.*, c.FamilyName, c.Relationship, c.IsFamilyHead 
+            `SELECT bp.*,
+                    COALESCE(NULLIF(LTRIM(RTRIM(c.CustomerName)), ''), bp.CustomerName) AS CustomerName,
+                    COALESCE(NULLIF(LTRIM(RTRIM(c.Phone)), ''), bp.CustomerPhone) AS CustomerPhone,
+                    c.Phone AS LinkedCustomerPhone,
+                    c.AadhaarNumber AS LinkedCustomerAadhaar,
+                    c.FamilyName, c.Relationship, c.IsFamilyHead 
              FROM BillPayments bp 
              LEFT JOIN Customers c ON bp.CustomerID = c.CustomerID 
              WHERE bp.PaymentID = @id AND bp.UserID = @userId AND bp.IsDeleted = 0`,
@@ -1079,6 +1092,9 @@ router.delete('/:id', async (req, res) => {
     try {
         const userId = req.user.UserID;
         const id = parseInt(req.params.id, 10);
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({ success: false, error: 'Invalid Payment ID' });
+        }
 
         const check = await query(
             "SELECT * FROM BillPayments WHERE PaymentID = @id AND UserID = @userId AND IsDeleted = 0",

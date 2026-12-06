@@ -2939,7 +2939,7 @@
             const w = window.open('', '_blank', 'width=900,height=900');
             if (!w) return;
             const trs = rows.map((r, i) => `<tr><td>${i + 1}</td><td style="font-family:monospace;font-weight:700;">${escTolls(r.PACCode)}</td><td>₹${Number(r.WalletDeduction || 0).toFixed(2)}</td><td>${escTolls(formatPacDateTime(r.GenerationDate || r.CreatedAt))}</td><td>${r.Status === 'Used' ? escTolls(formatPacDateTime(r.UsedDate || r.UpdatedAt)) : '-'}</td><td>${escTolls(r.Status)}</td></tr>`).join('');
-            w.document.write(`<!DOCTYPE html><html><head><title>CSC PAC Report</title><style>@page{size:A4;margin:12mm;}body{font-family:Arial,sans-serif;color:#0f172a;margin:0;}h2{margin:0 0 6px;}.meta{font-size:12.5px;color:#475569;margin-bottom:14px;}.sum{display:flex;gap:16px;margin-bottom:14px;font-size:13px;background:#f8fafc;padding:10px;border:1px solid #cbd5e1;border-radius:6px;}table{width:100%;border-collapse:collapse;font-size:12.5px;}th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;}th{background:#f1f5f9;}</style></head><body><h2>🔑 CSC Aadhaar PAC Stock &amp; Usage Report</h2><div class="meta">Printed: ${new Date().toLocaleString('en-IN')}</div><div class="sum"><span><b>Total:</b> ${rows.length}</span><span><b>Available:</b> ${availCnt}</span><span><b>Hold:</b> ${holdCnt}</span><span><b>Used:</b> ${usedCnt}</span><span><b>Wallet Katoti:</b> ₹${totalWallet.toFixed(2)}</span></div><table><thead><tr><th>#</th><th>PAC Code</th><th>Wallet Katoti</th><th>Added Date &amp; Time</th><th>Used Date &amp; Time</th><th>Status</th></tr></thead><tbody>${trs || '<tr><td colspan="6">No records</td></tr>'}</tbody></table><script>window.onload=function(){window.print();};</script></body></html>`);
+            w.document.write(`<!DOCTYPE html><html><head><title>CSC PAC Report</title><style>@page{size:A4;margin:12mm;}body{font-family:"Segoe UI",-apple-system,BlinkMacSystemFont,Roboto,"Helvetica Neue",Arial,sans-serif;color:#0f172a;margin:0;}h2{margin:0 0 6px;}.meta{font-size:12.5px;color:#475569;margin-bottom:14px;}.sum{display:flex;gap:16px;margin-bottom:14px;font-size:13px;background:#f8fafc;padding:10px;border:1px solid #cbd5e1;border-radius:6px;}table{width:100%;border-collapse:collapse;font-size:12.5px;}th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;}th{background:#f1f5f9;}</style></head><body><h2>🔑 CSC Aadhaar PAC Stock &amp; Usage Report</h2><div class="meta">Printed: ${new Date().toLocaleString('en-IN')}</div><div class="sum"><span><b>Total:</b> ${rows.length}</span><span><b>Available:</b> ${availCnt}</span><span><b>Hold:</b> ${holdCnt}</span><span><b>Used:</b> ${usedCnt}</span><span><b>Wallet Katoti:</b> ₹${totalWallet.toFixed(2)}</span></div><table><thead><tr><th>#</th><th>PAC Code</th><th>Wallet Katoti</th><th>Added Date &amp; Time</th><th>Used Date &amp; Time</th><th>Status</th></tr></thead><tbody>${trs || '<tr><td colspan="6">No records</td></tr>'}</tbody></table><script>window.onload=function(){window.print();};</script></body></html>`);
             w.document.close();
         },
         async getNextPac() {
@@ -2974,13 +2974,22 @@
             if (succeeded) showPacGeneratedPopup(next, autoCopied);
         },
         async setPacStatus(id, status) {
-            await fetch(`/api/pac/${id}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ status })
-            });
-            notifyPacChanged();
-            const t = getActivePacTarget(); if (t) renderPacCodeTool(t);
+            try {
+                const res = await fetch(`/api/pac/${id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status })
+                });
+                const json = await res.json().catch(() => ({}));
+                if (!res.ok || !json.success) {
+                    alert(json.error || 'PAC status update nahi ho paya');
+                    return;
+                }
+                notifyPacChanged();
+                const t = getActivePacTarget(); if (t) renderPacCodeTool(t);
+            } catch (e) {
+                alert('PAC update error: ' + e.message);
+            }
         },
         async restorePacByCode() {
             const code = (document.getElementById('tPacRestoreCode')?.value || '').trim();
@@ -2996,9 +3005,18 @@
         },
         async deletePacRow(id) {
             if (!confirm('Is PAC Code ko delete karein?')) return;
-            await fetch(`/api/pac/${id}`, { method: 'DELETE' });
-            notifyPacChanged();
-            const t = getActivePacTarget(); if (t) renderPacCodeTool(t);
+            try {
+                const res = await fetch(`/api/pac/${id}`, { method: 'DELETE' });
+                const json = await res.json().catch(() => ({}));
+                if (!res.ok || !json.success) {
+                    alert(json.error || 'PAC delete nahi ho paya');
+                    return;
+                }
+                notifyPacChanged();
+                const t = getActivePacTarget(); if (t) renderPacCodeTool(t);
+            } catch (e) {
+                alert('PAC delete error: ' + e.message);
+            }
         },
         async bulkAddPacs() {
             const rawText = (document.getElementById('tPacBulkText')?.value || '').trim();

@@ -108,7 +108,38 @@ router.post('/restore', async (req, res) => {
         if (!meta || !numId) {
             return res.status(400).json({ success: false, error: 'Galat item type ya id' });
         }
-        await query(`UPDATE ${meta.table} SET IsActive = 1 WHERE ${meta.idCol} = @id AND UserID = @userId`, { id: numId, userId });
+        if (type === 'customer') {
+            const targetRes = await query(
+                `SELECT CustomerName, Phone, AadhaarNumber FROM Customers WHERE CustomerID = @id AND UserID = @userId AND IsActive = 0`,
+                { id: numId, userId }
+            );
+            if (!targetRes.recordset.length) {
+                return res.status(404).json({ success: false, error: 'Customer recycle bin me nahi mila' });
+            }
+            const c = targetRes.recordset[0];
+            if (c.AadhaarNumber && /^\d{12}$/.test(String(c.AadhaarNumber).trim())) {
+                const dupA = await query(
+                    `SELECT TOP 1 CustomerID FROM Customers WHERE UserID = @userId AND IsActive = 1 AND AadhaarNumber = @aadhaar AND CustomerID != @id`,
+                    { userId, aadhaar: String(c.AadhaarNumber).trim(), id: numId }
+                );
+                if (dupA.recordset.length) {
+                    return res.status(409).json({ success: false, error: 'Is Aadhaar number ka active customer pehle se maujood hai.' });
+                }
+            }
+            if (c.Phone && String(c.Phone).trim()) {
+                const dupP = await query(
+                    `SELECT TOP 1 CustomerID FROM Customers WHERE UserID = @userId AND IsActive = 1 AND LOWER(CustomerName) = LOWER(@name) AND Phone = @phone AND CustomerID != @id`,
+                    { userId, name: String(c.CustomerName || '').trim(), phone: String(c.Phone).trim(), id: numId }
+                );
+                if (dupP.recordset.length) {
+                    return res.status(409).json({ success: false, error: 'Is naam aur phone ka active customer pehle se maujood hai.' });
+                }
+            }
+        }
+        const updRes = await query(`UPDATE ${meta.table} SET IsActive = 1 WHERE ${meta.idCol} = @id AND UserID = @userId`, { id: numId, userId });
+        if (!updRes.rowsAffected?.[0]) {
+            return res.status(404).json({ success: false, error: `${meta.label} nahi mila` });
+        }
         res.json({ success: true, message: `${meta.label} wapas aa gaya!` });
     } catch (err) {
         console.error('Recycle Bin restore error:', err);
@@ -125,7 +156,10 @@ router.delete('/:type/:id', async (req, res) => {
         if (!meta || !numId) {
             return res.status(400).json({ success: false, error: 'Galat item type ya id' });
         }
-        await query(`DELETE FROM ${meta.table} WHERE ${meta.idCol} = @id AND UserID = @userId`, { id: numId, userId });
+        const delRes = await query(`DELETE FROM ${meta.table} WHERE ${meta.idCol} = @id AND UserID = @userId`, { id: numId, userId });
+        if (!delRes.rowsAffected?.[0]) {
+            return res.status(404).json({ success: false, error: `${meta.label} nahi mila` });
+        }
         res.json({ success: true, message: 'Hamesha ke liye mita diya gaya' });
     } catch (err) {
         // FK constraint (547) — juda hua data hai

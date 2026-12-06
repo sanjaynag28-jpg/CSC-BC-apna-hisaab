@@ -197,10 +197,10 @@ router.get(['/', '/transactions'], async (req, res) => {
             }
 
             if (!isNaN(numericId) && numericId > 0) {
-                whereClause += ` AND (b.CustomerID = @searchId OR b.SNCode = @searchRaw OR b.ModuleCode = @searchRaw OR b.SNCode LIKE @search ESCAPE '\\' OR b.ModuleCode LIKE @search ESCAPE '\\' OR b.CustomerName LIKE @search ESCAPE '\\' OR b.CustomerPhone LIKE @search ESCAPE '\\' OR b.CustomerAadhaarLast4 LIKE @search ESCAPE '\\' OR b.RRN_UTR LIKE @search ESCAPE '\\' OR b.BankName LIKE @search ESCAPE '\\' OR b.AccountNumber LIKE @search ESCAPE '\\'${aadhaarClause})`;
+                whereClause += ` AND (b.CustomerID = @searchId OR b.SNCode = @searchRaw OR b.ModuleCode = @searchRaw OR b.SNCode LIKE @search ESCAPE '\\' OR b.ModuleCode LIKE @search ESCAPE '\\' OR b.CustomerName LIKE @search ESCAPE '\\' OR b.CustomerPhone LIKE @search ESCAPE '\\' OR c.Phone LIKE @search ESCAPE '\\' OR b.CustomerAadhaarLast4 LIKE @search ESCAPE '\\' OR b.RRN_UTR LIKE @search ESCAPE '\\' OR b.BankName LIKE @search ESCAPE '\\' OR b.AccountNumber LIKE @search ESCAPE '\\'${aadhaarClause})`;
                 params.searchId = numericId;
             } else {
-                whereClause += ` AND (b.SNCode = @searchRaw OR b.ModuleCode = @searchRaw OR b.SNCode LIKE @search ESCAPE '\\' OR b.ModuleCode LIKE @search ESCAPE '\\' OR b.CustomerName LIKE @search ESCAPE '\\' OR b.CustomerPhone LIKE @search ESCAPE '\\' OR b.CustomerAadhaarLast4 LIKE @search ESCAPE '\\' OR b.RRN_UTR LIKE @search ESCAPE '\\' OR b.BankName LIKE @search ESCAPE '\\' OR b.AccountNumber LIKE @search ESCAPE '\\'${aadhaarClause})`;
+                whereClause += ` AND (b.SNCode = @searchRaw OR b.ModuleCode = @searchRaw OR b.SNCode LIKE @search ESCAPE '\\' OR b.ModuleCode LIKE @search ESCAPE '\\' OR b.CustomerName LIKE @search ESCAPE '\\' OR b.CustomerPhone LIKE @search ESCAPE '\\' OR c.Phone LIKE @search ESCAPE '\\' OR b.CustomerAadhaarLast4 LIKE @search ESCAPE '\\' OR b.RRN_UTR LIKE @search ESCAPE '\\' OR b.BankName LIKE @search ESCAPE '\\' OR b.AccountNumber LIKE @search ESCAPE '\\'${aadhaarClause})`;
             }
         }
 
@@ -218,11 +218,14 @@ router.get(['/', '/transactions'], async (req, res) => {
 
         const result = await query(`
             SELECT
-                b.BCID, b.GlobalSerialNo, b.SNCode, b.ModuleCode, b.TransDate, b.TransTime, b.ServiceType, b.CustomerName, b.CustomerPhone,
+                b.BCID, b.GlobalSerialNo, b.SNCode, b.ModuleCode, b.TransDate, b.TransTime, b.ServiceType,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.CustomerName)), ''), b.CustomerName) as CustomerName,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.Phone)), ''), b.CustomerPhone) as CustomerPhone,
                 b.CustomerAadhaarLast4, b.BankName, b.AccountNumber, b.IFSC, b.BeneficiaryName,
                 b.Amount, b.CommissionEarned, b.CustomerCharge, b.NetProfit,
                 b.CashAccountID, b.PortalAccountID, b.PortalName, b.QRProvider, b.QROperation, b.RRN_UTR,
-                b.Status, b.Notes, b.CreatedAt, b.UpdatedAt, b.Metadata, b.CustomerID, b.DateOfBirth,
+                b.Status, b.Notes, b.CreatedAt, b.UpdatedAt, b.Metadata, b.CustomerID,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.DateOfBirth)), ''), b.DateOfBirth) as DateOfBirth,
                 b.CreatedByUserID, b.CreatedByName,
                 -- Portal fallback: PortalName khali ho to Notes se pehla segment (purana data)
                 CASE WHEN b.PortalName IS NULL OR LTRIM(RTRIM(b.PortalName)) = '' THEN NULLIF(LTRIM(RTRIM(SUBSTRING(b.Notes, 1, INSTR(IFNULL(b.Notes, '') || '|', '|') - 1))), '') ELSE b.PortalName END AS PortalNameDisplay,
@@ -235,6 +238,7 @@ router.get(['/', '/transactions'], async (req, res) => {
                 ca.AccountName as CashAccountName,
                 pa.AccountName as PortalAccountName,
                 c.CustomerName as LinkedCustomerName,
+                c.Phone as LinkedCustomerPhone,
                 c.AadhaarNumber as LinkedCustomerAadhaar,
                 c.CurrentBalance as LinkedCustomerBalance
             FROM BCTransactions b
@@ -269,11 +273,14 @@ router.get('/:id', async (req, res, next) => {
 
         const result = await query(`
             SELECT
-                b.BCID, b.GlobalSerialNo, b.SNCode, b.ModuleCode, b.TransDate, b.TransTime, b.ServiceType, b.CustomerName, b.CustomerPhone,
+                b.BCID, b.GlobalSerialNo, b.SNCode, b.ModuleCode, b.TransDate, b.TransTime, b.ServiceType,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.CustomerName)), ''), b.CustomerName) as CustomerName,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.Phone)), ''), b.CustomerPhone) as CustomerPhone,
                 b.CustomerAadhaarLast4, b.BankName, b.AccountNumber, b.IFSC, b.BeneficiaryName,
                 b.Amount, b.CommissionEarned, b.CustomerCharge, b.NetProfit,
                 b.CashAccountID, b.PortalAccountID, b.PortalName, b.QRProvider, b.QROperation, b.RRN_UTR,
-                b.Status, b.Notes, b.CreatedAt, b.UpdatedAt, b.Metadata, b.CustomerID, b.DateOfBirth,
+                b.Status, b.Notes, b.CreatedAt, b.UpdatedAt, b.Metadata, b.CustomerID,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.DateOfBirth)), ''), b.DateOfBirth) as DateOfBirth,
                 b.CreatedByUserID, b.CreatedByName,
                 CASE WHEN b.PortalName IS NULL OR LTRIM(RTRIM(b.PortalName)) = '' THEN NULLIF(LTRIM(RTRIM(SUBSTRING(b.Notes, 1, INSTR(IFNULL(b.Notes, '') || '|', '|') - 1))), '') ELSE b.PortalName END AS PortalNameDisplay,
                 ISNULL(b.AccountBalance, CASE 
@@ -284,6 +291,7 @@ router.get('/:id', async (req, res, next) => {
                 ca.AccountName as CashAccountName,
                 pa.AccountName as PortalAccountName,
                 c.CustomerName as LinkedCustomerName,
+                c.Phone as LinkedCustomerPhone,
                 c.AadhaarNumber as LinkedCustomerAadhaar,
                 c.CurrentBalance as LinkedCustomerBalance
             FROM BCTransactions b
@@ -326,12 +334,12 @@ router.get('/session/today', async (req, res) => {
                     SELECT 
                         ISNULL(SUM(CASE WHEN ServiceType = 'Cash Deposit' THEN Amount WHEN ServiceType = 'Money Transfer' THEN Amount WHEN ServiceType = 'QR Pay' AND QROperation = 'Send - Cash Taken from Customer' THEN Amount ELSE 0 END), 0) +
                         ISNULL(SUM(ISNULL(CustomerCharge, 0)), 0) +
-                        ISNULL((SELECT SUM(Amount) FROM Transactions WHERE TransDate = @today AND UserID = @userId AND (
+                        ISNULL((SELECT SUM(Amount) FROM Transactions WHERE TransDate = @today AND UserID = @userId AND IsDeleted = 0 AND (
                             (TransType = 'Transfer' AND ToAccountID IN (SELECT AccountID FROM Accounts WHERE AccountType = 'Cash' AND UserID = @userId))
                             OR (TransType = 'Income' AND AccountID IN (SELECT AccountID FROM Accounts WHERE AccountType = 'Cash' AND UserID = @userId))
                         )), 0) as CashIn,
                         ISNULL(SUM(CASE WHEN ServiceType = 'Cash Withdrawal' THEN Amount WHEN ServiceType = 'QR Pay' AND QROperation = 'Cash Given to Customer' THEN Amount ELSE 0 END), 0) +
-                        ISNULL((SELECT SUM(Amount) FROM Transactions WHERE TransDate = @today AND TransType = 'Expense' AND UserID = @userId AND AccountID IN (SELECT AccountID FROM Accounts WHERE AccountType = 'Cash' AND UserID = @userId)), 0) as CashOut
+                        ISNULL((SELECT SUM(Amount) FROM Transactions WHERE TransDate = @today AND TransType = 'Expense' AND UserID = @userId AND IsDeleted = 0 AND AccountID IN (SELECT AccountID FROM Accounts WHERE AccountType = 'Cash' AND UserID = @userId)), 0) as CashOut
                     FROM BCTransactions
                     WHERE TransDate = @today AND Status = 'Success' AND UserID = @userId
                 `, { today, userId });

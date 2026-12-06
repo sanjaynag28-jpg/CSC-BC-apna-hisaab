@@ -413,16 +413,31 @@ async function updateServiceRecord(recordId, input, userId) {
             moduleCode: cur.ModuleCodeSerial
         };
 
+        let fetchedCustName = null;
+        if (cur.CustomerID) {
+            try {
+                const cRes = await tQuery(`SELECT CustomerName FROM Customers WHERE CustomerID = @cid`, { cid: cur.CustomerID });
+                fetchedCustName = cRes.recordset?.[0]?.CustomerName || null;
+            } catch (_) { }
+        }
+        let fetchedServiceName = null;
+        if (cur.ServiceID) {
+            try {
+                const sRes = await tQuery(`SELECT ServiceName FROM ServiceDefinitions WHERE ServiceID = @sid`, { sid: cur.ServiceID });
+                fetchedServiceName = sRes.recordset?.[0]?.ServiceName || null;
+            } catch (_) { }
+        }
+
         await writeMirrors(tQuery, {
             recordId: id, moduleCode, modulePrefix,
             customerId: cur.CustomerID, userId, recordDate: cur.RecordDate,
             govtFee, operatorFee, totalFee, paidAmount, balanceAmount,
             paymentMode: input.paymentMode || cur.PaymentMode,
             referenceNo,
-            customerName: null,
+            customerName: fetchedCustName,
             walletAccountId,
             cashAccountId,
-            sn, serviceName: null
+            sn, serviceName: fetchedServiceName
         });
 
         return { recordID: id, totalFee, paidAmount, balanceAmount, status };

@@ -25,7 +25,7 @@ const SYNC_TABLES = [
     ] },
     { table: 'BCTransactions', pk: 'BCID', fks: [
         { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' },
-        { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' },
+        { col: 'CashAccountID', ref: 'Accounts', refPk: 'AccountID' },
         { col: 'PortalAccountID', ref: 'Accounts', refPk: 'AccountID' }
     ] },
     { table: 'KhataEntries', pk: 'KhataID', fks: [
@@ -40,11 +40,13 @@ const SYNC_TABLES = [
     ] },
     { table: 'BillPayments', pk: 'PaymentID', fks: [
         { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' },
-        { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' }
+        { col: 'WalletAccountID', ref: 'Accounts', refPk: 'AccountID' },
+        { col: 'CashAccountID', ref: 'Accounts', refPk: 'AccountID' }
     ] },
     { table: 'ServiceRecords', pk: 'RecordID', fks: [
         { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' },
-        { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' }
+        { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' },
+        { col: 'CashAccountID', ref: 'Accounts', refPk: 'AccountID' }
     ] },
     { table: 'CSCApplications', pk: 'AppID', fks: [
         { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' },

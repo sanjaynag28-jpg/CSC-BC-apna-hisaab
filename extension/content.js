@@ -115,6 +115,18 @@
     // LIVE AADHAAR INPUT WATCHER (Captures full 12 digits while typing on portal)
     // Supports plaintext inputs (Digipay Lite) AND live-masked inputs (Digipay Web XXXX-XXXX-1234)
     // ========================================================================
+    function notifyBackgroundTypedAadhaar(digits) {
+        try {
+            if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id) {
+                chrome.runtime.sendMessage({
+                    action: 'RECORD_TYPED_AADHAAR',
+                    fullAadhaar: digits,
+                    origin: location.origin || location.href
+                }, () => { void chrome.runtime.lastError; });
+            }
+        } catch (_) {}
+    }
+
     function watchAadhaarInputs() {
         const isValidAadhaar = (digits) => {
             if (typeof digits !== 'string' || !/^[0-9]{12}$/.test(digits) ||
@@ -148,18 +160,6 @@
             }
             return checksum === 0;
         };
-
-        function notifyBackgroundTypedAadhaar(digits) {
-            try {
-                if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id) {
-                    chrome.runtime.sendMessage({
-                        action: 'RECORD_TYPED_AADHAAR',
-                        fullAadhaar: digits,
-                        origin: location.origin || location.href
-                    }, () => { void chrome.runtime.lastError; });
-                }
-            } catch (_) {}
-        }
 
         const recordPotentialAadhaar = (val, sourceEl = null) => {
             if (!val) return false;

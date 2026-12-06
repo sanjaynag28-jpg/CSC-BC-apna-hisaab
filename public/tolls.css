@@ -27,7 +27,7 @@ body.tolls-standalone #page-tolls.active {
     border: none;
     background: #ffffff;
     color: #0f172a;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
 /* Top Green Header Bar (~48px) */
@@ -842,7 +842,7 @@ body.tolls-standalone #page-tolls.active {
     font-size: 22px;
     font-weight: 500;
     line-height: 26.4px;
-    font-family: Rajdhani, "Noto Sans Devanagari", system-ui, sans-serif;
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 #page-tolls .ap-upload-btn {
     display: inline-flex;

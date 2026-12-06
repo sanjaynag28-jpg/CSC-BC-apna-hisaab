@@ -125,7 +125,10 @@ router.get(['/', '/applications'], async (req, res) => {
         const sql = `
             SELECT 
                 a.*,
-                COALESCE(a.DateOfBirth, c.DateOfBirth) as CustomerDOB,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.CustomerName)), ''), a.CustomerName) as CustomerName,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.Phone)), ''), a.CustomerPhone) as CustomerPhone,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.AadhaarNumber)), ''), a.CustomerAadhaar) as CustomerAadhaar,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.DateOfBirth)), ''), a.DateOfBirth) as CustomerDOB,
                 c.DateOfBirth as LinkedCustomerDOB,
                 c.CustomerName as LinkedCustomerName,
                 c.Phone as LinkedCustomerPhone,
@@ -552,7 +555,10 @@ router.get('/:id', async (req, res) => {
         const sql = `
             SELECT 
                 a.*,
-                COALESCE(a.DateOfBirth, c.DateOfBirth) as CustomerDOB,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.CustomerName)), ''), a.CustomerName) as CustomerName,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.Phone)), ''), a.CustomerPhone) as CustomerPhone,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.AadhaarNumber)), ''), a.CustomerAadhaar) as CustomerAadhaar,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.DateOfBirth)), ''), a.DateOfBirth) as CustomerDOB,
                 c.DateOfBirth as LinkedCustomerDOB,
                 c.CustomerName as LinkedCustomerName,
                 c.Phone as LinkedCustomerPhone,

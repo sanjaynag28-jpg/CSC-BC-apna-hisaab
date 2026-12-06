@@ -90,8 +90,8 @@ function redactSensitive(input) {
     let s = String(input);
     // JWT tokens
     s = s.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_JWT]');
-    // Key-value secrets (supports plain k=v, Authorization: Bearer tok, and JSON "key": "value")
-    s = s.replace(/((?:"?(?:JWT_SECRET|ApiToken|password|passwd|secret|X-Ingest-Key|X-Admin-Key|Authorization)"?\s*[:=]\s*)"?)(?:Bearer\s+)?[^"\s,;'"&}]+("?)/gi, '$1[REDACTED]$2');
+    // Key-value secrets (supports plain k=v, Authorization: Bearer tok, and JSON "key": "value" including spaces)
+    s = s.replace(/((?:"?(?:JWT_SECRET|ApiToken|password|passwd|secret|X-Ingest-Key|X-Admin-Key|Authorization)"?\s*[:=]\s*)"?)(?:Bearer\s+)?(?:"[^"]*"|'[^']*'|[^"\s,;'"&}]+)("?)/gi, '$1[REDACTED]$2');
     // 10-digit Indian mobile numbers (check before 12-digit Aadhaar so +91XXXXXXXXXX is caught first)
     s = s.replace(/(?:\+91[\s-]?|\b)[6-9]\d{9}\b/g, '[PHONE]');
     // 12-digit Aadhaar numbers (plain, spaced, or hyphenated)

@@ -1,5 +1,5 @@
 // BCTransactions me PortalName (AEPS portal source) column add + Notes se backfill
-const { query, closePool } = require('D:/Cash Managment BC/database/db');
+const { query, closePool } = require('./db');
 function portalFromNotes(notes){
   if(!notes) return null;
   let n=String(notes).trim();
@@ -14,10 +14,11 @@ function portalFromNotes(notes){
 (async()=>{
   try{
     // 1) column exists?
-    let c=await query(`SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME='BCTransactions' AND COLUMN_NAME='PortalName'`);
-    if(c.recordset.length===0){
+    let cols = await query(`PRAGMA table_info("BCTransactions")`);
+    const hasPortalName = (cols.recordset || []).some(r => String(r.name || '').toLowerCase() === 'portalname');
+    if (!hasPortalName) {
       console.log('Adding PortalName column...');
-      await query(`ALTER TABLE BCTransactions ADD PortalName NVARCHAR(100) NULL`);
+      await query(`ALTER TABLE BCTransactions ADD COLUMN PortalName TEXT NULL`);
       console.log(' added');
     } else console.log('PortalName column already exists');
 

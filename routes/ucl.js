@@ -28,7 +28,7 @@ try {
 
 const { query, withTransaction, sql } = require('../database/db');
 const { logAudit } = require('../utils/auditLogger');
-const { escapeLike, assertOwnedAccount } = require('../utils/helpers');
+const { escapeLike, assertOwnedAccount, clampInt, parseId, parseOptionalId } = require('../utils/helpers');
 const { resolveOrCreateCustomer } = require('../database/customerAutoRegister');
 const { registerGlobalTransaction, updateGlobalTransaction, deactivateGlobalTransaction } = require('../database/globalTxnRegistry');
 const { addKhataEntry, refreshCustomerBalance } = require('../database/khataEngine');
@@ -459,13 +459,13 @@ router.get('/', async (req, res) => {
         if (search && search.trim()) {
             params.search = `%${escapeLike(search.trim())}%`;
             whereClause += ` AND (
-                u.CustomerName LIKE @search OR
-                u.CustomerPhone LIKE @search OR
-                u.AadhaarLast4 LIKE @search OR
-                u.SID LIKE @search OR
-                u.SerialNo LIKE @search OR
-                u.SNCode LIKE @search OR
-                u.PACCode LIKE @search
+                u.CustomerName LIKE @search ESCAPE '\\' OR
+                u.CustomerPhone LIKE @search ESCAPE '\\' OR
+                u.AadhaarLast4 LIKE @search ESCAPE '\\' OR
+                u.SID LIKE @search ESCAPE '\\' OR
+                u.SerialNo LIKE @search ESCAPE '\\' OR
+                u.SNCode LIKE @search ESCAPE '\\' OR
+                u.PACCode LIKE @search ESCAPE '\\'
             )`;
         }
 
@@ -491,15 +491,20 @@ router.get('/', async (req, res) => {
         const kpi = kpiRes.recordset[0] || {};
 
         // Paginated rows
-        const offset = (Math.max(1, parseInt(page)) - 1) * parseInt(limit);
+        const pageNum = clampInt(page, 1, 100000, 1);
+        const limitNum = clampInt(limit, 1, 200, 50);
+        const offset = (pageNum - 1) * limitNum;
         params.offset = offset;
-        params.limit = parseInt(limit);
+        params.limit = limitNum;
 
         const rowsRes = await query(`
             SELECT 
                 u.*,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.CustomerName)), ''), u.CustomerName) AS CustomerName,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.Phone)), ''), u.CustomerPhone) AS CustomerPhone,
                 c.CustomerName AS RegisteredCustomerName,
                 c.Phone AS RegisteredCustomerPhone,
+                c.AadhaarNumber AS LinkedCustomerAadhaar,
                 a.AccountName
             FROM UCLUpdates u
             LEFT JOIN Customers c ON u.CustomerID = c.CustomerID
@@ -513,8 +518,8 @@ router.get('/', async (req, res) => {
             success: true,
             data: rowsRes.recordset,
             total,
-            page: parseInt(page),
-            limit: parseInt(limit),
+            page: pageNum,
+            limit: limitNum,
             stats: {
                 total: kpi.TotalCount || 0,
                 pending: kpi.PendingCount || 0,
@@ -849,8 +854,11 @@ router.get('/:id', async (req, res) => {
         const recRes = await query(`
             SELECT 
                 u.*,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.CustomerName)), ''), u.CustomerName) AS CustomerName,
+                COALESCE(NULLIF(LTRIM(RTRIM(c.Phone)), ''), u.CustomerPhone) AS CustomerPhone,
                 c.CustomerName AS RegisteredCustomerName,
                 c.Phone AS RegisteredCustomerPhone,
+                c.AadhaarNumber AS LinkedCustomerAadhaar,
                 a.AccountName
             FROM UCLUpdates u
             LEFT JOIN Customers c ON u.CustomerID = c.CustomerID
@@ -864,7 +872,7 @@ router.get('/:id', async (req, res) => {
 
         res.json({ success: true, data: recRes.recordset[0] });
     } catch (err) {
-        res.status(500).json({ success: false, error: err.message });
+        res.status(err.status || 500).json({ success: false, error: err.message });
     }
 });
 
@@ -874,7 +882,8 @@ router.get('/:id', async (req, res) => {
 router.put('/:id', async (req, res) => {
     try {
         const userId = req.user.UserID;
-        const id = parseInt(req.params.id);
+        const id = parseId(req.params.id);
+        if (!id) return res.status(400).json({ success: false, error: 'Invalid UCL ID' });
         const body = req.body;
 
         const customerName = (body.customerName || body.CustomerName || '').trim();
@@ -908,14 +917,21 @@ router.put('/:id', async (req, res) => {
             return res.status(400).json({ success: false, error: lengthErr });
         }
 
+        const requestedAccId = parseOptionalId(body.accountId !== undefined ? body.accountId : body.AccountID);
+
         await withTransaction(async (tQuery) => {
             const curRes = await tQuery(`SELECT * FROM UCLUpdates WHERE UCLID = @id AND UserID = @userId AND IsDeleted = 0`, { id, userId });
             if (!curRes.recordset?.length) {
-                throw new Error('UCL Update record nahi mila');
+                const err = new Error('UCL Update record nahi mila');
+                err.status = 404;
+                throw err;
             }
             const old = curRes.recordset[0];
             const effCustomerId = old.CustomerID;
             const finalCustName = customerName || old.CustomerName;
+            if (requestedAccId) {
+                await assertOwnedAccount(tQuery, requestedAccId, userId, 'Account');
+            }
 
             // 1. Update UCL Record
             await tQuery(`
@@ -933,6 +949,7 @@ router.put('/:id', async (req, res) => {
                     PaidAmount = @paidAmount,
                     BalanceAmount = @balanceAmount,
                     PaymentMode = @paymentMode,
+                    AccountID = COALESCE(@accountId, AccountID),
                     Status = @status,
                     Notes = @notes,
                     UpdatedAt = GETDATE()
@@ -952,6 +969,7 @@ router.put('/:id', async (req, res) => {
                 paidAmount,
                 balanceAmount,
                 paymentMode,
+                accountId: requestedAccId,
                 status,
                 notes
             });
@@ -970,10 +988,6 @@ router.put('/:id', async (req, res) => {
 
             // 3. Transactions Mirror Update (handles initial 0 paid -> >0 and account change)
             const oldPaid = parseFloat(old.PaidAmount || 0);
-            const requestedAccId = body.accountId || body.AccountID ? parseInt(body.accountId || body.AccountID, 10) : null;
-            if (requestedAccId) {
-                await assertOwnedAccount(tQuery, requestedAccId, userId, 'Account');
-            }
             const mRes = await tQuery(`SELECT TOP 1 TransactionID, AccountID FROM Transactions WHERE SourceModule = 'UCL' AND SourceID = @id AND UserID = @userId AND IsDeleted = 0`, { id, userId });
             if (mRes.recordset?.length) {
                 const oldAccId = mRes.recordset[0].AccountID;
@@ -1039,6 +1053,7 @@ router.put('/:id', async (req, res) => {
                             hasGot = true;
                             if (paidAmount <= 0) {
                                 await tQuery(`DELETE FROM KhataEntries WHERE KhataID = @kid`, { kid: ke.KhataID });
+                                await deactivateGlobalTransaction('Khata', ke.KhataID, tQuery);
                             } else {
                                 await tQuery(`UPDATE KhataEntries SET Amount = @amt, Description = @desc, UpdatedAt = GETDATE() WHERE KhataID = @kid`, {
                                     amt: paidAmount,
@@ -1116,7 +1131,7 @@ router.put('/:id', async (req, res) => {
         res.json({ success: true, message: 'UCL record safaltapoorvak update ho gaya' });
     } catch (err) {
         console.error('[UCL Update Error]:', err);
-        res.status(500).json({ success: false, error: friendlyUclError(err) });
+        res.status(err.status || 500).json({ success: false, error: err.status ? err.message : friendlyUclError(err) });
     }
 });
 
@@ -1126,14 +1141,20 @@ router.put('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
     try {
         const userId = req.user.UserID;
-        const id = parseInt(req.params.id);
+        const id = parseId(req.params.id);
+        if (!id) return res.status(400).json({ success: false, error: 'Invalid UCL ID' });
 
         await withTransaction(async (tQuery) => {
             // Record owner + account BEFORE deleting mirrors (delete ke baad nahi milega).
             const uclRec = await tQuery(
-                `SELECT CustomerID, AccountID FROM UCLUpdates WHERE UCLID = @id AND UserID = @userId`,
+                `SELECT CustomerID, AccountID FROM UCLUpdates WHERE UCLID = @id AND UserID = @userId AND IsDeleted = 0`,
                 { id, userId }
             );
+            if (!uclRec.recordset?.length) {
+                const err = new Error('UCL update record nahi mila');
+                err.status = 404;
+                throw err;
+            }
             const custId = uclRec.recordset[0]?.CustomerID;
             const uclAccountId = uclRec.recordset[0]?.AccountID || null;
 
@@ -1174,7 +1195,14 @@ router.delete('/:id', async (req, res) => {
                 WHERE UsedForUCLID = @id AND UserID = @userId
             `, { id, userId });
 
-            // Remove Khata entries
+            // Remove Khata entries & deactivate their global registry entries
+            const khataRows = await tQuery(
+                `SELECT KhataID FROM KhataEntries WHERE SourceModule = 'UCL' AND SourceID = @id AND UserID = @userId`,
+                { id, userId }
+            );
+            for (const kr of khataRows.recordset || []) {
+                await deactivateGlobalTransaction('Khata', kr.KhataID, tQuery);
+            }
             await tQuery(`
                 DELETE FROM KhataEntries
                 WHERE SourceModule = 'UCL' AND SourceID = @id AND UserID = @userId
@@ -1201,7 +1229,7 @@ router.delete('/:id', async (req, res) => {
 
         res.json({ success: true, message: 'UCL record hata diya gaya' });
     } catch (err) {
-        res.status(500).json({ success: false, error: err.message });
+        res.status(err.status || 500).json({ success: false, error: err.message });
     }
 });
 

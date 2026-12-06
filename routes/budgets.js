@@ -58,6 +58,17 @@ router.post('/', async (req, res) => {
             return res.status(400).json({ success: false, error: 'Alert percent 0-100 ke beech hona chahiye' });
         }
 
+        const categoryId = parseOptionalId(CategoryID);
+        if (categoryId) {
+            const catCheck = await query(`
+                SELECT CategoryID FROM Categories
+                WHERE CategoryID = @categoryId AND (UserID = @userId OR UserID IS NULL) AND IsActive = 1
+            `, { categoryId, userId });
+            if (catCheck.recordset.length === 0) {
+                return res.status(403).json({ success: false, error: 'Selected Category aapke account me nahi mila' });
+            }
+        }
+
         const result = await query(`
             INSERT INTO Budgets (UserID, BudgetName, CategoryID, BudgetMonth, BudgetYear, BudgetAmount, AlertPercent)
             OUTPUT INSERTED.*
@@ -65,7 +76,7 @@ router.post('/', async (req, res) => {
         `, {
             userId,
             name: String(BudgetName).trim(),
-            categoryId: parseOptionalId(CategoryID),
+            categoryId,
             month,
             year,
             amount,

@@ -50,7 +50,7 @@ async function registerGlobalTransaction({ sourceModule, recordId, entityName, a
     // DB-driven module config (TxnModules); hardcoded maps sirf fallback hain.
     const modConfig = await resolveModule(sourceModule);
     const prefix = (modConfig && modConfig.prefix) || MODULE_PREFIXES[sourceModule] || sourceModule.substring(0, 4).toUpperCase();
-    const cleanDate = transDate ? new Date(transDate) : new Date();
+    const cleanDate = transDate ? moment(transDate).format('YYYY-MM-DD') : moment().format('YYYY-MM-DD');
     // Use local string format if createdAt explicitly provided, else use SQL Server GETDATE()
     const cleanCreated = createdAt ? moment(createdAt).format('YYYY-MM-DD HH:mm:ss') : null;
     const createdAtSql = cleanCreated ? '@cleanCreated' : 'GETDATE()';

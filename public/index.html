@@ -41,7 +41,7 @@
                     var targetV = updData.targetVersion || '';
                     var d = document.createElement('div');
                     d.id = 'cmbc-post-update-splash';
-                    d.style.cssText = 'position:fixed;inset:0;background:linear-gradient(160deg,#0f172a 0%,#1e293b 100%);z-index:999999999;display:flex;align-items:center;justify-content:center;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:16px;';
+                    d.style.cssText = 'position:fixed;inset:0;background:linear-gradient(160deg,#0f172a 0%,#1e293b 100%);z-index:999999999;display:flex;align-items:center;justify-content:center;color:#fff;font-family:"Segoe UI",-apple-system,BlinkMacSystemFont,Roboto,"Helvetica Neue",Arial,sans-serif;padding:16px;';
                     d.innerHTML = '<div style="background:rgba(255,255,255,0.03);border:1.5px solid rgba(96,165,250,0.4);border-radius:20px;padding:36px 32px;width:100%;max-width:540px;box-shadow:0 25px 70px rgba(0,0,0,0.8);text-align:center;">' +
                         '<div style="font-size:48px;margin-bottom:12px;">🚀</div>' +
                         '<h2 style="margin:0 0 8px;font-size:20px;font-weight:800;color:#f8fafc;">सिस्टम अपडेट सफलतापूर्वक लागू हुआ ' + (targetV ? '(v' + targetV + ')' : '') + '</h2>' +

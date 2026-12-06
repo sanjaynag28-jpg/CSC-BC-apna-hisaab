@@ -11,7 +11,8 @@ const ALWAYS_DENIED_PREFIXES = [
     '/admin',
     '/database',
     '/recyclebin',
-    '/history'
+    '/history',
+    '/sync'
 ];
 
 const WRITE_DENIED_PREFIXES = [
@@ -39,7 +40,7 @@ const EXACT_OR_PREFIX_DENIED = [
 ];
 
 function normalizeApiPath(rawPath) {
-    let clean = String(rawPath || '').split('?')[0].replace(/\/+$/, '').toLowerCase();
+    let clean = String(rawPath || '').split('?')[0].replace(/\/+/g, '/').replace(/\/+$/, '').toLowerCase();
     if (clean === '/api') clean = '/';
     else if (clean.startsWith('/api/')) clean = clean.slice(4);
     return clean || '/';

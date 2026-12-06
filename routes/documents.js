@@ -33,7 +33,7 @@ const storage = multer.diskStorage({
 });
 
 const ALLOWED_MIMES = new Set([
-    'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'image/svg+xml',
+    'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp',
     'application/pdf',
     'application/msword',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -46,7 +46,7 @@ const ALLOWED_MIMES = new Set([
 
 // Allowed file extensions
 const ALLOWED_EXTENSIONS = new Set([
-    '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.svg',
+    '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp',
     '.pdf', '.txt', '.csv',
     '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx'
 ]);
@@ -111,7 +111,7 @@ function isExternalUrl(filePath) {
 
 const upload = multer({
     storage,
-    limits: { fileSize: 25 * 1024 * 1024, files: 10 }, // 25MB per file, max 10
+    limits: { fileSize: 25 * 1024 * 1024, files: 15 }, // 25MB per file, max 15
     fileFilter: (req, file, cb) => {
         const ext = path.extname(file.originalname || '').toLowerCase();
         if (!ALLOWED_EXTENSIONS.has(ext)) {
