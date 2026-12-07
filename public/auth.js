@@ -121,17 +121,17 @@
 
         const response = await originalFetch(url, options);
 
-        // Handle 401 Unauthorized for remote shop/staff calls (never lock Main PC localhost)
-        if (response.status === 401 && typeof url === 'string' && !url.includes('/api/auth/login')) {
-            console.warn('⚠️ Session expired or unauthorized (401):', url);
+        // Only terminate client login when backend explicitly signals session/login invalidation
+        // (never log the user out on non-session 401s like wrong LAN Sync PIN).
+        if (response.status === 401 && typeof url === 'string' && !url.includes('/api/auth/login') && !url.includes('/api/sync/')) {
             try {
                 const clone = response.clone();
                 clone.json().then(data => {
-                    handleSessionTermination(Boolean(data && data.sessionTerminated));
-                }).catch(() => handleSessionTermination(false));
-            } catch (e) {
-                handleSessionTermination(false);
-            }
+                    if (data && (data.requireLogin || data.sessionTerminated || data.accountDisabled)) {
+                        handleSessionTermination(Boolean(data.sessionTerminated));
+                    }
+                }).catch(() => { });
+            } catch (e) { }
         }
 
         return response;

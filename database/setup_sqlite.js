@@ -213,7 +213,10 @@ function prepareSchemaInput(db) {
     return { hasExistingTables, repairSchemaSql };
 }
 
-function finalizeSeedData(db, hasExistingTables) {
+function finalizeSeedData(db, hasExistingTables, options = {}) {
+    const skipAdminSeed = Boolean(options && options.skipAdminSeed);
+    const seedUid = Number(options && options.ownerUserId) || 1;
+    const schemaOnly = Boolean(options && options.schemaOnly);
     if (hasExistingTables) {
         const migrationApplied = db.prepare(`
             SELECT 1 FROM SchemaMigrations
@@ -234,10 +237,11 @@ function finalizeSeedData(db, hasExistingTables) {
             db.prepare(`INSERT OR IGNORE INTO SchemaMigrations (MigrationName) VALUES ('sqlite_integrity_constraints_v1')`).run();
         } catch (_) { }
     }
+    if (schemaOnly) return true;
 
-        // 2. Starter SuperAdmin user
+        // 2. Starter SuperAdmin user (skipped for isolated per-user DBs so .admin-login.txt is never overwritten)
         const userCount = db.prepare('SELECT COUNT(*) AS cnt FROM Users').get().cnt;
-        if (userCount === 0) {
+        if (!skipAdminSeed && userCount === 0) {
             const adminPassword = crypto.randomBytes(12).toString('base64').replace(/[^A-Za-z0-9]/g, '').slice(0, 14);
             const passwordHash = bcrypt.hashSync(adminPassword, 10);
             const apiToken = crypto.randomBytes(24).toString('hex');
@@ -279,7 +283,7 @@ function finalizeSeedData(db, hasExistingTables) {
             const existsMod = db.prepare('SELECT 1 FROM TxnModules WHERE ModuleCode = @code');
             const insMod = db.prepare(`
                 INSERT OR IGNORE INTO TxnModules (ModuleCode, ModuleName, Prefix, TargetTable, PrimaryKeyColumn, IsCore, IsActive, DisplayOrder, DocPrefix, RecordTable, SortOrder, UserID)
-                VALUES (@code, @name, @prefix, @tbl, @pk, 1, 1, @ord, @prefix, @tbl, @ord, 1)
+                VALUES (@code, @name, @prefix, @tbl, @pk, 1, 1, @ord, @prefix, @tbl, @ord, @seedUid)
             `);
             const starterMods = [
                 { code: 'CSC', name: 'CSC e-Governance Services', prefix: 'CSC', tbl: 'CSCApplications', pk: 'AppID', ord: 1 },
@@ -294,7 +298,7 @@ function finalizeSeedData(db, hasExistingTables) {
             ];
             for (const m of starterMods) {
                 if (!existsMod.get({ code: m.code })) {
-                    insMod.run(m);
+                    insMod.run({ ...m, seedUid });
                 }
             }
         } catch (_) { }
@@ -304,10 +308,10 @@ function finalizeSeedData(db, hasExistingTables) {
         if (accCount === 0) {
             const insAcc = db.prepare(`
                 INSERT INTO Accounts (AccountName, AccountType, BankName, OpeningBalance, CurrentBalance, Currency, IsActive, Color, Icon, UserID)
-                VALUES (@name, @type, @bank, 0, 0, 'INR', 1, @color, @icon, 1)
+                VALUES (@name, @type, @bank, 0, 0, 'INR', 1, @color, @icon, @seedUid)
             `);
-            insAcc.run({ name: 'PHYSICAL CASH', type: 'Cash', bank: null, color: '#10b981', icon: 'banknote' });
-            insAcc.run({ name: 'APNA BANK / PORTAL', type: 'Bank', bank: 'Main Bank', color: '#3b82f6', icon: 'landmark' });
+            insAcc.run({ name: 'PHYSICAL CASH', type: 'Cash', bank: null, color: '#10b981', icon: 'banknote', seedUid });
+            insAcc.run({ name: 'APNA BANK / PORTAL', type: 'Bank', bank: 'Main Bank', color: '#3b82f6', icon: 'landmark', seedUid });
         }
 
         // 4. Starter Categories
@@ -315,7 +319,7 @@ function finalizeSeedData(db, hasExistingTables) {
         if (catCount === 0) {
             const insCat = db.prepare(`
                 INSERT INTO Categories (CategoryName, CategoryType, Icon, Color, IsActive, UserID)
-                VALUES (@name, @type, @icon, @color, 1, 1)
+                VALUES (@name, @type, @icon, @color, 1, @seedUid)
             `);
             const cats = [
                 { name: 'CSC Service Fee', type: 'Income', icon: 'monitor', color: '#10b981' },
@@ -331,7 +335,7 @@ function finalizeSeedData(db, hasExistingTables) {
                 { name: 'Staff Salary', type: 'Expense', icon: 'users', color: '#f97316' },
                 { name: 'Other Expense', type: 'Expense', icon: 'minus-circle', color: '#64748b' }
             ];
-            for (const c of cats) insCat.run(c);
+            for (const c of cats) insCat.run({ ...c, seedUid });
         }
 
         // 5. Starter CSC Services
@@ -389,7 +393,7 @@ function finalizeSeedData(db, hasExistingTables) {
             if (cscCount === 0) {
                 const insCsc = db.prepare(`
                     INSERT INTO CSCServices (ServiceName, GovtFee, OperatorFee, DefaultDays, Icon, IsActive, SortOrder, UserID)
-                    VALUES (@name, @gFee, @oFee, @days, @icon, 1, @sort, 1)
+                    VALUES (@name, @gFee, @oFee, @days, @icon, 1, @sort, @seedUid)
                 `);
                 const svcs = [
                     { name: 'PAN Card (NSDL / UTI)', gFee: 107, oFee: 50, days: 12, icon: 'credit-card', sort: 1 },
@@ -408,7 +412,7 @@ function finalizeSeedData(db, hasExistingTables) {
                     { name: 'Aadhaar Seva (Update / Correction / eKYC)', gFee: 50, oFee: 50, days: 1, icon: 'id-card', sort: 14 },
                     { name: 'Anya Government / CSC Seva', gFee: 0, oFee: 50, days: 10, icon: 'package', sort: 15 }
                 ];
-                for (const s of svcs) insCsc.run(s);
+                for (const s of svcs) insCsc.run({ ...s, seedUid });
             }
         } catch (e) {
             console.warn('⚠️ CSC Services setup notice:', e.message);
@@ -420,7 +424,7 @@ function finalizeSeedData(db, hasExistingTables) {
             if (settingsCount === 0) {
                 const insSet = db.prepare(`
                     INSERT INTO SystemSettings (SettingKey, SettingValue, SettingGroup, Description, UpdatedAt, UserID)
-                    VALUES (@k, @v, @g, @d, datetime('now', 'localtime'), 1)
+                    VALUES (@k, @v, @g, @d, datetime('now', 'localtime'), @seedUid)
                 `);
                 const defaultSettings = [
                     { k: 'ShopName', v: 'AAPKI DUKAAN / HISAB BC', g: 'General', d: 'Dukaan ka naam' },
@@ -429,14 +433,14 @@ function finalizeSeedData(db, hasExistingTables) {
                     { k: 'Address', v: 'Main Market, Cash Management Counter', g: 'General', d: 'Dukaan ka pata' },
                     { k: 'Theme', v: 'light', g: 'Appearance', d: 'UI Theme' }
                 ];
-                for (const s of defaultSettings) insSet.run(s);
+                for (const s of defaultSettings) insSet.run({ ...s, seedUid });
             }
         } catch (_) { }
 
     return true;
 }
 
-function setupSQLite(existingDb) {
+function setupSQLite(existingDb, options = {}) {
     const dataDir = path.join(__dirname, 'data');
     if (!fs.existsSync(dataDir)) {
         fs.mkdirSync(dataDir, { recursive: true });
@@ -449,7 +453,7 @@ function setupSQLite(existingDb) {
     try {
         const { hasExistingTables, repairSchemaSql } = prepareSchemaInput(db);
         autoRepairSchema(db, repairSchemaSql);
-        return finalizeSeedData(db, hasExistingTables);
+        return finalizeSeedData(db, hasExistingTables, options);
     } finally {
         if (shouldClose && db) {
             db.close();

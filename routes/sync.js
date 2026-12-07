@@ -56,7 +56,12 @@ function normalizeUrl(raw) {
 }
 
 function requireSyncAdmin(req, res) {
-    const isAdmin = req.user && req.user.Role === 'SuperAdmin';
+    const role = req.user ? req.user.Role : '';
+    if (role === 'ShopOwner' || role === 'Operator') {
+        res.status(403).json({ success: false, error: 'Access denied: Aapka apna database lock hai; central LAN Sync sirf Admin ke liye hai.' });
+        return false;
+    }
+    const isAdmin = req.user && role === 'SuperAdmin';
     if (isAdmin || isLoopback(req)) return true;
     res.status(403).json({ success: false, error: 'Access denied: Sirf SuperAdmin ya local PC se LAN Sync settings badli ja sakti hain.' });
     return false;

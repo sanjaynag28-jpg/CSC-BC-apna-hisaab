@@ -212,6 +212,7 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1, stampUp
             // Map foreign keys via SyncUUID
             const mapped = { ...row };
             delete mapped.__fkSyncUUIDs;
+            delete mapped.__sourceSyncUUID;
             delete mapped[def.pk];
             if (colsSet.has('UserID')) mapped.UserID = targetUserId;
             if (colsSet.has('SyncDirty')) mapped.SyncDirty = 0;

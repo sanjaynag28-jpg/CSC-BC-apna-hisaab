@@ -8,11 +8,11 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmbc-lansync-test-'));
 process.env.CMBC_DB_PATH = path.join(tmpDir, 'test_lansync.db');
 process.env.CMBC_DEFER_DB_INIT = '1';
 
-const { getDb, query, initDatabase, closePool, getBaseDbPath, getReplicaDbPath, getActiveDbPath, switchActiveDb, readSyncMode } = require('../database/db');
+const { getDb, query, initDatabase, closePool, getBaseDbPath, getReplicaDbPath, getActiveDbPath, switchActiveDb, readSyncMode, getUserDbPath, resolveUserDbPath, runWithDbPath, ensureUserDbInitialized } = require('../database/db');
 const { runWithActor } = require('../utils/requestContext');
 const { getSyncConfigSync } = require('../database/syncSchema');
 const { ensureSyncSchema } = require('../database/syncSchema');
-const { repairAgentCrossUserAccountLinks, recalculateBalancesAfterSync, syncAndRefreshSn } = require('../utils/lanSync');
+const { repairAgentCrossUserAccountLinks, recalculateBalancesAfterSync, syncAndRefreshSn, processMasterExchange, runAgentSyncCycle } = require('../utils/lanSync');
 const { ensureSyncSchema: ensureSync, invalidateSyncConfigCache } = require('../database/syncSchema');
 const { runConsistencyPass } = require('../utils/consistencyEngine');
 
@@ -238,7 +238,6 @@ test('syncAndRefreshSn confirms official SN immediately when Master is online an
 test('Actor tracking stamps UpdatedByName on updates/deletes and LanUpdateEnabled toggles cleanly', async (t) => {
     t.after(async () => {
         await closePool();
-        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { }
     });
     await initDatabase();
     const db = getDb();
@@ -267,4 +266,201 @@ test('Actor tracking stamps UpdatedByName on updates/deletes and LanUpdateEnable
     assert.equal(row.CreatedByName, 'Admin');
     assert.equal(row.UpdatedByUserID, 6);
     assert.equal(row.UpdatedByName, 'Sanjay2');
+});
+
+test('Per-user physical DB isolation: ShopOwner gets isolated users/user_N.db with legacy data preserved and zero mix', async (t) => {
+    t.after(async () => {
+        await closePool();
+    });
+    await initDatabase();
+    const baseDb = getDb();
+
+    // Create separate ShopOwner (UserID 5) + legacy customer in baseDb
+    baseDb.prepare(`
+        INSERT OR IGNORE INTO Users (UserID, Username, PasswordHash, ShopName, OwnerName, Role, IsActive)
+        VALUES (5, 'shop5', 'hash', 'Shop Five', 'Owner Five', 'ShopOwner', 1)
+    `).run();
+    baseDb.prepare(`
+        INSERT INTO Customers (UserID, CustomerName, Phone, IsActive)
+        VALUES (5, 'Legacy Shop5 Customer', '9555555555', 1)
+    `).run();
+
+    // Staff (ParentUserID 1) stays on baseDb; ShopOwner 5 resolves to users/user_5.db
+    assert.equal(resolveUserDbPath({ UserID: 1, Role: 'Staff' }), getActiveDbPath());
+    const u5Path = resolveUserDbPath({ UserID: 5, Role: 'ShopOwner' });
+    assert.equal(u5Path, getUserDbPath(5));
+    assert.notEqual(u5Path, getBaseDbPath());
+
+    ensureUserDbInitialized(5);
+    assert.equal(fs.existsSync(u5Path), true);
+
+    // Verify no fake admin (UserID=1) was seeded in user_5.db and starter Accounts/Categories belong to User 5
+    await runWithDbPath(u5Path, async () => {
+        const fakeAdmin = (await query(`SELECT COUNT(*) AS cnt FROM Users WHERE UserID = 1`)).recordset[0].cnt;
+        const u5Accs = (await query(`SELECT COUNT(*) AS cnt FROM Accounts WHERE UserID = 5`)).recordset[0].cnt;
+        const u5Cats = (await query(`SELECT COUNT(*) AS cnt FROM Categories WHERE UserID = 5`)).recordset[0].cnt;
+        assert.equal(fakeAdmin, 0);
+        assert.equal(u5Accs >= 2, true);
+        assert.equal(u5Cats >= 10, true);
+    });
+
+    // Concurrent writes to User 1 (baseDb) and User 5 (user_5.db) never mix
+    await Promise.all([
+        runWithDbPath(u5Path, async () => {
+            await query(`INSERT INTO Customers (UserID, CustomerName, Phone, IsActive) VALUES (5, 'Isolated User5 Customer', '9666666666', 1)`);
+        }),
+        query(`INSERT INTO Customers (UserID, CustomerName, Phone, IsActive) VALUES (1, 'Main User1 Customer', '9777777777', 1)`)
+    ]);
+
+    const u5Custs = await runWithDbPath(u5Path, async () => {
+        return (await query(`SELECT CustomerName FROM Customers WHERE UserID = 5`)).recordset.map(r => r.CustomerName);
+    });
+    assert.equal(u5Custs.includes('Legacy Shop5 Customer'), true);
+    assert.equal(u5Custs.includes('Isolated User5 Customer'), true);
+
+    // Verify User 5's new customer is NOT in baseDb and User 1's customer is NOT in user_5.db
+    const leakedToBase = baseDb.prepare(`SELECT 1 FROM Customers WHERE CustomerName = 'Isolated User5 Customer'`).all();
+    assert.equal(leakedToBase.length, 0);
+    const leakedToU5 = await runWithDbPath(u5Path, async () => {
+        return (await query(`SELECT CustomerName FROM Customers WHERE CustomerName = 'Main User1 Customer'`)).recordset;
+    });
+    assert.equal(leakedToU5.length, 0);
+
+    // Locked DB context blocks any cross-database access or mode switch
+    await runWithDbPath(u5Path, async () => {
+        await assert.rejects(
+            async () => runWithDbPath(getBaseDbPath(), () => getDb()),
+            /Cross-database access blocked/i
+        );
+        await assert.rejects(
+            async () => switchActiveDb('OWN_PC'),
+            /Database switch blocked/i
+        );
+    }, { locked: true, userId: 5 });
+});
+
+test('E2E LAN Sync: Online immediate SN + Offline queue -> Back Online full reconciliation between Master & Agent DBs', async (t) => {
+    const origFetch = global.fetch;
+    const Database = require('better-sqlite3');
+    const masterPath = path.join(tmpDir, 'e2e_master.db');
+    const agentPath = path.join(tmpDir, 'e2e_agent_replica.db');
+
+    t.after(async () => {
+        global.fetch = origFetch;
+        await closePool();
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { }
+    });
+
+    // Seed identical Master & Agent DBs with Cash + Bank accounts and 1 Customer
+    await initDatabase();
+    const base = getDb();
+    base.prepare(`INSERT OR IGNORE INTO Customers (CustomerID, UserID, CustomerName, Phone, OpeningBalance, CurrentBalance, SyncUUID, IsActive) VALUES (10, 1, 'Ramesh E2E', '9888888888', 0, 0, 'cust-e2e-10', 1)`).run();
+    const cashAcc = base.prepare(`SELECT AccountID FROM Accounts WHERE UserID = 1 AND AccountType = 'Cash' LIMIT 1`).get();
+    const bankAcc = base.prepare(`SELECT AccountID FROM Accounts WHERE UserID = 1 AND AccountType = 'Bank' LIMIT 1`).get();
+    base.prepare(`UPDATE Accounts SET OpeningBalance = 10000, CurrentBalance = 10000, SyncUUID = 'acc-cash-1' WHERE AccountID = ?`).run(cashAcc.AccountID);
+    base.prepare(`UPDATE Accounts SET OpeningBalance = 20000, CurrentBalance = 20000, SyncUUID = 'acc-bank-1' WHERE AccountID = ?`).run(bankAcc.AccountID);
+    await closePool();
+
+    fs.copyFileSync(getBaseDbPath(), masterPath);
+    fs.copyFileSync(getBaseDbPath(), agentPath);
+
+    // Configure Master DB
+    await runWithDbPath(masterPath, async () => {
+        const mDb = getDb();
+        ensureSync(mDb);
+        mDb.prepare(`UPDATE LanSyncConfig SET SyncEnabled = 1, SyncRole = 'MASTER', SyncKey = '836025', SyncUserID = 1 WHERE ConfigID = 1`).run();
+    });
+
+    // Configure Agent DB
+    await runWithDbPath(agentPath, async () => {
+        const aDb = getDb();
+        ensureSync(aDb);
+        aDb.prepare(`UPDATE LanSyncConfig SET SyncEnabled = 1, SyncRole = 'AGENT', MasterUrl = 'http://127.0.0.1:49998', SyncKey = '836025', AgentCode = 'SANJAY', SyncUserID = 1, LastSyncAt = '2026-12-07 00:00:00' WHERE ConfigID = 1`).run();
+    });
+    invalidateSyncConfigCache();
+
+    // Wire fetch to call real processMasterExchange on masterPath when online
+    let masterOnline = true;
+    global.fetch = async (_url, opts) => {
+        if (!masterOnline) throw new Error('connect ECONNREFUSED 127.0.0.1:49998');
+        const body = JSON.parse(opts.body || '{}');
+        const result = await runWithDbPath(masterPath, () => {
+            invalidateSyncConfigCache();
+            return processMasterExchange(body, { ip: '192.168.10.103' });
+        });
+        invalidateSyncConfigCache();
+        return { ok: true, status: 200, json: async () => ({ success: true, ...result }) };
+    };
+
+    // --- PHASE 1: ONLINE --- Agent creates BC withdrawal -> gets official SN immediately
+    await runWithDbPath(agentPath, async () => {
+        invalidateSyncConfigCache();
+        const aDb = getDb();
+        const ins = aDb.prepare(`
+            INSERT INTO BCTransactions (UserID, CustomerID, ServiceType, CustomerName, Amount, CashAccountID, PortalAccountID, GlobalSerialNo, SNCode, ModuleCode, SyncStatus, SyncDirty, SyncUUID, Status, CreatedByUserID, CreatedByName)
+            VALUES (1, 10, 'Cash Withdrawal', 'Ramesh E2E', 1000, ?, ?, 1, 'PENDING-SANJAY-1', 'PENDING-BC-SANJAY-1', 'PENDING_SN', 1, 'bc-e2e-1', 'Success', 6, 'Sanjay2')
+        `).run(cashAcc.AccountID, bankAcc.AccountID);
+        const obj = { BCID: ins.lastInsertRowid, GlobalSerialNo: 1, SNCode: 'PENDING-SANJAY-1', ModuleCode: 'PENDING-BC-SANJAY-1', SyncStatus: 'PENDING_SN' };
+
+        await syncAndRefreshSn('BCTransactions', 'BCID', obj.BCID, obj, { timeoutMs: 1500 });
+        assert.match(obj.SNCode, /^SN-\d+$/);
+        assert.equal(obj.SyncStatus, 'SYNCED');
+    });
+
+    // Verify Master received Agent's entry + CreatedByName='Sanjay2' + recalculated balances
+    await runWithDbPath(masterPath, async () => {
+        const mDb = getDb();
+        const mRow = mDb.prepare(`SELECT SNCode, CreatedByName, Amount FROM BCTransactions WHERE SyncUUID = 'bc-e2e-1'`).get();
+        assert.ok(mRow && /^SN-\d+$/.test(mRow.SNCode));
+        assert.equal(mRow.CreatedByName, 'Sanjay2');
+        const mCash = mDb.prepare(`SELECT CurrentBalance FROM Accounts WHERE AccountID = ?`).get(cashAcc.AccountID).CurrentBalance;
+        const mBank = mDb.prepare(`SELECT CurrentBalance FROM Accounts WHERE AccountID = ?`).get(bankAcc.AccountID).CurrentBalance;
+        assert.equal(mCash, 9000);
+        assert.equal(mBank, 21000);
+    });
+
+    // --- PHASE 2: OFFLINE -> BACK ONLINE ---
+    masterOnline = false;
+    await runWithDbPath(agentPath, async () => {
+        invalidateSyncConfigCache();
+        const aDb = getDb();
+        const insOff = aDb.prepare(`
+            INSERT INTO BCTransactions (UserID, CustomerID, ServiceType, CustomerName, Amount, CashAccountID, PortalAccountID, GlobalSerialNo, SNCode, ModuleCode, SyncStatus, SyncDirty, SyncUUID, Status, CreatedByUserID, CreatedByName)
+            VALUES (1, 10, 'Cash Deposit', 'Ramesh E2E', 500, ?, ?, 2, 'PENDING-SANJAY-2', 'PENDING-BC-SANJAY-2', 'PENDING_SN', 1, 'bc-e2e-2', 'Success', 6, 'Sanjay2')
+        `).run(cashAcc.AccountID, bankAcc.AccountID);
+        const offObj = { BCID: insOff.lastInsertRowid, GlobalSerialNo: 2, SNCode: 'PENDING-SANJAY-2', ModuleCode: 'PENDING-BC-SANJAY-2', SyncStatus: 'PENDING_SN' };
+        const offSync = await syncAndRefreshSn('BCTransactions', 'BCID', offObj.BCID, offObj, { timeoutMs: 500 });
+        assert.equal(offSync.ok, false);
+        assert.equal(offObj.SNCode, 'PENDING-SANJAY-2'); // Safe fallback while offline
+    });
+
+    // Master also adds an entry while offline (+300 cash expense)
+    await runWithDbPath(masterPath, async () => {
+        const mDb = getDb();
+        mDb.prepare(`
+            INSERT INTO Transactions (UserID, TransDate, TransType, Amount, AccountID, Description, GlobalSerialNo, SNCode, ModuleCode, SyncUUID, CreatedByUserID, CreatedByName)
+            VALUES (1, '2026-12-07', 'Expense', 300, ?, 'Master Offline Expense', 99, 'SN-99', 'CB-99', 'txn-master-99', 1, 'Admin')
+        `).run(cashAcc.AccountID);
+    });
+
+    // Master comes back online -> Agent runs sync cycle -> both PCs reconcile 100%
+    masterOnline = true;
+    await runWithDbPath(agentPath, async () => {
+        invalidateSyncConfigCache();
+        const res = await runAgentSyncCycle({ timeoutMs: 2000 });
+        assert.equal(res.ok, true);
+        const aDb = getDb();
+        const aRow2 = aDb.prepare(`SELECT SNCode, SyncStatus FROM BCTransactions WHERE SyncUUID = 'bc-e2e-2'`).get();
+        assert.match(aRow2.SNCode, /^SN-\d+$/);
+        assert.equal(aRow2.SyncStatus, 'SYNCED');
+        const aMasterTxn = aDb.prepare(`SELECT Amount, CreatedByName FROM Transactions WHERE SyncUUID = 'txn-master-99'`).get();
+        assert.equal(aMasterTxn.Amount, 300);
+        assert.equal(aMasterTxn.CreatedByName, 'Admin');
+        // Cash = 10000 - 1000 (withdrawal) + 500 (deposit) - 300 (master expense) = 9200
+        // Bank = 20000 + 1000 (withdrawal) - 500 (deposit) = 20500
+        const aCash = aDb.prepare(`SELECT CurrentBalance FROM Accounts WHERE AccountID = ?`).get(cashAcc.AccountID).CurrentBalance;
+        const aBank = aDb.prepare(`SELECT CurrentBalance FROM Accounts WHERE AccountID = ?`).get(bankAcc.AccountID).CurrentBalance;
+        assert.equal(aCash, 9200);
+        assert.equal(aBank, 20500);
+    });
 });

@@ -39,6 +39,9 @@ function resolveActiveDbPath() {
 let dbPath = resolveActiveDbPath();
 let db = null;
 let dbSetupDone = false;
+const dbPool = new Map();
+const dbSetupPaths = new Set();
+const dbContextAls = new AsyncLocalStorage();
 let activeTransactions = 0;
 const txAls = new AsyncLocalStorage();
 let txMutex = Promise.resolve();
@@ -139,134 +142,222 @@ function getActiveTransactions() {
     return activeTransactions;
 }
 
+function configureSqliteConnection(conn) {
+    conn.pragma('journal_mode = WAL');
+    conn.pragma('synchronous = NORMAL');
+    conn.pragma('foreign_keys = ON');
+    conn.pragma('busy_timeout = 7000');
+
+    conn.function('GETDATE', () => new Date().toISOString().replace('T', ' ').slice(0, 19));
+    conn.function('YEAR', (d) => (!d ? null : new Date(d).getFullYear()));
+    conn.function('MONTH', (d) => (!d ? null : new Date(d).getMonth() + 1));
+    conn.function('DAY', (d) => (!d ? null : new Date(d).getDate()));
+    conn.function('DATEDIFF', (unit, d1, d2) => {
+        if (!d1 || !d2) return 0;
+        const dt1 = new Date(d1);
+        const dt2 = new Date(d2);
+        if (isNaN(dt1.getTime()) || isNaN(dt2.getTime())) return 0;
+        const u = String(unit || 'day').toLowerCase();
+        if (u === 'year' || u === 'yyyy' || u === 'yy') return dt2.getFullYear() - dt1.getFullYear();
+        if (u === 'month' || u === 'mm' || u === 'm') {
+            return (dt2.getFullYear() - dt1.getFullYear()) * 12 + (dt2.getMonth() - dt1.getMonth());
+        }
+        const diffMs = dt2.getTime() - dt1.getTime();
+        if (u === 'week' || u === 'wk' || u === 'ww') return Math.round(diffMs / (1000 * 60 * 60 * 24 * 7));
+        if (u === 'hour' || u === 'hh') return Math.round(diffMs / (1000 * 60 * 60));
+        if (u === 'minute' || u === 'mi' || u === 'n') return Math.round(diffMs / (1000 * 60));
+        if (u === 'second' || u === 'ss' || u === 's') return Math.round(diffMs / 1000);
+        return Math.round(diffMs / (1000 * 60 * 60 * 24));
+    });
+    conn.function('DATEADD', (unit, n, d) => {
+        if (!d) return null;
+        const dt = new Date(d);
+        if (isNaN(dt.getTime())) return null;
+        const num = Number(n) || 0;
+        const u = String(unit || 'day').toLowerCase();
+        if (u === 'year' || u === 'yyyy' || u === 'yy') dt.setFullYear(dt.getFullYear() + num);
+        else if (u === 'month' || u === 'mm' || u === 'm') dt.setMonth(dt.getMonth() + num);
+        else if (u === 'week' || u === 'wk' || u === 'ww') dt.setDate(dt.getDate() + num * 7);
+        else if (u === 'hour' || u === 'hh') dt.setHours(dt.getHours() + num);
+        else if (u === 'minute' || u === 'mi' || u === 'n') dt.setMinutes(dt.getMinutes() + num);
+        else if (u === 'second' || u === 'ss' || u === 's') dt.setSeconds(dt.getSeconds() + num);
+        else dt.setDate(dt.getDate() + num);
+        const y = dt.getFullYear();
+        const m = String(dt.getMonth() + 1).padStart(2, '0');
+        const day = String(dt.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    });
+    conn.function('CONVERT', (type, val) => {
+        if (val === null || val === undefined) return null;
+        const sType = String(type).toLowerCase();
+        if (sType === 'date') return String(val).slice(0, 10);
+        return String(val);
+    });
+    conn.function('VARCHAR', () => 'VARCHAR');
+    conn.function('NVARCHAR', () => 'NVARCHAR');
+    conn.function('INT', () => 'INT');
+    conn.function('FORMAT', (val) => (val === null || val === undefined ? '' : String(val)));
+    conn.function('RIGHT', (str, n) => {
+        if (str === null || str === undefined || n === null || n === undefined) return '';
+        const s = String(str);
+        const len = Number(n);
+        return len <= 0 ? '' : s.slice(-len);
+    });
+    conn.function('LEFT', (str, n) => {
+        if (str === null || str === undefined || n === null || n === undefined) return '';
+        const s = String(str);
+        const len = Number(n);
+        return len <= 0 ? '' : s.slice(0, len);
+    });
+    conn.function('LEN', (s) => (s === null || s === undefined ? 0 : String(s).length));
+    conn.function('ISNULL', (a, b) => ((a !== null && a !== undefined) ? a : b));
+    conn.function('CHARINDEX', (needle, haystack) => {
+        if (!needle || !haystack) return 0;
+        const idx = String(haystack).indexOf(String(needle));
+        return idx >= 0 ? idx + 1 : 0;
+    });
+    conn.function('TRY_CAST', (val) => {
+        if (val === null || val === undefined) return null;
+        const n = Number(val);
+        return isNaN(n) ? null : n;
+    });
+}
+
+function getUserDbPath(userId) {
+    const uid = Number(userId);
+    if (!Number.isInteger(uid) || uid <= 1) return baseDbPath;
+    return path.join(path.dirname(baseDbPath), 'users', `user_${uid}.db`);
+}
+
+function resolveUserDbPath(user) {
+    const mode = readSyncMode();
+    if (mode && mode.activeMode === 'SHARED_MASTER' && fs.existsSync(replicaDbPath)) {
+        return replicaDbPath;
+    }
+    if (user && Number(user.UserID) > 1 && String(user.Role || '').toLowerCase() !== 'staff') {
+        return getUserDbPath(user.UserID);
+    }
+    return dbPath;
+}
+
+function getActiveCtxStore() {
+    const store = dbContextAls.getStore();
+    if (!store) return null;
+    return typeof store === 'string' ? { path: store, locked: false, userId: null } : store;
+}
+
+function runWithDbPath(targetPath, fn, options = {}) {
+    if (!targetPath) return fn();
+    const resolved = path.resolve(targetPath);
+    const cur = getActiveCtxStore();
+    if (cur && cur.locked && cur.path !== resolved) {
+        throw new Error(`Cross-database access blocked: active DB locked for user ${cur.userId || 'current'}`);
+    }
+    return dbContextAls.run({
+        path: resolved,
+        locked: Boolean(options && options.locked),
+        userId: (options && options.userId) || (cur && cur.userId) || null
+    }, fn);
+}
+
 function getDb(options = {}) {
     const skipSetup = Boolean(options && options.skipSetup);
-    if (!db) {
-        db = new Database(dbPath, { timeout: 7000 });
-        db.pragma('journal_mode = WAL');
-        db.pragma('synchronous = NORMAL');
-        db.pragma('foreign_keys = ON');
-        db.pragma('busy_timeout = 7000');
+    const ctx = getActiveCtxStore();
+    const targetPath = (ctx && ctx.path) || dbPath;
 
-        // Custom User-Defined Functions for T-SQL compatibility
-        db.function('GETDATE', () => new Date().toISOString().replace('T', ' ').slice(0, 19));
-
-        db.function('YEAR', (d) => {
-            if (!d) return null;
-            return new Date(d).getFullYear();
-        });
-
-        db.function('MONTH', (d) => {
-            if (!d) return null;
-            return new Date(d).getMonth() + 1;
-        });
-
-        db.function('DAY', (d) => {
-            if (!d) return null;
-            return new Date(d).getDate();
-        });
-
-        db.function('DATEDIFF', (unit, d1, d2) => {
-            if (!d1 || !d2) return 0;
-            const dt1 = new Date(d1);
-            const dt2 = new Date(d2);
-            if (isNaN(dt1.getTime()) || isNaN(dt2.getTime())) return 0;
-            const u = String(unit || 'day').toLowerCase();
-            if (u === 'year' || u === 'yyyy' || u === 'yy') return dt2.getFullYear() - dt1.getFullYear();
-            if (u === 'month' || u === 'mm' || u === 'm') {
-                return (dt2.getFullYear() - dt1.getFullYear()) * 12 + (dt2.getMonth() - dt1.getMonth());
-            }
-            const diffMs = dt2.getTime() - dt1.getTime();
-            if (u === 'week' || u === 'wk' || u === 'ww') return Math.round(diffMs / (1000 * 60 * 60 * 24 * 7));
-            if (u === 'hour' || u === 'hh') return Math.round(diffMs / (1000 * 60 * 60));
-            if (u === 'minute' || u === 'mi' || u === 'n') return Math.round(diffMs / (1000 * 60));
-            if (u === 'second' || u === 'ss' || u === 's') return Math.round(diffMs / 1000);
-            return Math.round(diffMs / (1000 * 60 * 60 * 24));
-        });
-
-        db.function('DATEADD', (unit, n, d) => {
-            if (!d) return null;
-            const dt = new Date(d);
-            if (isNaN(dt.getTime())) return null;
-            const num = Number(n) || 0;
-            const u = String(unit || 'day').toLowerCase();
-            if (u === 'year' || u === 'yyyy' || u === 'yy') dt.setFullYear(dt.getFullYear() + num);
-            else if (u === 'month' || u === 'mm' || u === 'm') dt.setMonth(dt.getMonth() + num);
-            else if (u === 'week' || u === 'wk' || u === 'ww') dt.setDate(dt.getDate() + num * 7);
-            else if (u === 'hour' || u === 'hh') dt.setHours(dt.getHours() + num);
-            else if (u === 'minute' || u === 'mi' || u === 'n') dt.setMinutes(dt.getMinutes() + num);
-            else if (u === 'second' || u === 'ss' || u === 's') dt.setSeconds(dt.getSeconds() + num);
-            else dt.setDate(dt.getDate() + num);
-            const y = dt.getFullYear();
-            const m = String(dt.getMonth() + 1).padStart(2, '0');
-            const day = String(dt.getDate()).padStart(2, '0');
-            return `${y}-${m}-${day}`;
-        });
-
-        db.function('CONVERT', (type, val, style) => {
-            if (val === null || val === undefined) return null;
-            const sType = String(type).toLowerCase();
-            if (sType === 'date') return String(val).slice(0, 10);
-            return String(val);
-        });
-
-        db.function('VARCHAR', (len) => 'VARCHAR');
-        db.function('NVARCHAR', (len) => 'NVARCHAR');
-        db.function('INT', () => 'INT');
-
-        db.function('FORMAT', (val, fmt) => {
-            if (val === null || val === undefined) return '';
-            return String(val);
-        });
-
-        db.function('RIGHT', (str, n) => {
-            if (str === null || str === undefined || n === null || n === undefined) return '';
-            const s = String(str);
-            const len = Number(n);
-            if (len <= 0) return '';
-            return s.slice(-len);
-        });
-
-        db.function('LEFT', (str, n) => {
-            if (str === null || str === undefined || n === null || n === undefined) return '';
-            const s = String(str);
-            const len = Number(n);
-            if (len <= 0) return '';
-            return s.slice(0, len);
-        });
-
-        db.function('LEN', (s) => {
-            if (s === null || s === undefined) return 0;
-            return String(s).length;
-        });
-
-        db.function('ISNULL', (a, b) => {
-            return (a !== null && a !== undefined) ? a : b;
-        });
-
-        db.function('CHARINDEX', (needle, haystack) => {
-            if (!needle || !haystack) return 0;
-            const idx = String(haystack).indexOf(String(needle));
-            return idx >= 0 ? idx + 1 : 0;
-        });
-
-        db.function('TRY_CAST', (val) => {
-            if (val === null || val === undefined) return null;
-            const n = Number(val);
-            return isNaN(n) ? null : n;
-        });
+    let conn = dbPool.get(targetPath);
+    if (!conn) {
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        conn = new Database(targetPath, { timeout: 7000 });
+        configureSqliteConnection(conn);
+        dbPool.set(targetPath, conn);
+        if (targetPath === dbPath) db = conn;
     }
-    if (!skipSetup && !dbSetupDone) {
-        // Auto-heal / Ensure schema & columns are up to date on boot
+
+    if (!skipSetup && !dbSetupPaths.has(targetPath)) {
         try {
             const { setupSQLite } = require('./setup_sqlite');
-            setupSQLite(db);
-            dbSetupDone = true;
+            setupSQLite(conn);
+            dbSetupPaths.add(targetPath);
+            if (targetPath === dbPath) dbSetupDone = true;
         } catch (e) {
             console.warn('⚠️ [DB Init] auto-setup notice:', e.message);
         }
     }
-    return db;
+    return conn;
+}
+
+function ensureUserDbInitialized(userId) {
+    const uid = Number(userId);
+    if (!Number.isInteger(uid) || uid <= 1) return baseDbPath;
+    const uPath = getUserDbPath(uid);
+    if (dbSetupPaths.has(uPath) && fs.existsSync(uPath)) return uPath;
+
+    const alreadyHadFile = fs.existsSync(uPath);
+    const uDb = runWithDbPath(uPath, () => getDb({ skipSetup: true }));
+    const { setupSQLite } = require('./setup_sqlite');
+
+    if (!alreadyHadFile) {
+        // 1. Create tables/schema without creating a fake admin or touching .admin-login.txt
+        setupSQLite(uDb, { schemaOnly: true, skipAdminSeed: true });
+
+        // 2. Mirror user row & any legacy user-scoped data from baseDb (without deleting baseDb rows)
+        const baseConn = runWithDbPath(baseDbPath, () => getDb({ skipSetup: true }));
+        const userRow = baseConn.prepare('SELECT * FROM "Users" WHERE "UserID" = ? LIMIT 1').get(uid);
+        if (userRow) {
+            const uCols = uDb.prepare('PRAGMA table_info("Users")').all().map(c => c.name);
+            const commonCols = uCols.filter(c => Object.prototype.hasOwnProperty.call(userRow, c));
+            if (commonCols.length) {
+                const colSql = commonCols.map(c => `"${c}"`).join(', ');
+                const valSql = commonCols.map(c => `@${c}`).join(', ');
+                uDb.prepare(`INSERT OR IGNORE INTO "Users" (${colSql}) VALUES (${valSql})`).run(userRow);
+            }
+        }
+        const migrateTables = [
+            'Categories', 'Accounts', 'Parties', 'Customers', 'Transactions', 'BCTransactions',
+            'CSCApplications', 'Invoices', 'Bills', 'BillPayments', 'KhataEntries', 'UCLUpdates',
+            'PACEntries', 'ServiceRecords', 'Documents', 'AuditLogs', 'UniversalTxnRegistry',
+            'Budgets', 'RecurringTransactions', 'SystemSettings'
+        ];
+        uDb.pragma('foreign_keys = OFF');
+        try {
+            uDb.transaction(() => {
+                for (const tbl of migrateTables) {
+                    try {
+                        const targetCols = new Set(uDb.prepare(`PRAGMA table_info("${tbl}")`).all().map(c => c.name));
+                        if (!targetCols.has('UserID')) continue;
+                        const srcRows = baseConn.prepare(`SELECT * FROM "${tbl}" WHERE "UserID" = ?`).all(uid);
+                        if (!srcRows.length) continue;
+                        const srcCols = Object.keys(srcRows[0]).filter(c => targetCols.has(c));
+                        if (!srcCols.length) continue;
+                        const ins = uDb.prepare(
+                            `INSERT OR IGNORE INTO "${tbl}" (${srcCols.map(c => `"${c}"`).join(', ')}) VALUES (${srcCols.map(c => `@${c}`).join(', ')})`
+                        );
+                        for (const r of srcRows) ins.run(r);
+                    } catch (_) { }
+                }
+                // Child InvoiceItems (linked via InvoiceID rather than UserID)
+                try {
+                    const invItemCols = new Set(uDb.prepare('PRAGMA table_info("InvoiceItems")').all().map(c => c.name));
+                    const items = baseConn.prepare('SELECT ii.* FROM "InvoiceItems" ii INNER JOIN "Invoices" inv ON inv."InvoiceID" = ii."InvoiceID" WHERE inv."UserID" = ?').all(uid);
+                    if (items.length) {
+                        const cols = Object.keys(items[0]).filter(c => invItemCols.has(c));
+                        if (cols.length) {
+                            const insItem = uDb.prepare(`INSERT OR IGNORE INTO "InvoiceItems" (${cols.map(c => `"${c}"`).join(', ')}) VALUES (${cols.map(c => `@${c}`).join(', ')})`);
+                            for (const it of items) insItem.run(it);
+                        }
+                    }
+                } catch (_) { }
+            })();
+        } finally {
+            uDb.pragma('foreign_keys = ON');
+        }
+    }
+
+    // 3. Complete schema repair + starter seeds scoped to uid (skipping starter admin)
+    setupSQLite(uDb, { skipAdminSeed: true, ownerUserId: uid });
+    dbSetupPaths.add(uPath);
+    return uPath;
 }
 
 async function initDatabase(onProgress) {
@@ -930,9 +1021,13 @@ async function isDbAlive() {
 }
 
 async function closePool() {
-    const oldDb = db;
     db = null;
-    if (oldDb) {
+    dbSetupDone = false;
+    dbSetupPaths.clear();
+    const conns = Array.from(dbPool.values());
+    dbPool.clear();
+    for (const oldDb of conns) {
+        if (!oldDb) continue;
         // PASSIVE checkpoint turant return karta hai; TRUNCATE readers ka
         // intezaar kar sakta hai aur mode switch ko latka sakta hai.
         try { oldDb.pragma('wal_checkpoint(PASSIVE)'); } catch (_) { }
@@ -963,6 +1058,10 @@ async function getMasterPool() {
 }
 
 async function switchActiveDb(mode, extraMeta = {}) {
+    const ctx = getActiveCtxStore();
+    if (ctx && ctx.locked) {
+        throw new Error(`Database switch blocked: locked to active user ${ctx.userId || ''}`);
+    }
     const targetMode = mode === 'SHARED_MASTER' ? 'SHARED_MASTER' : 'OWN_PC';
     return await runWithWriteMutex(async () => {
         await closePool();
@@ -998,7 +1097,14 @@ module.exports = {
     sql,
     getBaseDbPath: () => baseDbPath,
     getReplicaDbPath: () => replicaDbPath,
-    getActiveDbPath: () => dbPath,
+    getActiveDbPath: () => {
+        const ctx = getActiveCtxStore();
+        return (ctx && ctx.path) || dbPath;
+    },
+    getUserDbPath,
+    resolveUserDbPath,
+    runWithDbPath,
+    ensureUserDbInitialized,
     readSyncMode,
     switchActiveDb
 };

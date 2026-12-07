@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const { query, readSyncMode } = require('../database/db');
+const { query, readSyncMode, resolveUserDbPath, getActiveDbPath, runWithDbPath, ensureUserDbInitialized } = require('../database/db');
 const { getActiveSession } = require('../utils/sessionStore');
 const { resolveShopScope } = require('../utils/requestContext');
 
@@ -73,6 +73,32 @@ function normalizePath(p) {
     return p.length > 1 ? p.replace(/\/+$/, '') : p;
 }
 
+function isCentralDirectoryPath(req) {
+    const raw = String(req.originalUrl || req.path || '').split('?')[0];
+    const p = normalizePath(raw).replace(/^\/api(?=\/|$)/, '') || '/';
+    return p === '/auth' || p.startsWith('/auth/')
+        || p === '/admin' || p.startsWith('/admin/')
+        || p === '/sync' || p.startsWith('/sync/');
+}
+
+function proceedWithUserDb(req, next) {
+    if (!req.user || isCentralDirectoryPath(req)) {
+        return next();
+    }
+    try {
+        const targetDb = resolveUserDbPath(req.user);
+        if (targetDb) {
+            if (targetDb !== getActiveDbPath()) {
+                ensureUserDbInitialized(req.user.UserID);
+            }
+            return runWithDbPath(targetDb, next, { locked: true, userId: req.user.UserID });
+        }
+    } catch (err) {
+        console.warn('⚠️ [UserDB Routing Warning]:', err.message);
+    }
+    return next();
+}
+
 async function isActorActive(actorId) {
     if (!actorId) return false;
     const now = Date.now();
@@ -125,7 +151,7 @@ async function authenticateUser(req, res, next) {
         const cached = tokenCache.get(apiToken);
         if (cached && cached.expiresAt > Date.now()) {
             req.user = cached.user;
-            return next();
+            return proceedWithUserDb(req, next);
         }
 
         try {
@@ -138,7 +164,7 @@ async function authenticateUser(req, res, next) {
                 const userObj = resolveShopScope(u);
                 tokenCache.set(apiToken, { user: userObj, expiresAt: Date.now() + 60000 });
                 req.user = userObj;
-                return next();
+                return proceedWithUserDb(req, next);
             }
         } catch (e) {
             console.error('API token check error:', e.message);
@@ -191,7 +217,7 @@ async function authenticateUser(req, res, next) {
             }
 
             req.user = resolveShopScope(decoded);
-            return next();
+            return proceedWithUserDb(req, next);
         } catch (err) {
             // Token is invalid / expired — on Main PC loopback, fall through cleanly to auto-login!
             if (!isLoopback(req)) {
@@ -238,7 +264,7 @@ async function authenticateUser(req, res, next) {
                         MobileNumber: agUser.MobileNumber || '',
                         Role: agUser.Role || 'User'
                     });
-                    return next();
+                    return proceedWithUserDb(req, next);
                 }
             }
         } catch (_) { }
@@ -250,7 +276,7 @@ async function authenticateUser(req, res, next) {
             OwnerName: 'Admin',
             Role: 'SuperAdmin'
         });
-        return next();
+        return proceedWithUserDb(req, next);
     }
 
     // 5. Remote user without valid token -> 401 Unauthorized

@@ -111,7 +111,8 @@ router.post('/login', async (req, res) => {
             sessionToken: sessionToken
         };
 
-        const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: '30d' });
+        // Persistent session until user explicitly logs out (10-year token validity)
+        const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: '3650d' });
 
         // Parse SettingsJson if present
         let settings = {};
@@ -122,7 +123,7 @@ router.post('/login', async (req, res) => {
         // Set auth cookie
         res.cookie('token', token, {
             httpOnly: false, // Accessible to client scripts if needed
-            maxAge: 30 * 24 * 60 * 60 * 1000,
+            maxAge: 3650 * 24 * 60 * 60 * 1000,
             sameSite: 'lax',
             path: '/'
         });
