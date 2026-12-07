@@ -326,6 +326,19 @@ test('Per-user physical DB isolation: ShopOwner gets isolated users/user_N.db wi
     });
     assert.equal(leakedToU5.length, 0);
 
+    // Machine-wide license stays active even inside a locked per-user DB (users/user_5.db has 0 AppLicenses rows)
+    baseDb.prepare(`
+        INSERT INTO AppLicenses (LicenseKey, HardwareID, LicenseType, ExpiryDate, MaxDevices, IsActive)
+        VALUES ('TEST123', ?, '90 Days Free Trial', '2099-12-31', 9999, 1)
+    `).run(require('../utils/licenseManager').getHardwareId());
+    await runWithDbPath(u5Path, async () => {
+        const lm = require('../utils/licenseManager');
+        const licStatus = lm.getLicenseStatus();
+        assert.equal(licStatus.isLicensed, true);
+        assert.equal(licStatus.isExpired, false);
+        assert.equal(licStatus.licenseKey, 'TEST123');
+    }, { locked: true, userId: 5 });
+
     // Locked DB context blocks any cross-database access or mode switch
     await runWithDbPath(u5Path, async () => {
         await assert.rejects(

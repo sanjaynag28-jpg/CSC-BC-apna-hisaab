@@ -1,8 +1,8 @@
 {
-  "version": "1.0.138",
+  "version": "1.0.139",
   "critical": false,
   "releasedAt": "2026-12-07",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Auto update: 8 file(s) changed (database, middleware, public, routes, tests, utils)"
+  "notes": "Fix machine-wide license lookup across isolated per-user DBs"
 }

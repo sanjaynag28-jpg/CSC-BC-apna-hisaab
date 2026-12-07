@@ -14,16 +14,20 @@ const os = require('os');
 const crypto = require('crypto');
 const { execSync } = require('child_process');
 const https = require('https');
-const { getDb } = require('../database/db');
+const dbMod = require('../database/db');
+
+function getLicenseDb() {
+    return typeof dbMod.getMachineDb === 'function' ? dbMod.getMachineDb() : dbMod.getDb();
+}
 
 // Master Cryptographic Salt for Signed Personal Keys (Admin Only)
 const MASTER_KEY_SALT = 'HISAAB_BC_APNA_HISAAB_SECURE_SALT_2026_X98';
 
-// GitHub Raw & CDN URLs for Remote Cloud Sync
+// GitHub Raw & CDN URLs for Remote Cloud Sync (raw GitHub before CDN mirrors to avoid stale CDN cache)
 const GITHUB_LICENSE_URLS = [
     'https://raw.githubusercontent.com/sanjaynag28-jpg/CSC-BC-apna-hisaab/sqlite/config/licenses.json',
-    'https://cdn.jsdelivr.net/gh/sanjaynag28-jpg/CSC-BC-apna-hisaab@sqlite/config/licenses.json',
     'https://raw.githubusercontent.com/sanjaynag28-jpg/CSC-BC-apna-hisaab/main/config/licenses.json',
+    'https://cdn.jsdelivr.net/gh/sanjaynag28-jpg/CSC-BC-apna-hisaab@sqlite/config/licenses.json',
     'https://fastly.jsdelivr.net/gh/sanjaynag28-jpg/CSC-BC-apna-hisaab@sqlite/config/licenses.json'
 ];
 const GITHUB_LICENSE_URL = GITHUB_LICENSE_URLS[0];
@@ -171,7 +175,7 @@ async function fetchRemoteConfig() {
  * Get active license record from SQLite
  */
 function getActiveRecord() {
-    const db = getDb();
+    const db = getLicenseDb();
     const row = db.prepare(`
         SELECT * FROM AppLicenses 
         WHERE IsActive = 1 
@@ -200,7 +204,7 @@ function getDaysRemaining(expiryDateStr) {
  * Initialize / Auto-provision license on server boot
  */
 async function initLicense() {
-    const db = getDb();
+    const db = getLicenseDb();
     const hwId = getHardwareId();
 
     let record = getActiveRecord();
@@ -275,7 +279,7 @@ async function initLicense() {
  * Sync active universal license with GitHub remote config
  */
 async function syncWithCloud() {
-    const db = getDb();
+    const db = getLicenseDb();
     const hwId = getHardwareId();
     const record = getActiveRecord();
     if (!record) return null;
@@ -436,7 +440,7 @@ function generatePersonalKey(planCode, hwId, expiryYmd) {
  * Activate a license key entered by user
  */
 async function activateKey(keyInput, shopDetails = {}) {
-    const db = getDb();
+    const db = getLicenseDb();
     const hwId = getHardwareId();
     const cleanKey = (keyInput || '').trim().toUpperCase();
 

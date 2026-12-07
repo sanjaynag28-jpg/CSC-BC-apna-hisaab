@@ -260,11 +260,8 @@ function runWithDbPath(targetPath, fn, options = {}) {
     }, fn);
 }
 
-function getDb(options = {}) {
+function openConnectionAt(targetPath, options = {}) {
     const skipSetup = Boolean(options && options.skipSetup);
-    const ctx = getActiveCtxStore();
-    const targetPath = (ctx && ctx.path) || dbPath;
-
     let conn = dbPool.get(targetPath);
     if (!conn) {
         fs.mkdirSync(path.dirname(targetPath), { recursive: true });
@@ -285,6 +282,17 @@ function getDb(options = {}) {
         }
     }
     return conn;
+}
+
+function getDb(options = {}) {
+    const ctx = getActiveCtxStore();
+    const targetPath = (ctx && ctx.path) || dbPath;
+    return openConnectionAt(targetPath, options);
+}
+
+// Machine-wide system tables (AppLicenses) live on the installation DB even when a request is locked to user_N.db.
+function getMachineDb(options = {}) {
+    return openConnectionAt(dbPath, options);
 }
 
 function ensureUserDbInitialized(userId) {
@@ -1085,6 +1093,7 @@ async function switchActiveDb(mode, extraMeta = {}) {
 
 module.exports = {
     getDb,
+    getMachineDb,
     initDatabase,
     getActiveTransactions,
     getPool,
