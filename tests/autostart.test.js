@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
@@ -24,6 +25,20 @@ test('windows_autostart exports all required helpers and space-safe silent-launc
     assert.equal(fs.existsSync(path.join(root, 'public', 'startup-wait.html')), true);
 });
 
+test('legacy duplicate Startup launchers are cleaned only when they point to this install', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cmbc-startup-'));
+    const legacy = path.join(tmp, 'CSC BC Apna Hisaab SQLite.vbs');
+    const unrelated = path.join(tmp, 'Some Other App.vbs');
+    fs.writeFileSync(legacy, 'sh.Run "wscript.exe ""D:\\app\\start-hidden.vbs""", 0, False', 'utf8');
+    fs.writeFileSync(unrelated, 'sh.Run "notepad.exe", 1, False', 'utf8');
+
+    const removed = autostart.cleanupLegacyStartupEntries(tmp);
+    assert.deepEqual(removed, ['CSC BC Apna Hisaab SQLite.vbs']);
+    assert.equal(fs.existsSync(legacy), false);
+    assert.equal(fs.existsSync(unrelated), true);
+    fs.rmSync(tmp, { recursive: true, force: true });
+});
+
 test('autostart uses -File silent-launch.ps1 without fragile nested PowerShell quotes', () => {
     const src = fs.readFileSync(path.join(root, 'utils', 'windows_autostart.js'), 'utf8');
     assert.match(src, /silent-launch\.ps1/);
@@ -35,6 +50,8 @@ test('startup-wait.html polls live health and local startup-status.js without ol
     const html = fs.readFileSync(path.join(root, 'public', 'startup-wait.html'), 'utf8');
     assert.match(html, /\/api\/health/);
     assert.match(html, /\.\.\/logs\/startup-status\.js/);
+    assert.match(html, /90000/);
+    assert.match(html, /setInterval\(window\.checkStartupNow, 900\)/);
     assert.match(html, /4000/);
     assert.doesNotMatch(html, /Port 3000/i);
     assert.doesNotMatch(html, /SQL_FIX\.bat/i);

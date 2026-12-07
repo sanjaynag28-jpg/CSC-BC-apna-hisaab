@@ -33,6 +33,20 @@ let cachedHardwareId = null;
 let lastSyncTime = null;
 
 /**
+ * U+FFFD kabhi bhi genuine Hindi text me nahi aata. Remote mirrors ya local
+ * file me ye milna encoding corruption ka sign hai - aise data ko kabhi bhi
+ * disk par overwrite nahi karna chahiye.
+ */
+function hasReplacementChars(value) {
+    if (typeof value === 'string') return value.includes('\uFFFD');
+    if (Array.isArray(value)) return value.some(hasReplacementChars);
+    if (value && typeof value === 'object') {
+        return Object.keys(value).some((key) => hasReplacementChars(value[key]));
+    }
+    return false;
+}
+
+/**
  * Generate or retrieve stable Hardware ID on Windows
  */
 function getHardwareId() {
@@ -94,10 +108,10 @@ function getLocalConfig() {
             'TEST123': {
                 key: 'TEST123',
                 plan: '90 Days Free Trial',
-                planHindi: '९० दिन फ्री ट्रायल (Universal Offer)',
+                planHindi: '90 दिन फ्री ट्रायल (Universal Offer)',
                 expiryDate: '2027-02-23',
                 isActive: true,
-                message: '९० दिन का विशेष फ्री ट्रायल ऑफर सभी केंद्रों के लिए सक्रिय है!'
+                message: '90 दिन का विशेष फ्री ट्रायल ऑफर सभी केंद्रों के लिए सक्रिय है!'
             }
         },
         blacklistedHardwareIds: []
@@ -120,6 +134,10 @@ function fetchSingleUrl(u) {
                 res.on('end', () => {
                     try {
                         const parsed = JSON.parse(data.replace(/^\uFEFF/, ''));
+                        if (hasReplacementChars(parsed)) {
+                            console.warn('[LicenseManager] Remote config has broken text (U+FFFD) - mirror skipped:', u);
+                            return resolve(null);
+                        }
                         resolve(parsed);
                     } catch (err) {
                         resolve(null);
@@ -264,16 +282,23 @@ async function syncWithCloud() {
 
     const remoteCfg = await fetchRemoteConfig();
     const existingCfg = getLocalConfig();
-    if (remoteCfg && remoteCfg.universalKeys) {
+    const localBroken = hasReplacementChars(existingCfg);
+    const remoteOk = Boolean(remoteCfg && remoteCfg.universalKeys && !hasReplacementChars(remoteCfg));
+    if (remoteOk) {
         try {
             const localTime = existingCfg?.updatedAt ? new Date(existingCfg.updatedAt).getTime() : 0;
             const remoteTime = remoteCfg.updatedAt ? new Date(remoteCfg.updatedAt).getTime() : 0;
-            if (!localTime || remoteTime >= localTime) {
+            // A broken local file must always be healed from a clean cloud copy,
+            // even if its timestamp is newer than the remote one.
+            if (localBroken || !localTime || remoteTime >= localTime) {
                 fs.writeFileSync(LOCAL_CONFIG_PATH, JSON.stringify(remoteCfg, null, 2), 'utf8');
+                if (localBroken) {
+                    console.warn('[LicenseManager] Local config had broken text - restored from clean cloud copy.');
+                }
             }
         } catch (_) {}
     }
-    const cfg = (remoteCfg && (!existingCfg?.updatedAt || new Date(remoteCfg.updatedAt || 0) >= new Date(existingCfg.updatedAt))) ? remoteCfg : (existingCfg || remoteCfg);
+    const cfg = (remoteOk && (localBroken || !existingCfg?.updatedAt || new Date(remoteCfg.updatedAt || 0) >= new Date(existingCfg.updatedAt))) ? remoteCfg : (existingCfg || remoteCfg);
     if (!cfg) return null;
 
     lastSyncTime = new Date().toISOString();
@@ -422,16 +447,18 @@ async function activateKey(keyInput, shopDetails = {}) {
     // Check Cloud & Local Universal Keys
     const remoteCfg = await fetchRemoteConfig();
     const existingCfg = getLocalConfig();
-    if (remoteCfg && remoteCfg.universalKeys) {
+    const localBroken = hasReplacementChars(existingCfg);
+    const remoteOk = Boolean(remoteCfg && remoteCfg.universalKeys && !hasReplacementChars(remoteCfg));
+    if (remoteOk) {
         try {
             const localTime = existingCfg?.updatedAt ? new Date(existingCfg.updatedAt).getTime() : 0;
             const remoteTime = remoteCfg.updatedAt ? new Date(remoteCfg.updatedAt).getTime() : 0;
-            if (!localTime || remoteTime >= localTime) {
+            if (localBroken || !localTime || remoteTime >= localTime) {
                 fs.writeFileSync(LOCAL_CONFIG_PATH, JSON.stringify(remoteCfg, null, 2), 'utf8');
             }
         } catch (_) {}
     }
-    const cfg = (remoteCfg && (!existingCfg?.updatedAt || new Date(remoteCfg.updatedAt || 0) >= new Date(existingCfg.updatedAt))) ? remoteCfg : (existingCfg || remoteCfg);
+    const cfg = (remoteOk && (localBroken || !existingCfg?.updatedAt || new Date(remoteCfg.updatedAt || 0) >= new Date(existingCfg.updatedAt))) ? remoteCfg : (existingCfg || remoteCfg);
 
     if (cfg && Array.isArray(cfg.blacklistedHardwareIds) && cfg.blacklistedHardwareIds.includes(hwId)) {
         return { success: false, error: 'यह डिवाइस ब्लॉक (Blacklisted) कर दिया गया है। कृपया संजय जी से संपर्क करें।' };
@@ -588,5 +615,6 @@ module.exports = {
     activateKey,
     getLicenseStatus,
     verifyPersonalKey,
-    generatePersonalKey
+    generatePersonalKey,
+    hasReplacementChars
 };

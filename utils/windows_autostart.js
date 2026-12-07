@@ -24,6 +24,11 @@ const CFG_DIR = path.join(ROOT_DIR, 'config');
 const LOG_FILE = path.join(LOG_DIR, 'auto-update.log');
 const STARTUP_ENTRY_VBS = 'CSC BC Apna Hisaab SQLite (Auto).vbs';
 const STARTUP_ENTRY_CMD = 'CSC BC Apna Hisaab SQLite (Auto).cmd';
+const LEGACY_STARTUP_ENTRIES = [
+    'CSC BC Apna Hisaab SQLite.vbs',
+    'CSC BC Apna Hisaab.vbs',
+    'Cash Management System.vbs'
+];
 const RUN_VALUE_NAME = 'CSC BC Apna Hisaab SQLite';
 const LOGON_TASK_NAME = 'CSC BC Apna Hisaab SQLite AutoStart';
 const BOOT_TASK_NAME = 'CSC BC Apna Hisaab SQLite BootService';
@@ -64,6 +69,35 @@ function getStartupDir() {
     const appData = process.env.APPDATA;
     if (!appData) return null;
     return path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
+}
+
+/**
+ * Purani installs ne alag naam se duplicate Startup VBS chhod di hoti hain.
+ * Har boot par 2-3 launchers chalne se browser/server duplicate start hote hain,
+ * isliye sirf un legacy files ko hatao jo hamare hi launcher ko point karti hain.
+ */
+function cleanupLegacyStartupEntries(startupDir) {
+    if (!startupDir) return [];
+    const removed = [];
+    for (const name of LEGACY_STARTUP_ENTRIES) {
+        const target = path.join(startupDir, name);
+        if (!fs.existsSync(target)) continue;
+        try {
+            const body = fs.readFileSync(target, 'utf8');
+            const pointsToUs = body.includes('start-hidden.vbs') ||
+                body.includes('silent-launch.ps1') ||
+                body.includes('server-supervisor.bat') ||
+                body.includes(ROOT_DIR);
+            if (pointsToUs) {
+                fs.unlinkSync(target);
+                removed.push(name);
+            }
+        } catch (_) { }
+    }
+    if (removed.length) {
+        log('Legacy duplicate Startup entries removed: ' + removed.join(', '));
+    }
+    return removed;
 }
 
 function isWshEnabled() {
@@ -116,6 +150,8 @@ function ensureStartupEntry() {
     if (!fs.existsSync(startupDir)) {
         try { fs.mkdirSync(startupDir, { recursive: true }); } catch (_) { return 'no-startup-dir'; }
     }
+
+    cleanupLegacyStartupEntries(startupDir);
 
     const vbsPath = path.join(startupDir, STARTUP_ENTRY_VBS);
     const cmdPath = path.join(startupDir, STARTUP_ENTRY_CMD);
@@ -365,6 +401,7 @@ module.exports = {
     ensureShortcuts,
     ensureRunKey,
     ensureScheduledTask,
+    cleanupLegacyStartupEntries,
     isWshEnabled,
     isSystemServiceContext
 };

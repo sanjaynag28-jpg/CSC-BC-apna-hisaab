@@ -168,7 +168,7 @@ foreach ($taskName in @('CSC BC Apna Hissab Server', 'CSC BC Apna Hissab Server 
 $runLog = Join-Path $proj 'logs\server-run.log'
 if (Test-Path $runLog) {
     Write-Log 'Last server log lines:'
-    Get-Content $runLog -Tail 12 -ErrorAction SilentlyContinue | ForEach-Object { Write-Log ('  ' + $_) }
+    Get-Content $runLog -Encoding UTF8 -Tail 12 -ErrorAction SilentlyContinue | ForEach-Object { Write-Log ('  ' + $_) }
 } else {
     Write-Log 'logs\server-run.log: abhi tak nahi bana (server kabhi start nahi hua)' 'WARN'
 }
@@ -350,7 +350,7 @@ if ($healthy) {
             }
             foreach ($f in @($ToolLog, ($ToolLog + '.err'))) {
                 if (Test-Path $f) {
-                    Get-Content $f -Tail 20 -ErrorAction SilentlyContinue | ForEach-Object { Write-Log ('  ' + $_) }
+                    Get-Content $f -Encoding UTF8 -Tail 20 -ErrorAction SilentlyContinue | ForEach-Object { Write-Log ('  ' + $_) }
                 }
             }
         } catch {

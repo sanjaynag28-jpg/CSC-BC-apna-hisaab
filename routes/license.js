@@ -7,6 +7,32 @@ const lm = require('../utils/licenseManager');
 
 const LOCAL_CONFIG_PATH = path.join(__dirname, '..', 'config', 'licenses.json');
 
+/**
+ * U+FFFD (replacement character) kabhi bhi valid Hindi/Devanagari text ka part
+ * nahi hota. Agar ye config me chala jaye to UI me "????" jaisa toota text
+ * dikhta hai. Save se pehle poori payload validate karte hain taaki corrupt
+ * encoding kabhi disk par na pahunche.
+ */
+function findReplacementChar(value, keyPath = '') {
+    if (typeof value === 'string') {
+        return value.includes('\uFFFD') ? (keyPath || '(root)') : null;
+    }
+    if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i++) {
+            const hit = findReplacementChar(value[i], `${keyPath}[${i}]`);
+            if (hit) return hit;
+        }
+        return null;
+    }
+    if (value && typeof value === 'object') {
+        for (const key of Object.keys(value)) {
+            const hit = findReplacementChar(value[key], keyPath ? `${keyPath}.${key}` : key);
+            if (hit) return hit;
+        }
+    }
+    return null;
+}
+
 function isStrictLoopback(req) {
     if (req.headers['x-forwarded-for'] || req.headers['forwarded'] || req.headers['cf-ray'] || req.headers['cf-connecting-ip']) {
         return false;
@@ -172,6 +198,14 @@ router.post('/admin/cloud-config', async (req, res) => {
                 : (Array.isArray(existingConfig.blacklistedHardwareIds) ? existingConfig.blacklistedHardwareIds : [])
         };
 
+        const badTextPath = findReplacementChar(newConfig);
+        if (badTextPath) {
+            return res.status(400).json({
+                success: false,
+                error: `Text encoding issue detected in "${badTextPath}". Kripya is field ka text dobara type karke save karein (broken \uFFFD character save nahi hoga).`
+            });
+        }
+
         fs.writeFileSync(LOCAL_CONFIG_PATH, JSON.stringify(newConfig, null, 2), 'utf8');
 
         const pushResult = await enqueueConfigPush();
@@ -220,3 +254,4 @@ router.post('/admin/launch-wizard', (req, res) => {
 });
 
 module.exports = router;
+module.exports.findReplacementChar = findReplacementChar;

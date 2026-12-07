@@ -18,6 +18,31 @@ test('main page loads complete app shell and modular feature scripts', () => {
     assert.match(html, /<\/body>\s*<\/html>\s*$/);
 });
 
+test('license cloud-config save rejects broken replacement characters before writing', () => {
+    const { findReplacementChar } = require('../routes/license');
+    assert.equal(findReplacementChar({ announcement: { title: 'सिस्टम मेंटेनेंस' } }), null);
+    assert.equal(
+        findReplacementChar({ announcement: { title: 'सिस्टम \uFFFD अलर्ट' } }),
+        'announcement.title'
+    );
+    assert.match(read('routes/license.js'), /findReplacementChar\(newConfig\)/);
+});
+
+test('license manager skips corrupt remote mirrors and can heal a broken local config', () => {
+    const lm = require('../utils/licenseManager');
+    assert.equal(lm.hasReplacementChars({ a: 'सिस्टम मेंटेनेंस' }), false);
+    assert.equal(lm.hasReplacementChars({ a: 'सिस्टम \uFFFD अलर्ट' }), true);
+    const src = read('utils/licenseManager.js');
+    assert.match(src, /Remote config has broken text \(U\+FFFD\)/);
+    assert.match(src, /Local config had broken text/);
+});
+
+test('license config and BC audit text contain no broken replacement characters', () => {
+    for (const file of ['config/licenses.json', 'routes/bc.js', 'public/style.css', 'utils/licenseManager.js']) {
+        assert.equal(read(file).includes('\uFFFD'), false, `${file} must not contain U+FFFD`);
+    }
+});
+
 test('authenticated routes never fall back to tenant 1 when identity is missing', () => {
     const routeFiles = fs.readdirSync(path.join(root, 'routes')).filter(file => file.endsWith('.js'));
     for (const file of routeFiles) {

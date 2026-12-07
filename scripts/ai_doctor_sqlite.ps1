@@ -668,7 +668,7 @@ function Test-AndDiagnoseLiveServer {
 
     # Crash Classifier: inspect logs\server-run.log for known signatures, repair, then RETRY boot!
     $srvLog = Join-Path $LogsDir 'server-run.log'
-    $tail = if (Test-Path -LiteralPath $srvLog) { (Get-Content -LiteralPath $srvLog -Tail 30 -ErrorAction SilentlyContinue) -join "`n" } else { '' }
+    $tail = if (Test-Path -LiteralPath $srvLog) { (Get-Content -LiteralPath $srvLog -Encoding UTF8 -Tail 30 -ErrorAction SilentlyContinue) -join "`n" } else { '' }
     $didClassifyFix = $false
     if ($tail -match 'NODE_MODULE_VERSION|ERR_DLOPEN_FAILED|better_sqlite3\.node') {
         Write-AiLog "[AI CRASH CLASSIFIER] Native ABI mismatch detect hua! Clean rebuild run ho raha hai..." 'FIX'

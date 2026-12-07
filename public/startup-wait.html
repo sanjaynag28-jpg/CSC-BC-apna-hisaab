@@ -485,23 +485,31 @@
                     if (window.__CMBC_BOOT_STATUS) {
                         var st = window.__CMBC_BOOT_STATUS;
                         latestFileStatus = st;
+
+                        // Purane boot ka status file disk par reh jata hai. Agar wo
+                        // 90s se purana hai to usko "live" na maano, warna splash
+                        // ready dikha kar dead server par redirect kar sakta hai.
+                        var updatedAt = Number(st.updatedAt || 0);
+                        var ageMs = updatedAt ? (Date.now() - updatedAt) : Number.MAX_SAFE_INTEGER;
+                        var fresh = ageMs >= 0 && ageMs <= 90000;
+
                         if (st.port) setPort(st.port);
                         if (st.version && versionFootEl) {
                             versionFootEl.textContent = 'Version ' + st.version;
                         }
-                        if (!redirected && st.pct) {
+                        if (fresh && !redirected && st.pct) {
                             setPct(Math.max(currentPct, st.pct));
                         }
-                        if (!redirected && st.step) {
+                        if (fresh && !redirected && st.step) {
                             applySteps(Number(st.step), Boolean(st.ok));
                         }
-                        if (!redirected && st.title) {
+                        if (fresh && !redirected && st.title) {
                             headlineEl.textContent = st.title;
                         }
-                        if (!redirected && st.detail) {
+                        if (fresh && !redirected && st.detail) {
                             detailEl.textContent = st.detail;
                         }
-                        if (st.error) {
+                        if (fresh && st.error) {
                             var help = document.getElementById('help');
                             if (help) help.style.display = 'block';
                         }
@@ -601,7 +609,7 @@
             }, 500);
 
             window.checkStartupNow();
-            setInterval(window.checkStartupNow, 350);
+            setInterval(window.checkStartupNow, 900);
         })();
     </script>
 </body>

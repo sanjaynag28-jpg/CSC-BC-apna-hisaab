@@ -587,9 +587,9 @@ router.post(['/', '/transactions'], async (req, res) => {
                 recordId: insertedBC.BCID,
                 entityName: CustomerName,
                 amount: isNonCashService ? (parseFloat(Amount) || 0) : parseFloat(Amount),
-                description: `BC Banking: ${ServiceType} �${parseFloat(Amount).toLocaleString('en-IN')} (${CustomerName})`,
+                description: `BC Banking: ${ServiceType} ₹${parseFloat(Amount).toLocaleString('en-IN')} (${CustomerName})`,
                 newData: insertedBC,
-                details: `Service: ${ServiceType}, Amount: �${Amount}, Comm: �${CommissionEarned}, Charge: �${CustomerCharge}, Customer: ${CustomerName}, RRN: ${RRN_UTR || 'N/A'}, Status: ${Status}, A/C Balance: �${AccountBalance || 'N/A'}`,
+                details: `Service: ${ServiceType}, Amount: ₹${Amount}, Comm: ₹${CommissionEarned}, Charge: ₹${CustomerCharge}, Customer: ${CustomerName}, RRN: ${RRN_UTR || 'N/A'}, Status: ${Status}, A/C Balance: ₹${AccountBalance || 'N/A'}`,
                 tQuery
             });
 
@@ -840,10 +840,10 @@ router.put('/:id', async (req, res) => {
                 recordId: id,
                 entityName: CustomerName,
                 amount: isNonCashService ? (parseFloat(Amount) || 0) : parseFloat(Amount),
-                description: `BC Transaction Update: ${ServiceType} �${parseFloat(Amount).toLocaleString('en-IN')} (${CustomerName})`,
+                description: `BC Transaction Update: ${ServiceType} ₹${parseFloat(Amount).toLocaleString('en-IN')} (${CustomerName})`,
                 oldData: oldRecord,
                 newData: updatedBC,
-                details: `BC ID #${id} update kiya gaya. Amount: �${Amount}, Comm: �${comm}, Charge: �${charge}, Customer: ${CustomerName}, RRN: ${RRN_UTR || 'N/A'}`,
+                details: `BC ID #${id} update kiya gaya. Amount: ₹${Amount}, Comm: ₹${comm}, Charge: ₹${charge}, Customer: ${CustomerName}, RRN: ${RRN_UTR || 'N/A'}`,
                 tQuery
             });
 
@@ -930,9 +930,9 @@ router.delete('/:id', async (req, res) => {
                 recordId: parseInt(req.params.id),
                 entityName: row.CustomerName,
                 amount: parseFloat(row.Amount) || 0,
-                description: `BC Transaction Delete: ${row.ServiceType} �${parseFloat(row.Amount || 0).toLocaleString('en-IN')} (${row.CustomerName})`,
+                description: `BC Transaction Delete: ${row.ServiceType} ₹${parseFloat(row.Amount || 0).toLocaleString('en-IN')} (${row.CustomerName})`,
                 oldData: row,
-                details: `BC ID #${row.BCID}, Service: ${row.ServiceType}, Amount: �${row.Amount}, Date: ${row.TransDate}, RRN: ${row.RRN_UTR || 'N/A'} delete kiya gaya.`,
+                details: `BC ID #${row.BCID}, Service: ${row.ServiceType}, Amount: ₹${row.Amount}, Date: ${row.TransDate}, RRN: ${row.RRN_UTR || 'N/A'} delete kiya gaya.`,
                 tQuery
             });
 
@@ -1009,7 +1009,7 @@ router.post('/settlement', async (req, res) => {
             FromAccountID,    // Source
             ToAccountID,      // Destination
             Amount,           // Main Amount
-            Charges = 0,      // Payout charges (e.g. �5)
+            Charges = 0,      // Payout charges (e.g. ₹5)
             TransferMode = 'IMPS', // 'IMPS', 'NEFT', 'ATM', 'Cheque', 'UPI'
             Reference,        // UTR / Txn Reference
             TransDate,
@@ -1066,7 +1066,7 @@ router.post('/settlement', async (req, res) => {
                 userId
             });
 
-            // 2. If there are Payout Charges (e.g. �5 fee deducted from wallet)
+            // 2. If there are Payout Charges (e.g. ₹5 fee deducted from wallet)
             if (fee > 0) {
                 const catRes = await tQuery(`
                     SELECT TOP 1 CategoryID FROM Categories

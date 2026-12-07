@@ -182,9 +182,11 @@ try {
         }
     }
 
-    # Re-check health after acquiring mutex; if server is already listening, avoid spawning a duplicate supervisor
+    # Re-check health after acquiring mutex; if OUR server is already listening,
+    # avoid spawning a duplicate supervisor. A foreign service on the same port
+    # must NOT be treated as success - fall through to port-conflict handling.
     $health = Test-ServerHealth -CheckPort $port
-    if ($health.Listening) {
+    if ($health.Listening -and $health.IsOurApp) {
         if ($health.Ready) {
             Write-BootStatusJs -Pct 100 -Step 5 -Stage 'ready' `
                 -Title 'Server 100% Live!' `

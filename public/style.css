@@ -16870,7 +16870,7 @@ body.light-theme .trans-main-table tbody tr.trans-data-row {
     border-color: rgba(100, 116, 139, 0.3) !important;
 }
 
-/* Account cell (single badge or � transfer route) polish */
+/* Account cell (single badge or ↔ transfer route) polish */
 .trans-main-table .trans-acc-badge {
     display: inline-flex !important;
     align-items: center;

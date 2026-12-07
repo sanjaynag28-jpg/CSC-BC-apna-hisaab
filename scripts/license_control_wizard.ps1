@@ -1340,6 +1340,18 @@ $BtnSavePush.Add_Click({
 
     # Save to disk as UTF-8 without BOM so Node.js JSON.parse never crashes
     $json = $finalConfig | ConvertTo-Json -Depth 5
+
+    # U+FFFD = broken/replacement character. Isse disk par likhne se Hindi text
+    # hamesha ke liye kharab ho jata hai, isliye save yahin rok dete hain.
+    if ($json -match [char]0xFFFD) {
+        $BtnSavePush.IsEnabled = $true
+        $PbPush.Visibility = [Windows.Visibility]::Collapsed
+        $PbPush.IsIndeterminate = $false
+        $TxtStatusLog.Text = "❌ Text me broken character (encoding) mila. Kripya notice/key ka text dobara type karke save karein."
+        $TxtStatusLog.Foreground = [Windows.Media.Brushes]::Red
+        return
+    }
+
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($ConfigPath, $json, $utf8NoBom)
     $script:config = $finalConfig
