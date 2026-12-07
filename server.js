@@ -1382,10 +1382,25 @@ function startServer() {
                 console.warn('⚠️ [License] Engine error:', e.message);
             }
 
-            // Windows self-heal + Fleet Telemetry heartbeat
+            // Windows self-heal (async child process so main event loop never freezes) + Fleet Telemetry heartbeat
             let lastAutostartSummary = null;
             setTimeout(() => {
-                try { lastAutostartSummary = require('./utils/windows_autostart').ensureWindowsAutostart(); } catch (e) { }
+                try {
+                    const { execFile } = require('child_process');
+                    execFile(
+                        process.execPath,
+                        [path.join(__dirname, 'utils', 'windows_autostart.js')],
+                        { cwd: __dirname, timeout: 45000, windowsHide: true },
+                        (err, stdout) => {
+                            if (!err && stdout) {
+                                try {
+                                    const m = String(stdout).match(/autostart:\s*(\{.*\})/);
+                                    if (m) lastAutostartSummary = JSON.parse(m[1]);
+                                } catch (_) { }
+                            }
+                        }
+                    );
+                } catch (e) { }
             }, 10000);
             try {
                 const telemetry = require('./utils/telemetryAgent');

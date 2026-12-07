@@ -10,10 +10,11 @@ if ([string]::IsNullOrWhiteSpace($ProjectDir)) {
         $ProjectDir = Split-Path -Parent $PSScriptRoot
     }
 }
-$resolved = Resolve-Path -LiteralPath $ProjectDir -ErrorAction SilentlyContinue
+const resolved = Resolve-Path -LiteralPath $ProjectDir -ErrorAction SilentlyContinue
 if ($resolved) { $ProjectDir = $resolved.Path }
 $ProjectDir = $ProjectDir.Trim('"', "'", ' ').TrimEnd('\', '/')
 if (-not $ProjectDir -or -not (Test-Path -LiteralPath $ProjectDir)) { exit 1 }
+try { Set-Location -LiteralPath $ProjectDir } catch { }
 
 $logsDir = Join-Path $ProjectDir 'logs'
 $cfgDir = Join-Path $ProjectDir 'config'
@@ -162,10 +163,12 @@ try {
 
     # Clean stale .supervisor_relaunch (>45s) so supervisor never gets stuck exited on boot/wake
     $relaunchFlag = Join-Path $logsDir '.supervisor_relaunch'
+    $relaunchHandoffActive = $false
     if (Test-Path -LiteralPath $relaunchFlag) {
         try {
             $relAge = ([DateTime]::UtcNow - (Get-Item -LiteralPath $relaunchFlag).LastWriteTimeUtc).TotalSeconds
             if ($relAge -gt 45) { Remove-Item -LiteralPath $relaunchFlag -Force -ErrorAction SilentlyContinue }
+            else { $relaunchHandoffActive = $true }
         } catch { }
     }
 
@@ -298,7 +301,8 @@ try {
     if ((Test-Path -LiteralPath $pkgFile) -and (-not (Test-Path -LiteralPath $updFlag))) {
         $depsHealthy = $false
         try {
-            & $resolvedNode -e "const D=require('better-sqlite3');require('express');const d=new D(':memory:');d.close();" 2>$null
+            $env:CMBC_PROJ_DIR = $ProjectDir
+            & $resolvedNode -e "const path=require('path'),root=process.env.CMBC_PROJ_DIR||process.cwd();const D=require(path.join(root,'node_modules','better-sqlite3'));require(path.join(root,'node_modules','express'));const d=new D(':memory:');d.close();" 2>$null
             if ($LASTEXITCODE -eq 0) { $depsHealthy = $true }
         } catch { }
         if (-not $depsHealthy) {
@@ -406,12 +410,26 @@ try {
         exit 0
     }
 
-    # Ensure only one server-supervisor.bat is running for this ProjectDir
+    # Ensure only one server-supervisor.bat is running for this ProjectDir.
+    # During a .supervisor_relaunch handoff, wait briefly for the exiting old supervisor
+    # instead of treating the dying process as active and leaving the PC without any supervisor!
     $supRunning = $false
     try {
-        $existingSups = Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -and $_.CommandLine -like '*server-supervisor.bat*' -and $_.CommandLine -like "*$ProjectDir*" }
-        if ($existingSups) { $supRunning = $true }
+        $waitLoops = if ($relaunchHandoffActive -or (Test-Path -LiteralPath $relaunchFlag)) { 14 } else { 1 }
+        for ($sTry = 0; $sTry -lt $waitLoops; $sTry++) {
+            $existingSups = Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" -ErrorAction SilentlyContinue |
+                Where-Object { $_.CommandLine -and $_.CommandLine -like '*server-supervisor.bat*' -and $_.CommandLine -like "*$ProjectDir*" }
+            if (-not $existingSups) {
+                $supRunning = $false
+                break
+            }
+            $supRunning = $true
+            if ($sTry -lt ($waitLoops - 1)) { Start-Sleep -Milliseconds 400 }
+        }
+        if ($supRunning -and (Test-Path -LiteralPath $relaunchFlag)) {
+            Remove-Item -LiteralPath $relaunchFlag -Force -ErrorAction SilentlyContinue
+            $supRunning = $false
+        }
     } catch { }
 
     if (-not $supRunning) {

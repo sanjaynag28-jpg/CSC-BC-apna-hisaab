@@ -1144,21 +1144,36 @@ function setBeforeRestartHandler(fn) {
 // jata hai ("Input redirection is not supported"), isliye Node ka chhota helper
 // process spawn karte hain jo 2 second wait karke naya server start karta hai.
 function buildStandaloneRelaunch() {
+    let port = 4000;
+    try {
+        const envPath = path.join(ROOT_DIR, '.env');
+        if (fs.existsSync(envPath)) {
+            const m = fs.readFileSync(envPath, 'utf8').match(/^\s*PORT\s*=\s*(\d+)/m);
+            if (m) port = Number(m[1]) || 4000;
+        }
+    } catch (_) { }
     const inline = [
         'const fs = require("fs");',
         'const path = require("path");',
+        'const http = require("http");',
         'const { spawn } = require("child_process");',
-        'const cwd = process.cwd();',
+        `const cwd = ${JSON.stringify(ROOT_DIR)};`,
+        `const port = ${Number(port) || 4000};`,
         'const supBat = path.join(cwd, "server-supervisor.bat");',
         'const silentPs = path.join(cwd, "scripts", "silent-launch.ps1");',
-        'setTimeout(() => {',
+        'const wscript = (process.env.WINDIR || "C:\\\\Windows") + "\\\\System32\\\\wscript.exe";',
+        'const wdVbs = path.join(cwd, "scripts", "watchdog-silent.vbs");',
+        'function launchOnce() {',
         '  if (process.platform === "win32") {',
+        '    if (fs.existsSync(wscript) && fs.existsSync(wdVbs)) {',
+        '      const child = spawn(wscript, [wdVbs], { cwd, detached: true, stdio: "ignore", windowsHide: true });',
+        '      child.unref(); return;',
+        '    }',
         '    const ps = (process.env.WINDIR || "C:\\\\Windows") + "\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe";',
         '    if (fs.existsSync(silentPs)) {',
         '      const child = spawn(ps, ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", silentPs, "-ProjectDir", cwd, "-Mode", "supervisor"], { cwd, detached: true, stdio: "ignore", windowsHide: true });',
         '      child.unref();',
         '    } else {',
-        '      const target = fs.existsSync(supBat) ? supBat : "server.js";',
         '      const exe = fs.existsSync(supBat) ? (process.env.ComSpec || "cmd.exe") : process.execPath;',
         '      const argStr = fs.existsSync(supBat) ? `"/d","/c","${supBat}"` : `"server.js"`;',
         '      const child = spawn(ps, ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", `Start-Process -FilePath \'${exe}\' -ArgumentList @(${argStr}) -WorkingDirectory \'${cwd}\' -WindowStyle Hidden`], { cwd, detached: true, stdio: "ignore", windowsHide: true });',
@@ -1168,7 +1183,22 @@ function buildStandaloneRelaunch() {
         '    const child = spawn(process.execPath, ["server.js"], { cwd, detached: true, stdio: "ignore", windowsHide: true });',
         '    child.unref();',
         '  }',
-        '}, 2000);'
+        '}',
+        'function isUp(cb) {',
+        '  const req = http.get(`http://127.0.0.1:${port}/api/health`, { timeout: 1500 }, (res) => { res.resume(); cb(res.statusCode === 200 || res.statusCode === 503); });',
+        '  req.on("error", () => cb(false));',
+        '  req.on("timeout", () => { req.destroy(); cb(false); });',
+        '}',
+        'let attempts = 0;',
+        'function ensureUp() {',
+        '  attempts++;',
+        '  isUp((up) => {',
+        '    if (up || attempts >= 5) return;',
+        '    launchOnce();',
+        '    setTimeout(ensureUp, 5000);',
+        '  });',
+        '}',
+        'setTimeout(() => { launchOnce(); setTimeout(ensureUp, 5500); }, 2000);'
     ].join(' ');
     return {
         command: process.execPath,
