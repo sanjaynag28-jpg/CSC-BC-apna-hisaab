@@ -569,14 +569,29 @@ test('agent replica mode is left cleanly when Standalone/Own PC is selected', ()
     assert.match(syncSource, /switchedToOwnPc/);
     assert.match(syncSource, /syncRole !== 'AGENT'[\s\S]{0,200}switchActiveDb\('OWN_PC'\)/);
     assert.match(syncSource, /dataMode:\s*'SHARED_MASTER'/);
+    // Switch route: single-flight + timeout, taaki UI kabhi hang na ho.
+    assert.match(syncSource, /function switchToOwnPcOnce\(\)/);
+    assert.match(syncSource, /withSwitchTimeout\(switchToOwnPcOnce\(\), 25000\)/);
+    // Beacon par activeMode public hai taaki remote verify ho sake.
+    assert.match(syncSource, /activeMode:\s*modeInfo\.activeMode \|\| 'OWN_PC'/);
 
     const authSource = read('middleware/auth.js');
     assert.match(authSource, /isAgentReplicaMode\s*=\s*modeInfo\.activeMode === 'SHARED_MASTER'/);
     assert.match(authSource, /decoded\.dataMode === 'SHARED_MASTER' && readSyncMode\(\)\.activeMode !== 'SHARED_MASTER'/);
+    // Logout ke baad bhi switch call auth gate se block na ho (route khud loopback check karta hai).
+    assert.match(authSource, /'\/sync\/switch-own-pc'/);
+    assert.match(authSource, /'\/api\/sync\/switch-own-pc'/);
 
     const clientAuth = read('public/auth.js');
     assert.match(clientAuth, /window\.clearClientAuth = clearClientAuth/);
-    assert.match(clientAuth, /switch-own-pc[\s\S]{0,400}!j\.success/);
+    // Error box shared area ke bahar hona chahiye, warna Own PC click par invisible rehta hai.
+    assert.match(clientAuth, /smpOwnPcStatus/);
+    assert.match(clientAuth, /smpOwnPcBtn[\s\S]{0,3000}AbortController/);
+    assert.match(clientAuth, /switch-own-pc[\s\S]{0,1600}!r\.ok \|\| !j\.success/);
+
+    const dbSource = read('database/db.js');
+    assert.match(dbSource, /wal_checkpoint\(PASSIVE\)/);
+    assert.match(dbSource, /dbPath = resolveActiveDbPath\(\);\s*\/\/ Gap me koi request[\s\S]{0,260}await closePool\(\)/);
 
     const lanSyncClient = read('public/js/lan-sync.js');
     assert.match(lanSyncClient, /json\.switchedToOwnPc/);

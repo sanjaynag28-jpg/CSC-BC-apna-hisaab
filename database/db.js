@@ -930,10 +930,13 @@ async function isDbAlive() {
 }
 
 async function closePool() {
-    if (db) {
-        try { db.pragma('wal_checkpoint(TRUNCATE)'); } catch (_) { }
-        try { db.close(); } catch (_) { }
-        db = null;
+    const oldDb = db;
+    db = null;
+    if (oldDb) {
+        // PASSIVE checkpoint turant return karta hai; TRUNCATE readers ka
+        // intezaar kar sakta hai aur mode switch ko latka sakta hai.
+        try { oldDb.pragma('wal_checkpoint(PASSIVE)'); } catch (_) { }
+        try { oldDb.close(); } catch (_) { }
     }
 }
 
@@ -963,7 +966,6 @@ async function switchActiveDb(mode, extraMeta = {}) {
     const targetMode = mode === 'SHARED_MASTER' ? 'SHARED_MASTER' : 'OWN_PC';
     return await runWithWriteMutex(async () => {
         await closePool();
-        dbSetupDone = false;
         const prev = readSyncMode();
         const next = {
             ...prev,
@@ -974,6 +976,10 @@ async function switchActiveDb(mode, extraMeta = {}) {
         fs.mkdirSync(path.dirname(syncModePath), { recursive: true });
         fs.writeFileSync(syncModePath, JSON.stringify(next, null, 2));
         dbPath = resolveActiveDbPath();
+        // Gap me koi request purane path par connection khol chuki ho to use
+        // band karo, taaki getDb() hamesha naye mode ki DB hi return kare.
+        await closePool();
+        dbSetupDone = false;
         return getDb();
     });
 }

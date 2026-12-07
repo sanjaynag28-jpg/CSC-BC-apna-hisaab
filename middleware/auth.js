@@ -56,6 +56,8 @@ const PUBLIC_PATHS = [
     '/api/sync/beacon',
     '/sync/pair',
     '/api/sync/pair',
+    '/sync/switch-own-pc',
+    '/api/sync/switch-own-pc',
     '/sync/verify-agent',
     '/api/sync/verify-agent',
     '/sync/snapshot',

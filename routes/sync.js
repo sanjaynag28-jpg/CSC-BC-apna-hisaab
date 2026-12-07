@@ -379,9 +379,13 @@ router.get('/beacon', (req, res) => {
             const u = db.prepare('SELECT "ShopName", "OwnerName" FROM "Users" WHERE "UserID" = ? LIMIT 1').get(cfg.syncUserId || 1);
             shopName = (u && (u.ShopName || u.OwnerName)) ? String(u.ShopName || u.OwnerName) : '';
         } catch (_) { }
+        const modeInfo = typeof readSyncMode === 'function' ? readSyncMode() : {};
         res.json({
             success: true,
             isMaster: Boolean(cfg.syncEnabled && cfg.syncRole === 'MASTER'),
+            activeMode: modeInfo.activeMode || 'OWN_PC',
+            syncEnabled: Boolean(cfg.syncEnabled),
+            syncRole: cfg.syncRole || 'STANDALONE',
             shopName: shopName || 'Main Shop',
             pcName: os.hostname() || 'Main-PC'
         });
@@ -794,9 +798,28 @@ router.post('/agent-login', async (req, res) => {
 });
 
 // POST /api/sync/switch-own-pc - Switch back to Own PC Server (cash_management.db)
-router.post('/switch-own-pc', async (req, res) => {
-    if (!requireSyncAdmin(req, res)) return;
-    try {
+// Single-flight: agar user dobara click kare to same switch join ho jaye, do
+// parallel DB switches na chalein.
+let ownPcSwitchPromise = null;
+
+function withSwitchTimeout(promise, ms) {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            const err = new Error('Own PC switch timeout');
+            err.code = 'SWITCH_TIMEOUT';
+            reject(err);
+        }, ms);
+        promise.then(
+            (value) => { clearTimeout(timer); resolve(value); },
+            (err) => { clearTimeout(timer); reject(err); }
+        );
+    });
+}
+
+function switchToOwnPcOnce() {
+    if (ownPcSwitchPromise) return ownPcSwitchPromise;
+    ownPcSwitchPromise = (async () => {
+        const startedAt = Date.now();
         const db = await switchActiveDb('OWN_PC');
         ensureSyncSchema(db);
         db.prepare(`
@@ -805,8 +828,33 @@ router.post('/switch-own-pc', async (req, res) => {
             WHERE "ConfigID" = 1
         `).run();
         invalidateSyncConfigCache();
-        res.json({ success: true, message: '✅ Own PC Server (Apna Local Database) active ho gaya.' });
+        const elapsedMs = Date.now() - startedAt;
+        console.log(`[Sync] Own PC switch complete in ${elapsedMs}ms`);
+        return { elapsedMs };
+    })().finally(() => { ownPcSwitchPromise = null; });
+    return ownPcSwitchPromise;
+}
+
+router.post('/switch-own-pc', async (req, res) => {
+    if (!requireSyncAdmin(req, res)) return;
+    try {
+        const result = await withSwitchTimeout(switchToOwnPcOnce(), 25000);
+        res.json({
+            success: true,
+            switchedToOwnPc: true,
+            activeMode: 'OWN_PC',
+            elapsedMs: result.elapsedMs,
+            message: '✅ Own PC Server (Apna Local Database) active ho gaya.'
+        });
     } catch (err) {
+        console.error('[Sync] switch-own-pc failed:', err && err.message ? err.message : err);
+        if (err && err.code === 'SWITCH_TIMEOUT') {
+            return res.status(504).json({
+                success: false,
+                code: 'SWITCH_TIMEOUT',
+                error: 'Own PC switch me zyada samay lag raha hai. Server background me switch kar raha hai — 10 second baad app dobara try karein.'
+            });
+        }
         res.status(500).json({ success: false, error: err.message });
     }
 });

@@ -332,9 +332,10 @@
                             <input type="password" id="smpAgentPass" placeholder="Agent Password" style="width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #cbd5e1;border-radius:8px;font-size:13.5px;margin-bottom:10px;" />
                             <button type="button" id="smpAgentSubmitBtn" style="width:100%;border:none;background:#16a34a;color:#fff;border-radius:8px;padding:10px;font-size:13.5px;font-weight:800;cursor:pointer;">🔓 Agent Login Karein &amp; Data Sync Karein</button>
                         </div>
-
-                        <div id="smpErrorMsg" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:12.5px;font-weight:700;"></div>
                     </div>
+
+                    <div id="smpOwnPcStatus" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:12.5px;font-weight:700;"></div>
+                    <div id="smpErrorMsg" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:12.5px;font-weight:700;"></div>
                 </div>
             </div>
         `;
@@ -353,22 +354,69 @@
         document.getElementById('smpOwnPcBtn').onclick = async () => {
             showErr('');
             const ownBtn = document.getElementById('smpOwnPcBtn');
-            if (ownBtn) ownBtn.disabled = true;
+            const statusEl = document.getElementById('smpOwnPcStatus');
+            const setStatus = (msg) => {
+                if (!statusEl) return;
+                statusEl.textContent = msg || '';
+                statusEl.style.display = msg ? 'block' : 'none';
+            };
+            const restoreBtn = () => {
+                if (!ownBtn) return;
+                ownBtn.disabled = false;
+                if (ownBtn.dataset.prevHtml) ownBtn.innerHTML = ownBtn.dataset.prevHtml;
+            };
+            if (ownBtn) {
+                ownBtn.disabled = true;
+                ownBtn.dataset.prevHtml = ownBtn.innerHTML;
+                ownBtn.innerHTML = '<div style="font-size:20px;margin-bottom:4px;">⏳</div>'
+                    + '<div style="font-size:14px;font-weight:800;color:#0f172a;">Switch ho raha hai...</div>'
+                    + '<div style="font-size:11.5px;color:#475569;margin-top:2px;">Local database activate kiya ja raha hai</div>';
+            }
+            setStatus('⏳ Own PC Server activate ho raha hai... 10-15 second lag sakte hain.');
+
+            const callSwitch = async () => {
+                const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+                const timer = ctrl ? setTimeout(() => ctrl.abort(), 30000) : null;
+                try {
+                    return await originalFetch('/api/sync/switch-own-pc', {
+                        method: 'POST',
+                        signal: ctrl ? ctrl.signal : undefined
+                    });
+                } finally {
+                    if (timer) clearTimeout(timer);
+                }
+            };
+
             try {
-                const r = await originalFetch('/api/sync/switch-own-pc', { method: 'POST' });
-                const j = await r.json().catch(() => ({}));
-                if (!r.ok || !j.success) {
-                    showErr(j.error || 'Own PC Server switch nahi hua. Dobara try karein.');
-                    if (ownBtn) ownBtn.disabled = false;
+                let r = null;
+                let j = {};
+                try {
+                    r = await callSwitch();
+                    j = await r.json().catch(() => ({}));
+                } catch (netErr) {
+                    // Ek baar auto-retry: pehla attempt busy/timeout ho sakta hai.
+                    setStatus('⏳ Server busy tha — dobara try kar raha hai...');
+                    await new Promise((resolve) => setTimeout(resolve, 1500));
+                    r = await callSwitch();
+                    j = await r.json().catch(() => ({}));
+                }
+                if (!r || !r.ok || !j.success) {
+                    setStatus('');
+                    const detail = (j && j.error) ? j.error : ('HTTP ' + (r ? r.status : 'network'));
+                    showErr('Own PC Server switch nahi hua: ' + detail + ' — dobara try karein.');
+                    restoreBtn();
                     return;
                 }
+                setStatus('✅ Own PC Server active! App reload ho raha hai...');
                 clearClientAuth(false);
                 ov.remove();
+                try { sessionStorage.setItem('cmbc_own_pc_switched_at', String(Date.now())); } catch (_) { }
                 window.location.hash = '#dashboard';
                 window.location.reload();
             } catch (e) {
-                showErr('Own PC Server switch fail: ' + e.message);
-                if (ownBtn) ownBtn.disabled = false;
+                setStatus('');
+                showErr('Own PC Server switch fail: ' + (e && e.message ? e.message : e));
+                restoreBtn();
             }
         };
 

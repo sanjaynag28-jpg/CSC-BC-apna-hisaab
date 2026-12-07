@@ -1,8 +1,8 @@
 {
-  "version": "1.0.136",
+  "version": "1.0.137",
   "critical": false,
   "releasedAt": "2026-12-07",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Fix: Standalone/Own PC selection now switches back from agent replica DB to local server; agent auto-login guard"
+  "notes": "Fix: Own PC card click ab hamesha visible progress/error dikhata hai, 30s timeout + auto-retry, aur switch route auth-independent (loopback-only) hai"
 }
