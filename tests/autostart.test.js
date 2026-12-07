@@ -176,6 +176,10 @@ test('24x7 sleep/hibernate wake watchdog and silent auto-repair hooks stay intac
     assert.match(wa, /Power-Troubleshooter/);
     assert.match(wa, /Kernel-Power/);
     assert.match(wa, /PT1M/);
+    assert.match(wa, /watchdog-silent\.vbs/);
+    assert.equal(fs.existsSync(path.join(root, 'scripts', 'watchdog-silent.vbs')), true);
+    const wdVbs = fs.readFileSync(path.join(root, 'scripts', 'watchdog-silent.vbs'), 'utf8');
+    assert.match(wdVbs, /sh\.Run\s+psCmd,\s*0,\s*False/);
 
     const sl = fs.readFileSync(path.join(root, 'scripts', 'silent-launch.ps1'), 'utf8');
     assert.match(sl, /'repair'/);

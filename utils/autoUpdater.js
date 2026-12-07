@@ -47,7 +47,7 @@ try {
 // ho lekin build SQLite ka hai, to bhi updater ko sqlite branch hi use karni chahiye.
 if (!branchFromManifest) {
     try {
-        const gitBranch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: ROOT_DIR, encoding: 'utf8', timeout: 3000 }).trim();
+        const gitBranch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: ROOT_DIR, encoding: 'utf8', timeout: 3000, windowsHide: true }).trim();
         if (gitBranch && gitBranch !== 'HEAD' && (gitBranch === 'sqlite' || gitBranch === 'main')) {
             BRANCH = gitBranch;
         }
@@ -269,7 +269,7 @@ function findGitBinary() {
     for (const bin of candidates) {
         try {
             if (bin !== 'git' && !fs.existsSync(bin)) continue;
-            execFileSync(bin, ['--version'], { stdio: 'ignore', timeout: 3000 });
+            execFileSync(bin, ['--version'], { stdio: 'ignore', timeout: 3000, windowsHide: true });
             return bin;
         } catch (_) { }
     }

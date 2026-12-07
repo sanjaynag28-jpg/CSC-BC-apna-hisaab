@@ -61,6 +61,7 @@ function getHardwareId() {
         const out = execSync('reg query HKLM\\SOFTWARE\\Microsoft\\Cryptography /v MachineGuid', {
             encoding: 'utf8',
             timeout: 2500,
+            windowsHide: true,
             stdio: ['pipe', 'pipe', 'ignore']
         });
         const match = out.match(/MachineGuid\s+REG_SZ\s+([a-fA-F0-9\-]+)/);

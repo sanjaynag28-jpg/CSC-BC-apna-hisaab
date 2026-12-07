@@ -298,10 +298,11 @@ function ensureScheduledTask(options = {}) {
     const psExe = getSilentPsExe();
     const wscript = path.join(process.env.WINDIR || 'C:\\Windows', 'System32', 'wscript.exe');
     const hasSilentPs = fs.existsSync(silentPs);
-    const logonExe = hasSilentPs ? psExe : (isWshEnabled() && fs.existsSync(hiddenVbs) ? wscript : (process.env.ComSpec || 'cmd.exe'));
-    const logonArg = hasSilentPs
-        ? buildSilentLaunchArgs('logon')
-        : (logonExe === wscript ? `"${hiddenVbs}"` : `/d /s /c ""${supBat}""`);
+    const useVbsLogon = isWshEnabled() && fs.existsSync(hiddenVbs);
+    const logonExe = useVbsLogon ? wscript : (hasSilentPs ? psExe : (process.env.ComSpec || 'cmd.exe'));
+    const logonArg = useVbsLogon
+        ? `"${hiddenVbs}"`
+        : (hasSilentPs ? buildSilentLaunchArgs('logon') : `/d /s /c ""${supBat}""`);
     const bootExe = hasSilentPs ? psExe : (process.env.ComSpec || 'cmd.exe');
     const bootArg = hasSilentPs ? buildSilentLaunchArgs('boot') : `/d /s /c ""${supBat}""`;
 
@@ -380,13 +381,19 @@ function ensureScheduledTask(options = {}) {
 function ensureWatchdogTask() {
     if (process.platform !== 'win32') return 'skipped';
     const silentPs = path.join(ROOT_DIR, 'scripts', 'silent-launch.ps1');
+    const watchdogVbs = path.join(ROOT_DIR, 'scripts', 'watchdog-silent.vbs');
     const supBat = path.join(ROOT_DIR, 'server-supervisor.bat');
-    if (!fs.existsSync(silentPs) && !fs.existsSync(supBat)) return 'missing-launcher';
+    if (!fs.existsSync(silentPs) && !fs.existsSync(supBat) && !fs.existsSync(watchdogVbs)) return 'missing-launcher';
 
     const psExe = getSilentPsExe();
+    const wscript = path.join(process.env.WINDIR || 'C:\\Windows', 'System32', 'wscript.exe');
     const hasSilentPs = fs.existsSync(silentPs);
-    const wdExe = hasSilentPs ? psExe : (process.env.ComSpec || 'cmd.exe');
-    const wdArg = hasSilentPs ? buildSilentLaunchArgs('supervisor') : `/d /s /c ""${supBat}""`;
+    // Task Scheduler spawns powershell.exe with a brief console window flash; wscript.exe is a GUI host so SW_HIDE has ZERO flash.
+    const useVbsWatchdog = isWshEnabled() && fs.existsSync(watchdogVbs);
+    const wdExe = useVbsWatchdog ? wscript : (hasSilentPs ? psExe : (process.env.ComSpec || 'cmd.exe'));
+    const wdArg = useVbsWatchdog
+        ? `"${watchdogVbs}"`
+        : (hasSilentPs ? buildSilentLaunchArgs('supervisor') : `/d /s /c ""${supBat}""`);
 
     const ps = [
         "$ErrorActionPreference = 'Stop'",

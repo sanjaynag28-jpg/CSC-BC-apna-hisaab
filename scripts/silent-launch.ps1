@@ -201,7 +201,7 @@ try {
     # If stuck !Ready for >75s, fall through to kill hung PID and restart cleanly.
     $health = Test-ServerHealth -CheckPort $port
     if ($Mode -ne 'repair' -and $health.Listening -and $health.IsOurApp -and ($health.Ready -or $health.UptimeSeconds -le 75)) {
-        if ($health.Ready) {
+        if ($health.Ready -and $Mode -ne 'supervisor') {
             Write-BootStatusJs -Pct 100 -Step 5 -Stage 'ready' `
                 -Title 'Server 100% Live!' `
                 -Detail "Port $port par server ready hai. App khul raha hai..." `
