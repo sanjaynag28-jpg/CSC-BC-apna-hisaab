@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const { query } = require('../database/db');
+const { query, readSyncMode } = require('../database/db');
 const { getActiveSession } = require('../utils/sessionStore');
 const { resolveShopScope } = require('../utils/requestContext');
 
@@ -181,6 +181,13 @@ async function authenticateUser(req, res, next) {
                 }
             }
 
+            // Agent (Shared Master) token sirf replica DB par valid hai. Agar PC
+            // OWN_PC server par switch ho chuka hai to purana agent token reject
+            // karo, warna app phir bhi agent identity me auto-login dikhata hai.
+            if (decoded.dataMode === 'SHARED_MASTER' && readSyncMode().activeMode !== 'SHARED_MASTER') {
+                throw new Error('stale agent token for current OWN_PC mode');
+            }
+
             req.user = resolveShopScope(decoded);
             return next();
         } catch (err) {
@@ -204,12 +211,15 @@ async function authenticateUser(req, res, next) {
             console.warn('⚠️ [Auth] Loopback auto-login active (UserID 1). Band karne ke liye ALLOW_LOCAL_AUTO_LOGIN=false set karein.');
         }
         try {
-            const { getDb, readSyncMode } = require('../database/db');
+            const { getDb } = require('../database/db');
             const { getSyncConfigSync } = require('../database/syncSchema');
             const db = getDb();
             const syncCfg = getSyncConfigSync(db);
             const modeInfo = typeof readSyncMode === 'function' ? readSyncMode() : {};
-            if (syncCfg && syncCfg.syncEnabled && syncCfg.syncRole === 'AGENT') {
+            // Agent identity sirf tab auto-login ho jab PC actually Shared Master
+            // replica DB par ho. Sirf config me AGENT likha hona kaafi nahi hai.
+            const isAgentReplicaMode = modeInfo.activeMode === 'SHARED_MASTER';
+            if (syncCfg && syncCfg.syncEnabled && syncCfg.syncRole === 'AGENT' && isAgentReplicaMode) {
                 const agUser = modeInfo.agentUsername
                     ? db.prepare('SELECT UserID, Username, ShopName, OwnerName, MobileNumber, Role, ParentUserID FROM Users WHERE LOWER(Username) = LOWER(?) AND IsActive = 1 LIMIT 1').get(modeInfo.agentUsername)
                     : (Number(syncCfg.syncUserId) > 1 ? db.prepare('SELECT UserID, Username, ShopName, OwnerName, MobileNumber, Role, ParentUserID FROM Users WHERE UserID = ? AND IsActive = 1 LIMIT 1').get(syncCfg.syncUserId) : null);

@@ -563,3 +563,25 @@ test('service_records tenant isolation, UCL fee bounds, and verifyPersonalKey ex
     const res = lm.verifyPersonalKey(`${expiredPayload}-${sig}`, 'ABCD1234');
     assert.equal(res.valid, false);
 });
+
+test('agent replica mode is left cleanly when Standalone/Own PC is selected', () => {
+    const syncSource = read('routes/sync.js');
+    assert.match(syncSource, /switchedToOwnPc/);
+    assert.match(syncSource, /syncRole !== 'AGENT'[\s\S]{0,200}switchActiveDb\('OWN_PC'\)/);
+    assert.match(syncSource, /dataMode:\s*'SHARED_MASTER'/);
+
+    const authSource = read('middleware/auth.js');
+    assert.match(authSource, /isAgentReplicaMode\s*=\s*modeInfo\.activeMode === 'SHARED_MASTER'/);
+    assert.match(authSource, /decoded\.dataMode === 'SHARED_MASTER' && readSyncMode\(\)\.activeMode !== 'SHARED_MASTER'/);
+
+    const clientAuth = read('public/auth.js');
+    assert.match(clientAuth, /window\.clearClientAuth = clearClientAuth/);
+    assert.match(clientAuth, /switch-own-pc[\s\S]{0,400}!j\.success/);
+
+    const lanSyncClient = read('public/js/lan-sync.js');
+    assert.match(lanSyncClient, /json\.switchedToOwnPc/);
+
+    const serverSource = read('server.js');
+    assert.match(serverSource, /healStaleAgentMode/);
+    assert.match(serverSource, /Stale Agent mode detected/);
+});

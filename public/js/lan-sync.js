@@ -316,6 +316,17 @@ async function saveLanSyncSettings() {
         if (keyEl && cfg.syncKey) keyEl.value = cfg.syncKey;
         onLanSyncRoleChange();
         renderLanSyncBadge(cfg, 0);
+        // Agent replica DB se Own PC par switch hua: purana agent token hata kar
+        // reload karo taaki local (own) identity ke saath app fresh khule.
+        if (json.switchedToOwnPc) {
+            if (typeof window.clearClientAuth === 'function') window.clearClientAuth(false);
+            else {
+                localStorage.removeItem('token');
+                localStorage.removeItem('user');
+            }
+            setTimeout(() => window.location.reload(), 600);
+            return;
+        }
         if (typeof showToast === 'function') showToast('✅ ' + (json.message || 'LAN Sync settings saved!'), 'success');
     } catch (err) {
         alert('❌ Error: ' + err.message);

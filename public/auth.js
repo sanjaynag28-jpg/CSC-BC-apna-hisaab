@@ -57,6 +57,7 @@
             });
         } catch (e) { }
     }
+    window.clearClientAuth = clearClientAuth;
 
     let isTerminatingSession = false;
 
@@ -351,11 +352,24 @@
 
         document.getElementById('smpOwnPcBtn').onclick = async () => {
             showErr('');
-            try { await originalFetch('/api/sync/switch-own-pc', { method: 'POST' }); } catch (_) { }
-            clearClientAuth(false);
-            ov.remove();
-            window.location.hash = '#dashboard';
-            window.location.reload();
+            const ownBtn = document.getElementById('smpOwnPcBtn');
+            if (ownBtn) ownBtn.disabled = true;
+            try {
+                const r = await originalFetch('/api/sync/switch-own-pc', { method: 'POST' });
+                const j = await r.json().catch(() => ({}));
+                if (!r.ok || !j.success) {
+                    showErr(j.error || 'Own PC Server switch nahi hua. Dobara try karein.');
+                    if (ownBtn) ownBtn.disabled = false;
+                    return;
+                }
+                clearClientAuth(false);
+                ov.remove();
+                window.location.hash = '#dashboard';
+                window.location.reload();
+            } catch (e) {
+                showErr('Own PC Server switch fail: ' + e.message);
+                if (ownBtn) ownBtn.disabled = false;
+            }
         };
 
         const runDiscover = async () => {

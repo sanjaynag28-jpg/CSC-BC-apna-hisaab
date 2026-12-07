@@ -64,7 +64,7 @@ const cors = require('cors');
 const compression = require('compression');
 const path = require('path');
 const fs = require('fs');
-const { getPool, initDatabase, isDbAlive, query, sql, getActiveTransactions } = require('./database/db');
+const { getPool, initDatabase, isDbAlive, query, sql, getActiveTransactions, getDb, readSyncMode, switchActiveDb } = require('./database/db');
 const { createSqlIdempotencyStore } = require('./utils/idempotencyStore');
 const { createIdempotencyMiddleware } = require('./utils/idempotencyMiddleware');
 const { writeStartupStatus } = require('./utils/startupStatus');
@@ -1231,6 +1231,39 @@ async function mountDeferredRoutesAndFinalize() {
     routesReady = true;
 }
 
+// Agar .sync_mode.json SHARED_MASTER kehta hai lekin replica DB me LAN Sync
+// OFF/STANDALONE save hai, to app galti se agent data/identity par atka reh
+// jata hai. Startup par is mismatch ko OWN_PC me self-heal karo.
+async function healStaleAgentMode() {
+    try {
+        if (readSyncMode().activeMode !== 'SHARED_MASTER') return;
+        const currentDb = getDb();
+        let cfgRow = null;
+        try {
+            cfgRow = currentDb.prepare('SELECT "SyncEnabled", "SyncRole" FROM "LanSyncConfig" WHERE "ConfigID" = 1').get();
+        } catch (_) {
+            return; // replica schema/config missing - chhedo mat
+        }
+        if (!cfgRow) return;
+        if (cfgRow.SyncEnabled && String(cfgRow.SyncRole || '').toUpperCase() === 'AGENT') return;
+
+        const ownDb = await switchActiveDb('OWN_PC');
+        try {
+            const { ensureSyncSchema, invalidateSyncConfigCache } = require('./database/syncSchema');
+            ensureSyncSchema(ownDb);
+            ownDb.prepare(`
+                UPDATE "LanSyncConfig"
+                SET "SyncEnabled" = 0, "SyncRole" = 'STANDALONE', "UpdatedAt" = datetime('now', 'localtime')
+                WHERE "ConfigID" = 1
+            `).run();
+            invalidateSyncConfigCache();
+        } catch (_) { }
+        console.log('[Startup] Stale Agent mode detected (sync OFF) - OWN_PC server activate kar diya.');
+    } catch (e) {
+        console.warn('[Startup] Sync mode self-heal skip:', e.message);
+    }
+}
+
 // Background SQLite database & deferred route initialization manager
 async function connectDbInBackground() {
     try {
@@ -1254,6 +1287,8 @@ async function connectDbInBackground() {
                 version: getAppVersion()
             });
         });
+
+        await healStaleAgentMode();
 
         dbStartupStage = 'routes';
         startupProgressPct = 76;

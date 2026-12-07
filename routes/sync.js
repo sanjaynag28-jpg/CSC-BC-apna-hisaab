@@ -136,10 +136,10 @@ router.get('/config', (req, res) => {
 });
 
 // POST /api/sync/config
-router.post('/config', (req, res) => {
+router.post('/config', async (req, res) => {
     if (!requireSyncAdmin(req, res)) return;
     try {
-        const db = getDb();
+        let db = getDb();
         ensureSyncSchema(db);
         const body = req.body || {};
         const syncEnabled = body.syncEnabled ? 1 : 0;
@@ -154,6 +154,18 @@ router.post('/config', (req, res) => {
         }
         if (syncRole === 'AGENT' && !agentCode) {
             return res.status(400).json({ success: false, error: 'Agent PC ke liye Agent Code daalein (e.g. AG1, AG2)' });
+        }
+
+        // Agar ye PC abhi Agent replica DB (SHARED_MASTER) par chal raha hai aur
+        // user Standalone/Master chun raha hai, to active database wapas apne
+        // OWN_PC par le aao. Sirf config badalne se app replica data hi dikhata
+        // rehta tha aur loopback auto-login bhi agent identity hi deta tha.
+        let switchedToOwnPc = false;
+        if (syncRole !== 'AGENT' && readSyncMode().activeMode === 'SHARED_MASTER') {
+            await switchActiveDb('OWN_PC');
+            db = getDb();
+            ensureSyncSchema(db);
+            switchedToOwnPc = true;
         }
 
         const existingCfg = getSyncConfigSync(db);
@@ -191,7 +203,14 @@ router.post('/config', (req, res) => {
         invalidateSyncConfigCache();
 
         const updated = getSyncConfigSync(db);
-        res.json({ success: true, config: updated, message: 'LAN Sync settings save ho gayi!' });
+        res.json({
+            success: true,
+            config: updated,
+            switchedToOwnPc,
+            message: switchedToOwnPc
+                ? 'Own PC Server (apna local database) active ho gaya! LAN Sync OFF hai.'
+                : 'LAN Sync settings save ho gayi!'
+        });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
@@ -754,7 +773,10 @@ router.post('/agent-login', async (req, res) => {
             OwnerName: agentUserRow.OwnerName || agentUserRow.Username,
             ActorName: agentUserRow.OwnerName || agentUserRow.Username,
             Role: agentUserRow.Role || 'User',
-            IsStaff: false
+            IsStaff: false,
+            // Agent session sirf Shared Master replica DB par valid hai. OWN_PC
+            // par switch hote hi middleware ise reject karke local identity deta hai.
+            dataMode: 'SHARED_MASTER'
         };
         const token = jwt.sign(userPayload, JWT_SECRET, { expiresIn: '30d' });
 

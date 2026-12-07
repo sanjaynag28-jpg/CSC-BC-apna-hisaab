@@ -1,8 +1,8 @@
 {
-  "version": "1.0.135",
+  "version": "1.0.136",
   "critical": false,
   "releasedAt": "2026-12-07",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Silent PC-on startup, startup progress wizard hardening, license text encoding guard, BC rupee symbol fix"
+  "notes": "Fix: Standalone/Own PC selection now switches back from agent replica DB to local server; agent auto-login guard"
 }

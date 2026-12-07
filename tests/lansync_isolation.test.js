@@ -107,6 +107,57 @@ test('2-DB mode switching isolates Own PC (cash_management.db) from Shared Maste
     assert.equal(ownCheck.length, 1);
 });
 
+test('saving Standalone on an Agent replica switches the active DB back to OWN_PC', async (t) => {
+    const express = require('express');
+    t.after(async () => {
+        await closePool();
+    });
+
+    await initDatabase();
+    const replicaPath = getReplicaDbPath();
+    if (!fs.existsSync(replicaPath)) fs.copyFileSync(getBaseDbPath(), replicaPath);
+
+    const sharedDb = await switchActiveDb('SHARED_MASTER', { agentCode: 'AG1', masterUserId: 1 });
+    ensureSync(sharedDb);
+    sharedDb.prepare(`
+        UPDATE LanSyncConfig
+        SET SyncEnabled = 1, SyncRole = 'AGENT', MasterUrl = 'http://127.0.0.1:4000',
+            AgentCode = 'AG1', SyncKey = '482917'
+        WHERE ConfigID = 1
+    `).run();
+    invalidateSyncConfigCache();
+    assert.equal(readSyncMode().activeMode, 'SHARED_MASTER');
+
+    const app = express();
+    app.use(express.json());
+    app.use((req, res, next) => {
+        req.user = { UserID: 1, ActualUserID: 1, Role: 'SuperAdmin' };
+        next();
+    });
+    app.use('/api/sync', require('../routes/sync'));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    const port = server.address().port;
+    try {
+        const r = await fetch(`http://127.0.0.1:${port}/api/sync/config`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ syncEnabled: false, syncRole: 'STANDALONE' })
+        });
+        const j = await r.json();
+        assert.equal(r.status, 200);
+        assert.equal(j.success, true);
+        assert.equal(j.switchedToOwnPc, true);
+        assert.equal(readSyncMode().activeMode, 'OWN_PC');
+
+        const cfg = getSyncConfigSync(getDb());
+        assert.equal(cfg.syncEnabled, false);
+        assert.equal(cfg.syncRole, 'STANDALONE');
+    } finally {
+        await new Promise((resolve) => server.close(resolve));
+    }
+});
+
 test('syncAndRefreshSn confirms official SN immediately when Master is online and falls back cleanly when offline', async (t) => {
     const origFetch = global.fetch;
     t.after(async () => {
