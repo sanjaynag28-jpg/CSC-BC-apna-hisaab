@@ -1,6 +1,6 @@
-param(
+﻿param(
     [string]$ProjectDir = '',
-    [ValidateSet('boot', 'logon', 'open', 'supervisor')][string]$Mode = 'logon'
+    [ValidateSet('boot', 'logon', 'open', 'supervisor', 'repair')][string]$Mode = 'logon'
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
@@ -77,7 +77,9 @@ function Test-ServerHealth {
         $body = $sr.ReadToEnd()
         $sr.Close()
         $resp.Close()
-        return @{ Listening = $true; Ready = ($code -eq 200 -and $body -match '"dbReady"\s*:\s*true'); IsOurApp = ($body -match '"bootId"|"startupStage"|"dbReady"') }
+        $uptimeSec = 0
+        if ($body -match '"uptimeSeconds"\s*:\s*(\d+)') { $uptimeSec = [int]$Matches[1] }
+        return @{ Listening = $true; Ready = ($code -eq 200 -and $body -match '"dbReady"\s*:\s*true'); IsOurApp = ($body -match '"bootId"|"startupStage"|"dbReady"'); UptimeSeconds = $uptimeSec }
     } catch [System.Net.WebException] {
         if ($_.Exception.Response) {
             $body = ''
@@ -87,11 +89,13 @@ function Test-ServerHealth {
                 $sr.Close()
             } catch { }
             try { $_.Exception.Response.Close() } catch { }
-            return @{ Listening = $true; Ready = $false; IsOurApp = ($body -match '"bootId"|"startupStage"|"dbReady"') }
+            $uptimeSec = 0
+            if ($body -match '"uptimeSeconds"\s*:\s*(\d+)') { $uptimeSec = [int]$Matches[1] }
+            return @{ Listening = $true; Ready = $false; IsOurApp = ($body -match '"bootId"|"startupStage"|"dbReady"'); UptimeSeconds = $uptimeSec }
         }
-        return @{ Listening = $false; Ready = $false; IsOurApp = $false }
+        return @{ Listening = $false; Ready = $false; IsOurApp = $false; UptimeSeconds = 0 }
     } catch {
-        return @{ Listening = $false; Ready = $false; IsOurApp = $false }
+        return @{ Listening = $false; Ready = $false; IsOurApp = $false; UptimeSeconds = 0 }
     }
 }
 
@@ -156,13 +160,23 @@ try {
         }
     }
 
+    # Clean stale .supervisor_relaunch (>45s) so supervisor never gets stuck exited on boot/wake
+    $relaunchFlag = Join-Path $logsDir '.supervisor_relaunch'
+    if (Test-Path -LiteralPath $relaunchFlag) {
+        try {
+            $relAge = ([DateTime]::UtcNow - (Get-Item -LiteralPath $relaunchFlag).LastWriteTimeUtc).TotalSeconds
+            if ($relAge -gt 45) { Remove-Item -LiteralPath $relaunchFlag -Force -ErrorAction SilentlyContinue }
+        } catch { }
+    }
+
     # Handle .stop_supervisor intelligently:
     # - In 'open' or 'logon', always clear stop sentinel so PC startup/shortcut always works.
-    # - In 'boot' (SYSTEM BootService), clear if created before this Windows boot or stale (>10m).
+    # - In 'boot', clear if created before this Windows boot or stale (>10m).
+    # - In 'supervisor' or 'repair', respect STOP.bat only if created AFTER current Windows boot (reboot auto-clears it).
     $stopFile = Join-Path $logsDir '.stop_supervisor'
     if (Test-Path -LiteralPath $stopFile) {
         $clearStop = $false
-        if ($Mode -eq 'open' -or $Mode -eq 'logon' -or $Mode -eq 'supervisor') {
+        if ($Mode -eq 'open' -or $Mode -eq 'logon') {
             $clearStop = $true
         } else {
             try {
@@ -170,7 +184,7 @@ try {
                 $osBoot = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).LastBootUpTime
                 if ($osBoot -and $stopItem.LastWriteTime -lt $osBoot) {
                     $clearStop = $true
-                } elseif (([DateTime]::Now - $stopItem.LastWriteTime).TotalMinutes -gt 10) {
+                } elseif ($Mode -eq 'boot' -and (([DateTime]::Now - $stopItem.LastWriteTime).TotalMinutes -gt 10)) {
                     $clearStop = $true
                 }
             } catch { $clearStop = $true }
@@ -182,11 +196,11 @@ try {
         }
     }
 
-    # Re-check health after acquiring mutex; if OUR server is already listening,
-    # avoid spawning a duplicate supervisor. A foreign service on the same port
-    # must NOT be treated as success - fall through to port-conflict handling.
+    # Re-check health after acquiring mutex; if OUR server is already listening and healthy
+    # (or still within 75s startup window), exit fast without spawning a duplicate supervisor.
+    # If stuck !Ready for >75s, fall through to kill hung PID and restart cleanly.
     $health = Test-ServerHealth -CheckPort $port
-    if ($health.Listening -and $health.IsOurApp) {
+    if ($Mode -ne 'repair' -and $health.Listening -and $health.IsOurApp -and ($health.Ready -or $health.UptimeSeconds -le 75)) {
         if ($health.Ready) {
             Write-BootStatusJs -Pct 100 -Step 5 -Stage 'ready' `
                 -Title 'Server 100% Live!' `
@@ -194,6 +208,17 @@ try {
                 -Port $port
         }
         exit 0
+    }
+    if ($health.Listening -and $health.IsOurApp -and (-not $health.Ready) -and $health.UptimeSeconds -gt 75) {
+        try {
+            $hungConns = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+            foreach ($hc in $hungConns) {
+                if ($hc.OwningProcess -gt 4) {
+                    Stop-Process -Id $hc.OwningProcess -Force -ErrorAction SilentlyContinue
+                }
+            }
+            Start-Sleep -Milliseconds 500
+        } catch { }
     }
 
     # Verify Node.js v22+ exists and persist path for SYSTEM BootService visibility
@@ -234,6 +259,72 @@ try {
             -Detail 'AI_DOCTOR_SQLITE.bat ya SETUP.bat chalakar Node.js runtime repair karein.' `
             -Port $port -ErrorMsg 'Node.js v22+ missing'
         exit 1
+    }
+
+    # Self-Heal 1: Ensure .env exists with valid PORT, DB_TYPE=sqlite, and non-empty JWT_SECRET
+    try {
+        $envPath = Join-Path $ProjectDir '.env'
+        $envEx = Join-Path $ProjectDir '.env.example'
+        if (-not (Test-Path -LiteralPath $envPath)) {
+            if (Test-Path -LiteralPath $envEx) {
+                Copy-Item -LiteralPath $envEx -Destination $envPath -Force -ErrorAction SilentlyContinue
+            } else {
+                [System.IO.File]::WriteAllText($envPath, "PORT=4000`r`nHOST=0.0.0.0`r`nDB_TYPE=sqlite`r`nDB_FILE=database/data/cash_management.db`r`nJWT_SECRET=`r`nALLOW_LOCAL_AUTO_LOGIN=true`r`nAUTO_UPDATE_DISABLED=false`r`n", $utf8NoBom)
+            }
+        }
+        if (Test-Path -LiteralPath $envPath) {
+            $envTxt = (Get-Content -LiteralPath $envPath -Raw -ErrorAction SilentlyContinue).TrimStart([char]0xFEFF)
+            $envDirty = $false
+            if ($envTxt -notmatch '(?m)^\s*DB_TYPE\s*=') { $envTxt = $envTxt.TrimEnd() + "`r`nDB_TYPE=sqlite`r`n"; $envDirty = $true }
+            if ($envTxt -notmatch '(?m)^\s*JWT_SECRET\s*=\s*\S+') {
+                $rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
+                $rawB = New-Object byte[] 48
+                $rng.GetBytes($rawB)
+                $rng.Dispose()
+                $sec = [Convert]::ToBase64String($rawB).Replace('+', '-').Replace('/', '_').TrimEnd('=')
+                if ($envTxt -match '(?m)^\s*JWT_SECRET\s*=') {
+                    $envTxt = [regex]::Replace($envTxt, '(?m)^\s*JWT_SECRET\s*=.*$', "JWT_SECRET=$sec")
+                } else {
+                    $envTxt = $envTxt.TrimEnd() + "`r`nJWT_SECRET=$sec`r`n"
+                }
+                $envDirty = $true
+            }
+            if ($envDirty) { [System.IO.File]::WriteAllText($envPath, $envTxt, $utf8NoBom) }
+        }
+    } catch { }
+
+    # Self-Heal 2: Verify core native SQLite & Express modules load cleanly; repair silently if damaged
+    $pkgFile = Join-Path $ProjectDir 'package.json'
+    if ((Test-Path -LiteralPath $pkgFile) -and (-not (Test-Path -LiteralPath $updFlag))) {
+        $depsHealthy = $false
+        try {
+            & $resolvedNode -e "const D=require('better-sqlite3');require('express');const d=new D(':memory:');d.close();" 2>$null
+            if ($LASTEXITCODE -eq 0) { $depsHealthy = $true }
+        } catch { }
+        if (-not $depsHealthy) {
+            Write-BootStatusJs -Pct 15 -Step 1 -Stage 'repairing_deps' `
+                -Title 'Modules Auto-Repair Ho Rahe Hain...' `
+                -Detail 'better-sqlite3 / Express dependencies silent repair ho rahi hain...' `
+                -Port $port
+            try {
+                $nodeDir = Split-Path -Parent $resolvedNode
+                $npmCmd = Join-Path $nodeDir 'npm.cmd'
+                if (-not (Test-Path -LiteralPath $npmCmd)) {
+                    $foundNpm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
+                    if ($foundNpm) { $npmCmd = $foundNpm } else { $npmCmd = 'npm.cmd' }
+                }
+                $pRepair = Start-Process -FilePath "$env:ComSpec" -ArgumentList @('/c', "`"`"$npmCmd`" install --omit=dev --no-audit --no-fund`"") -WorkingDirectory $ProjectDir -WindowStyle Hidden -PassThru
+                if ($pRepair) { $pRepair.WaitForExit(120000) | Out-Null }
+            } catch { }
+        }
+    }
+
+    # Self-Heal 3: Flush stale SQLite WAL locks after crash/power-cut when running in repair mode
+    if ($Mode -eq 'repair') {
+        try {
+            $walFixJs = "const fs=require('fs'),path=require('path'),D=require('better-sqlite3');const dirs=[path.join(process.cwd(),'database','data'),path.join(process.cwd(),'database','data','users')];for(const d of dirs){if(!fs.existsSync(d))continue;for(const f of fs.readdirSync(d)){if(!f.endsWith('.db'))continue;try{const c=new D(path.join(d,f),{timeout:4000});c.pragma('busy_timeout=4000');c.pragma('wal_checkpoint(TRUNCATE)');c.close();}catch(_){}}}"
+            & $resolvedNode -e $walFixJs 2>$null | Out-Null
+        } catch { }
     }
 
     # Auto-heal Windows Hyper-V / WinNAT excluded port or foreign conflict before starting server
@@ -308,6 +399,11 @@ try {
                 break
             }
         }
+    }
+
+    # In repair mode, preflight/repair fixes are done — return cleanly to the calling supervisor
+    if ($Mode -eq 'repair') {
+        exit 0
     }
 
     # Ensure only one server-supervisor.bat is running for this ProjectDir

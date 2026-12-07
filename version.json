@@ -1,8 +1,8 @@
 {
-  "version": "1.0.139",
+  "version": "1.0.140",
   "critical": false,
   "releasedAt": "2026-12-07",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Fix machine-wide license lookup across isolated per-user DBs"
+  "notes": "Add 24x7 Sleep/Hibernate Wake Watchdog and silent auto-repair"
 }

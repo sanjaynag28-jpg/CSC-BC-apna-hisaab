@@ -32,6 +32,7 @@ const LEGACY_STARTUP_ENTRIES = [
 const RUN_VALUE_NAME = 'CSC BC Apna Hisaab SQLite';
 const LOGON_TASK_NAME = 'CSC BC Apna Hisaab SQLite AutoStart';
 const BOOT_TASK_NAME = 'CSC BC Apna Hisaab SQLite BootService';
+const WATCHDOG_TASK_NAME = 'CSC BC Apna Hisaab SQLite Watchdog';
 
 function log(msg) {
     try {
@@ -361,11 +362,80 @@ function ensureScheduledTask(options = {}) {
 
     try {
         const out = runHiddenPs(ps, 45000).trim();
-        log(`ScheduledTask status: ${out}`);
-        return out || 'ok';
+        const wd = ensureWatchdogTask();
+        const combined = `${out || 'ok'};watchdog=${wd}`;
+        log(`ScheduledTask status: ${combined}`);
+        return combined;
     } catch (e) {
         log('ScheduledTask notice: ' + e.message);
         return 'error:' + e.message;
+    }
+}
+
+/**
+ * Sleep/Hibernate Wake + Modern Standby Resume + 1-min Watchdog Scheduled Task.
+ * Normal (non-admin) user par bhi 100% chalta hai: PC sleep/hibernate se uthne ya
+ * kisi crash ke baad turant server health check karke silent auto-heal + restart karta hai.
+ */
+function ensureWatchdogTask() {
+    if (process.platform !== 'win32') return 'skipped';
+    const silentPs = path.join(ROOT_DIR, 'scripts', 'silent-launch.ps1');
+    const supBat = path.join(ROOT_DIR, 'server-supervisor.bat');
+    if (!fs.existsSync(silentPs) && !fs.existsSync(supBat)) return 'missing-launcher';
+
+    const psExe = getSilentPsExe();
+    const hasSilentPs = fs.existsSync(silentPs);
+    const wdExe = hasSilentPs ? psExe : (process.env.ComSpec || 'cmd.exe');
+    const wdArg = hasSilentPs ? buildSilentLaunchArgs('supervisor') : `/d /s /c ""${supBat}""`;
+
+    const ps = [
+        "$ErrorActionPreference = 'Stop'",
+        `$dir = '${ROOT_DIR.replace(/'/g, "''")}'`,
+        `$wdExe = '${wdExe.replace(/'/g, "''")}'`,
+        `$wdArg = '${wdArg.replace(/'/g, "''")}'`,
+        `$wdTask = '${WATCHDOG_TASK_NAME}'`,
+        '$currName = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name',
+        '$existing = Get-ScheduledTask -TaskName $wdTask -ErrorAction SilentlyContinue',
+        '$needsWrite = $true',
+        'if ($existing -and $existing.Actions -and $existing.Actions.Count -gt 0 -and $existing.Triggers -and $existing.Triggers.Count -ge 2) {',
+        '  $a0 = $existing.Actions[0]',
+        '  if ($a0.Execute -ieq $wdExe -and "$($a0.Arguments)" -eq $wdArg -and $existing.State -ne "Disabled") { $needsWrite = $false }',
+        '}',
+        'if (-not $needsWrite) { Write-Output "unchanged"; exit 0 }',
+        '$svc = New-Object -ComObject Schedule.Service',
+        '$svc.Connect()',
+        '$folder = $svc.GetFolder("\\")',
+        '$td = $svc.NewTask(0)',
+        '$td.RegistrationInfo.Description = "CSC & BC Apna Hisaab 24x7 Watchdog (Wake/Hibernate/Crash Auto-Heal)"',
+        '$td.Settings.Enabled = $true',
+        '$td.Settings.Hidden = $true',
+        '$td.Settings.AllowDemandStart = $true',
+        '$td.Settings.DisallowStartIfOnBatteries = $false',
+        '$td.Settings.StopIfGoingOnBatteries = $false',
+        '$td.Settings.StartWhenAvailable = $true',
+        '$td.Settings.MultipleInstances = 2',
+        '$td.Settings.ExecutionTimeLimit = "PT3M"',
+        '// Wake trigger: Sleep/Hibernate resume + Modern Standby exit',
+        '$tWake = $td.Triggers.Create(0)',
+        '$tWake.Subscription = \'<QueryList><Query Id="0" Path="System"><Select Path="System">*[System[Provider[@Name="Microsoft-Windows-Power-Troubleshooter"] and EventID=1]] or *[System[Provider[@Name="Microsoft-Windows-Kernel-Power"] and (EventID=107 or EventID=507)]]</Select></Query></QueryList>\'',
+        '$tWake.Enabled = $true',
+        '$tMin = $td.Triggers.Create(1)',
+        '$tMin.StartBoundary = (Get-Date).AddSeconds(20).ToString("s")',
+        '$tMin.Repetition.Interval = "PT1M"',
+        '$tMin.Repetition.StopAtDurationEnd = $false',
+        '$tMin.Enabled = $true',
+        '$act = $td.Actions.Create(0)',
+        '$act.Path = $wdExe',
+        '$act.Arguments = $wdArg',
+        '$act.WorkingDirectory = $dir',
+        '$folder.RegisterTaskDefinition($wdTask, $td, 6, $currName, $null, 3) | Out-Null',
+        'Write-Output "created"'
+    ].filter((line) => !line.startsWith('//'));
+
+    try {
+        return runHiddenPs(ps, 45000).trim() || 'ok';
+    } catch (e) {
+        return 'err:' + e.message;
     }
 }
 
@@ -401,6 +471,7 @@ module.exports = {
     ensureShortcuts,
     ensureRunKey,
     ensureScheduledTask,
+    ensureWatchdogTask,
     cleanupLegacyStartupEntries,
     isWshEnabled,
     isSystemServiceContext

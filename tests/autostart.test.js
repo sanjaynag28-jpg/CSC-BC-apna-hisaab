@@ -169,6 +169,26 @@ test('port 4000 is retained across brief kills and auto-restored if a fallback p
     assert.match(au, /async function restoreCanonicalPortIfFree\(\)/);
 });
 
+test('24x7 sleep/hibernate wake watchdog and silent auto-repair hooks stay intact', () => {
+    assert.equal(typeof autostart.ensureWatchdogTask, 'function');
+    const wa = fs.readFileSync(path.join(root, 'utils', 'windows_autostart.js'), 'utf8');
+    assert.match(wa, /WATCHDOG_TASK_NAME/);
+    assert.match(wa, /Power-Troubleshooter/);
+    assert.match(wa, /Kernel-Power/);
+    assert.match(wa, /PT1M/);
+
+    const sl = fs.readFileSync(path.join(root, 'scripts', 'silent-launch.ps1'), 'utf8');
+    assert.match(sl, /'repair'/);
+    assert.match(sl, /UptimeSeconds -gt 75/);
+    assert.match(sl, /JWT_SECRET/);
+    assert.match(sl, /wal_checkpoint\(TRUNCATE\)/);
+
+    const sup = fs.readFileSync(path.join(root, 'server-supervisor.bat'), 'utf8');
+    assert.match(sup, /-Mode repair/);
+    assert.doesNotMatch(sup, /Loop roka ja raha hai/);
+});
+
+
 
 
 

@@ -69,8 +69,11 @@ set "RECOVER_ROUNDS=0"
 :loop
 if exist "logs\.stop_supervisor" exit /b 0
 if exist "logs\.supervisor_relaunch" (
-    del /f /q "logs\.supervisor_relaunch" >nul 2>&1
-    exit /b 0
+    "%NODE_EXE%" -e "const fs=require('fs'),p='logs/.supervisor_relaunch';try{if(Date.now()-fs.statSync(p).mtimeMs>45000)fs.unlinkSync(p);}catch(_){}" >nul 2>&1
+    if exist "logs\.supervisor_relaunch" (
+        del /f /q "logs\.supervisor_relaunch" >nul 2>&1
+        exit /b 0
+    )
 )
 
 :: Re-read configured PORT from .env on each pass so port auto-heal changes take effect live
@@ -138,13 +141,16 @@ if not "%SRV_RC%"=="0" (
 
 if %FAIL_STREAK% GEQ 5 (
     set /a RECOVER_ROUNDS+=1
-    if %RECOVER_ROUNDS% GEQ 3 (
-        echo [%date% %time%] Server lagatar fail hua (Exit %SRV_RC%). Loop roka ja raha hai - AI_DOCTOR_SQLITE.bat chalayein.>> "logs\server-run.log"
-        exit /b %SRV_RC%
+    echo [%date% %time%] Server crash streak (Exit %SRV_RC%) - silent auto-repair shuru...>> "logs\server-run.log"
+    if exist "%PROJ_DIR%\scripts\silent-launch.ps1" (
+        "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "%PROJ_DIR%\scripts\silent-launch.ps1" -ProjectDir "%PROJ_DIR%" -Mode repair >nul 2>&1
     )
-    echo [%date% %time%] Server 5 crashes (Exit %SRV_RC%) - 20s wait ke baad recovery round %RECOVER_ROUNDS%/3...>> "logs\server-run.log"
     set "FAIL_STREAK=0"
-    ping -n 21 127.0.0.1 >nul
+    if %RECOVER_ROUNDS% GEQ 3 (
+        ping -n 46 127.0.0.1 >nul
+    ) else (
+        ping -n 16 127.0.0.1 >nul
+    )
     goto loop
 )
 
