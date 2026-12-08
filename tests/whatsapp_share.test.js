@@ -24,6 +24,23 @@ test('whatsapp desktop helper: script is valid, foreground+paste+send karta hai'
     assert.match(script, /SendWait\("\{ENTER\}"\)/);
     assert.match(script, /\$sendNow = \$true/);
     assert.match(script, /ConvertTo-Json/);
+    // App pehle se khula ho to paste se pehle zyada intezaar (galat chat me paste na ho)
+    assert.match(script, /\$already = @\(Get-Process/);
+    assert.match(script, /if \(\$already\) \{ Start-Sleep -Milliseconds 2600 \} else \{ Start-Sleep -Milliseconds 1200 \}/);
+    assert.match(script, /wasRunning = \$already/);
+    // Chrome/Edge ka WhatsApp Web tab galat target na bane
+    assert.doesNotMatch(script, /MainWindowTitle -like "\*WhatsApp\*"/);
+    // Search box ke bajaye message box par click (warna paste/Enter kuch nahi karta)
+    assert.match(script, /SetCursorPos/);
+    assert.match(script, /mouse_event\(0x0002/);
+    assert.match(script, /mouse_event\(0x0004/);
+    assert.match(script, /composeFocus/);
+    assert.match(script, /GetDpiForWindow/);
+    // Foreground-lock bypass (warna SetForegroundWindow/AppActivate fail hote hain)
+    assert.match(script, /keybd_event\(0x12/);
+    // Purana attachment preview khula ho to file dialog detect karke abort
+    assert.match(script, /stalePreview/);
+    assert.match(script, /GetForegroundWindow\(\) -ne \$hwnd/);
 
     const noSend = waDesktop.buildDesktopScript({ protoUrl: 'whatsapp://', imgPath: '', send: false });
     assert.match(noSend, /\$sendNow = \$false/);

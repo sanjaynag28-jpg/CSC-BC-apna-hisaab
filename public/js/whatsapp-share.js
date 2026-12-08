@@ -1009,6 +1009,17 @@
             showWaModeSwitcherBanner('desktop', 'Slip WhatsApp Desktop me paste ho gayi - bas Enter dabayein.', { sticky: true });
             return true;
         }
+        if (status && status.stalePreview) {
+            showWaModeSwitcherBanner('desktop', 'WhatsApp me pehle se ek attachment khula hai. Pehle usse band karein (X dabayein), phir slip dobara share karein.', { sticky: true });
+            return true;
+        }
+        if (status && status.focusFailed) {
+            const copiedFocus = imageDataUrl ? await copyDataUrlAsPngToClipboard(imageDataUrl) : false;
+            showWaModeSwitcherBanner('desktop', copiedFocus
+                ? 'WhatsApp Desktop window focus nahi hua, isliye slip attach nahi ki. Slip copy ho gayi hai - WhatsApp me Ctrl+V + Enter dabayein.'
+                : 'WhatsApp Desktop window focus nahi hua - WhatsApp app ek baar kholein, phir dobara share karein.', { sticky: true });
+            return true;
+        }
         if (status && status.found) {
             const copied = imageDataUrl ? await copyDataUrlAsPngToClipboard(imageDataUrl) : false;
             showWaModeSwitcherBanner('desktop', copied

@@ -1,8 +1,8 @@
 {
-  "version": "1.0.143",
+  "version": "1.0.144",
   "critical": false,
   "releasedAt": "2026-12-08",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "WhatsApp slip: same-tab web share, HD JPEG slip, desktop auto-send"
+  "notes": "WhatsApp Desktop share: focus-lock fix, message-box click, stale-preview guard"
 }
