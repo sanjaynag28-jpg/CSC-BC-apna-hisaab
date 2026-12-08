@@ -335,6 +335,80 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         }
     }
 
+    if (request.action === 'WHATSAPP_PING') {
+        sendResponse({ ok: true, version: getLocalVersion() });
+        return false;
+    }
+
+    if (request.action === 'WHATSAPP_SHARE') {
+        (async () => {
+            const payload = request.payload || {};
+            const phone = String(payload.phone || '').replace(/\D/g, '');
+            const text = String(payload.text || '');
+            const imageDataUrl = String(payload.imageDataUrl || '');
+            const fileName = String(payload.fileName || 'customer-slip.jpg');
+
+            const waTabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' });
+            let targetTab = null;
+            if (waTabs && waTabs.length > 0) {
+                targetTab = waTabs.find(t => t.active)
+                    || waTabs.slice().sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
+            }
+
+            const buildUrl = () => {
+                if (!phone) {
+                    return text && !imageDataUrl
+                        ? `https://web.whatsapp.com/send?text=${encodeURIComponent(text)}`
+                        : 'https://web.whatsapp.com/';
+                }
+                return imageDataUrl
+                    ? `https://web.whatsapp.com/send?phone=${phone}`
+                    : `https://web.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(text)}`;
+            };
+
+            if (targetTab) {
+                try { await chrome.windows.update(targetTab.windowId, { focused: true }); } catch (_) { }
+                try { await chrome.tabs.update(targetTab.id, { active: true }); } catch (_) { }
+
+                // Fast zero-reload SPA chat switch + JPEG attach inside existing WhatsApp Web tab
+                try {
+                    const fastRes = await chrome.tabs.sendMessage(targetTab.id, {
+                        action: 'WHATSAPP_OPEN_AND_ATTACH',
+                        payload: { phone, text, imageDataUrl, fileName }
+                    });
+                    if (fastRes && fastRes.ok) {
+                        return sendResponse({
+                            ok: true,
+                            mode: 'reused',
+                            attached: fastRes.preview !== false,
+                            reusedTabId: targetTab.id,
+                            zeroReload: true
+                        });
+                    }
+                } catch (_) { }
+
+                // Fallback only if zero-reload switch didn't find the contact (e.g. saved contact / logged-out tab).
+                // IMPORTANT: same tab me hi navigate karo - naya tab kabhi nahi.
+                if (imageDataUrl) {
+                    await chrome.storage.local.set({
+                        cm_pending_wa_share: { phone, imageDataUrl, fileName, ts: Date.now() }
+                    });
+                }
+                await chrome.tabs.update(targetTab.id, { url: buildUrl() });
+                return sendResponse({ ok: true, mode: 'reload', attached: false, reusedTabId: targetTab.id });
+            }
+
+            if (imageDataUrl) {
+                await chrome.storage.local.set({
+                    cm_pending_wa_share: { phone, imageDataUrl, fileName, ts: Date.now() }
+                });
+            }
+            const created = await chrome.tabs.create({ url: buildUrl(), active: true });
+            return sendResponse({ ok: true, mode: 'created', attached: false, createdTabId: created && created.id });
+        })().catch(err => sendResponse({ ok: false, error: String((err && err.message) || err) }));
+        return true;
+    }
+
     if (request.action === 'CHECK_UPDATE') {
         // Async response -> the channel must be kept open by returning true.
         checkForExtensionUpdates()

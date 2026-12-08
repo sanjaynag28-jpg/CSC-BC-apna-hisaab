@@ -12,10 +12,12 @@
 
     // Detect if this tab is the Cash Management Project dashboard
     const isProjectTab = Boolean(
-        (document.body && document.body.hasAttribute('data-cm-app')) ||
-        document.title.includes('Cash Management') ||
-        ((location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.includes('laptop-sanjay')) &&
-         (location.port === '4000' || location.port === '3000'))
+        window.top === window && (
+            (document.body && document.body.hasAttribute('data-cm-app')) ||
+            document.title.includes('Cash Management') ||
+            ((location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.includes('laptop-sanjay')) &&
+             (location.port === '4000' || location.port === '3000'))
+        )
     );
 
     // ========================================================================
@@ -24,6 +26,40 @@
     if (isProjectTab) {
         window.__CM_EXTENSION_INSTALLED__ = true;
         document.documentElement.setAttribute('data-cm-extension-installed', 'true');
+        try {
+            document.documentElement.setAttribute('data-cm-ext-version', (chrome.runtime.getManifest() || {}).version || '');
+        } catch (_) { }
+
+        // Ping (page wakes the service worker & checks live bridge before sharing)
+        window.addEventListener('message', (e) => {
+            if (e.source !== window || !e.data || e.data.type !== 'cm-whatsapp-ping') return;
+            window.postMessage({
+                type: 'cm-whatsapp-ping-ack',
+                reqId: e.data.reqId,
+                ok: true,
+                version: (() => { try { return (chrome.runtime.getManifest() || {}).version || ''; } catch (_) { return ''; } })()
+            }, '*');
+        });
+
+        // Relay WhatsApp share requests from web app to background script (same-tab reuse + JPEG attach)
+        window.addEventListener('message', (e) => {
+            if (e.source !== window || !e.data || e.data.type !== 'cm-whatsapp-share') return;
+            const reqId = e.data.reqId;
+            try {
+                chrome.runtime.sendMessage({ action: 'WHATSAPP_SHARE', payload: e.data.payload }, (resp) => {
+                    const err = chrome.runtime.lastError;
+                    window.postMessage({
+                        type: 'cm-whatsapp-share-ack',
+                        reqId,
+                        ok: !err && Boolean(resp && resp.ok),
+                        attached: !err && Boolean(resp && resp.attached),
+                        detail: err ? { error: String(err.message || err) } : (resp || null)
+                    }, '*');
+                });
+            } catch (_) {
+                window.postMessage({ type: 'cm-whatsapp-share-ack', reqId, ok: false, detail: { error: 'sendMessage failed' } }, '*');
+            }
+        });
 
         // Relay custom event from web app back to extension background
         window.addEventListener('cm-switch-back-to-portal', (e) => {
@@ -2501,5 +2537,291 @@
             obs.observe(document.body, { childList: true, subtree: true });
         }
     })();
+
+    // ========================================================================
+    // WHATSAPP WEB BRIDGE: Auto-attach JPEG Slip inside existing WhatsApp tab
+    // ========================================================================
+    if (location.hostname === 'web.whatsapp.com' && window.top === window) {
+        let waAttaching = false;
+
+        function dataUrlToJpegFile(dataUrl, fileName) {
+            const parts = String(dataUrl || '').split(',');
+            const mimeMatch = parts[0].match(/:(.*?);/);
+            const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+            const bin = atob(parts[1] || '');
+            const arr = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+            return new File([arr], fileName || 'customer-slip.jpg', { type: mime });
+        }
+
+        const waSleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+        const COMPOSE_SELECTORS = [
+            '#main footer div[contenteditable="true"][data-tab]',
+            '#main footer div[contenteditable="true"]',
+            '[data-testid="conversation-compose-box-input"]',
+            '#main [contenteditable="true"][data-lexical-editor="true"]'
+        ];
+
+        const PREVIEW_SELECTORS = [
+            '[data-testid="media-editor-send-button"]',
+            '[data-testid="media-caption-input-container"]',
+            '[data-testid="media-editor"]',
+            '[data-testid="media-viewer"]'
+        ];
+
+        async function waitFor(fn, timeoutMs = 5000, stepMs = 200) {
+            const start = Date.now();
+            while (Date.now() - start < timeoutMs) {
+                try {
+                    const value = fn();
+                    if (value) return value;
+                } catch (_) { }
+                await waSleep(stepMs);
+            }
+            return null;
+        }
+
+        function findCompose() {
+            for (const sel of COMPOSE_SELECTORS) {
+                const el = document.querySelector(sel);
+                if (el && el.offsetParent !== null) return el;
+            }
+            return null;
+        }
+
+        function mediaPreviewOpen() {
+            if (PREVIEW_SELECTORS.some(sel => document.querySelector(sel))) return true;
+            return Boolean(document.querySelector('#main footer img[src^="blob:"]'));
+        }
+
+        function getImageInput() {
+            const inputs = Array.from(document.querySelectorAll('#main input[type="file"]'));
+            return inputs.find(i => /image/.test(i.accept || '')) || inputs[0] || document.querySelector('input[type="file"][accept*="image"]');
+        }
+
+        function setInputFiles(input, dt) {
+            try {
+                input.files = dt.files;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+                return true;
+            } catch (_) {
+                return false;
+            }
+        }
+
+        async function tryPasteAttach(box, dt) {
+            try {
+                box.focus();
+                box.dispatchEvent(new ClipboardEvent('paste', {
+                    bubbles: true,
+                    cancelable: true,
+                    clipboardData: dt
+                }));
+            } catch (_) { }
+            return waitFor(mediaPreviewOpen, 2800, 200);
+        }
+
+        async function tryInputAttach(box, dt) {
+            try {
+                const plusBtn = document.querySelector('[data-testid="attach-menu-plus"], [aria-label="Attach"], [aria-label="Attach"], span[data-icon="plus"]');
+                const clickable = plusBtn && plusBtn.closest('button, [role="button"]');
+                if (clickable) {
+                    clickable.click();
+                    await waSleep(450);
+                }
+            } catch (_) { }
+            const input = getImageInput();
+            if (input && setInputFiles(input, dt)) {
+                const opened = await waitFor(mediaPreviewOpen, 3000, 200);
+                if (opened) return opened;
+            }
+            return null;
+        }
+
+        async function tryDropAttach(box, dt) {
+            try {
+                const mainEl = document.querySelector('#main') || box;
+                for (const type of ['dragenter', 'dragover', 'drop']) {
+                    mainEl.dispatchEvent(new DragEvent(type, {
+                        bubbles: true,
+                        cancelable: true,
+                        dataTransfer: dt
+                    }));
+                }
+            } catch (_) { }
+            return waitFor(mediaPreviewOpen, 2800, 200);
+        }
+
+        async function attachJpegToWhatsApp(payload, options) {
+            if (waAttaching || !payload) return { ok: false, error: 'busy' };
+            const composeTimeout = (options && options.composeTimeout) || 12000;
+            waAttaching = true;
+            try {
+                const box = await waitFor(findCompose, composeTimeout, 400);
+                if (!box) return { ok: false, error: 'compose-not-found' };
+                await waSleep(350);
+
+                if (payload.imageDataUrl) {
+                    const file = dataUrlToJpegFile(payload.imageDataUrl, payload.fileName || 'customer-slip.jpg');
+                    const dt = new DataTransfer();
+                    dt.items.add(file);
+
+                    const attempts = [tryPasteAttach, tryInputAttach, tryDropAttach];
+                    for (const attempt of attempts) {
+                        const opened = await attempt(box, dt);
+                        if (opened) return { ok: true, preview: true };
+                    }
+                    return { ok: false, error: 'preview-not-open' };
+                }
+
+                if (payload.text) {
+                    await setReactEditableText(box, payload.text);
+                    await waSleep(250);
+                    return { ok: true, text: true };
+                }
+                return { ok: true, noop: true };
+            } catch (err) {
+                return { ok: false, error: String((err && err.message) || err) };
+            } finally {
+                waAttaching = false;
+            }
+        }
+
+        async function setReactEditableText(el, val) {
+            el.focus();
+            try {
+                document.execCommand('selectAll', false, null);
+                document.execCommand('delete', false, null);
+                if (val) document.execCommand('insertText', false, val);
+            } catch (_) {
+                el.textContent = val || '';
+                el.dispatchEvent(new InputEvent('input', { bubbles: true, data: val || '' }));
+            }
+        }
+
+        function digitsOf(el) {
+            return (el && el.textContent ? el.textContent : '').replace(/\D/g, '');
+        }
+
+        async function switchChatWithoutReload(phone) {
+            const clean10 = String(phone || '').replace(/\D/g, '').slice(-10);
+            if (!clean10) return { ok: true, alreadyOpen: false, reason: 'no-phone' };
+
+            // Already open? (0 reload)
+            const headerNow = document.querySelector('#main header');
+            if (headerNow && digitsOf(headerNow).includes(clean10)) {
+                return { ok: true, alreadyOpen: true };
+            }
+
+            // Sidebar search - fast SPA switch for existing / recent chats
+            const searchBox = document.querySelector('#side div[contenteditable="true"][data-tab="3"], [data-testid="chat-list-search"] [contenteditable="true"], #side div[role="textbox"][contenteditable="true"]');
+            if (searchBox) {
+                await setReactEditableText(searchBox, clean10);
+                await waSleep(700);
+
+                const rows = Array.from(document.querySelectorAll('#pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"]'))
+                    .filter(r => {
+                        const t = (r.textContent || '').toLowerCase();
+                        if (!t.trim()) return false;
+                        if (t.includes('no chats') || t.includes('no results') || t.includes('no chat')) return false;
+                        return true;
+                    });
+
+                const exactRow = rows.find(r => digitsOf(r).includes(clean10));
+                const chosen = exactRow || (rows.length === 1 ? rows[0] : null);
+
+                if (chosen) {
+                    chosen.click();
+                    await waSleep(550);
+
+                    // Safety: sirf tabhi attach karo jab header me wahi number ho
+                    const header = document.querySelector('#main header');
+                    const correct = Boolean(header && digitsOf(header).includes(clean10));
+                    await setReactEditableText(searchBox, '');
+                    await waSleep(150);
+                    if (correct) return { ok: true, alreadyOpen: false };
+                    return { ok: false, wrongChat: true };
+                }
+
+                await setReactEditableText(searchBox, '');
+                await waSleep(150);
+            }
+
+            // New chat drawer (unsaved numbers)
+            const newChatBtn = document.querySelector('[data-testid="new-chat-outline"], [aria-label="New chat"], span[data-icon="new-chat-outline"]')?.closest('button, [role="button"]');
+            if (newChatBtn) {
+                newChatBtn.click();
+                await waSleep(450);
+                const drawerBox = document.querySelector('div[contenteditable="true"][data-tab="3"], div[role="textbox"][contenteditable="true"]');
+                if (drawerBox) {
+                    await setReactEditableText(drawerBox, clean10);
+                    await waSleep(900);
+                    const contactItem = document.querySelector('[data-testid="contact-list-key"] [data-testid="cell-frame-container"], [data-testid="drawer-left"] [data-testid="cell-frame-container"]');
+                    if (contactItem) {
+                        contactItem.click();
+                        await waSleep(450);
+                        const header = document.querySelector('#main header');
+                        if (header && digitsOf(header).includes(clean10)) return { ok: true, alreadyOpen: false };
+                        return { ok: false, wrongChat: true };
+                    }
+                }
+                const backBtn = document.querySelector('[data-testid="back"], [aria-label="Back"], span[data-icon="back"]')?.closest('button, [role="button"]');
+                if (backBtn) backBtn.click();
+            }
+
+            return { ok: false, reason: 'contact-not-found' };
+        }
+
+        chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+            if (!request) return;
+
+            if (request.action === 'WHATSAPP_PING') {
+                sendResponse({
+                    ok: true,
+                    version: (() => { try { return (chrome.runtime.getManifest() || {}).version || ''; } catch (_) { return ''; } })()
+                });
+                return false;
+            }
+
+            if (request.action === 'WHATSAPP_ATTACH_MEDIA') {
+                attachJpegToWhatsApp(request.payload).then(result => sendResponse(result));
+                return true;
+            }
+
+            if (request.action === 'WHATSAPP_OPEN_AND_ATTACH') {
+                (async () => {
+                    const p = request.payload || {};
+                    if (p.phone) {
+                        const switched = await switchChatWithoutReload(p.phone);
+                        if (!switched.ok) {
+                            return sendResponse({ ok: false, needNavigate: true, reason: switched.reason || 'switch-failed' });
+                        }
+                    }
+                    const result = await attachJpegToWhatsApp(p);
+                    sendResponse(result);
+                })();
+                return true;
+            }
+        });
+
+        try {
+            chrome.storage.local.get(['cm_pending_wa_share'], (res) => {
+                const pending = res && res.cm_pending_wa_share;
+                if (!pending || !pending.imageDataUrl) return;
+                if (Date.now() - Number(pending.ts || 0) > 90000) {
+                    chrome.storage.local.remove(['cm_pending_wa_share']);
+                    return;
+                }
+                chrome.storage.local.remove(['cm_pending_wa_share']);
+                (async () => {
+                    await waitFor(findCompose, 25000, 500);
+                    if (pending.phone) await switchChatWithoutReload(pending.phone);
+                    await attachJpegToWhatsApp(pending, { composeTimeout: 25000 });
+                })();
+            });
+        } catch (_) { }
+    }
 
 })();

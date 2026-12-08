@@ -1069,6 +1069,54 @@ async function mountDeferredRoutesAndFinalize() {
         res.json(result);
     });
 
+    // Local-host helper: slip image -> Windows clipboard, open WhatsApp Desktop chat,
+    // paste (Ctrl+V) and auto-send (Enter). Real status return karta hai taaki UI sach bata sake.
+    app.post('/api/system/whatsapp-desktop-paste', async (req, res) => {
+        if (process.platform !== 'win32') {
+            return res.status(403).json({ success: false, error: 'Local Windows host only' });
+        }
+
+        // Loopback ya isi PC ka LAN IP (jab app http://192.168.x.x:4000 se khula ho) - dono allowed.
+        const remoteAddr = String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
+        let sameMachine = remoteAddr === '127.0.0.1' || remoteAddr === '::1';
+        if (!sameMachine && !req.headers['x-forwarded-for'] && !req.headers['forwarded']) {
+            try {
+                const os = require('os');
+                const ifaces = os.networkInterfaces();
+                Object.keys(ifaces).forEach(name => {
+                    (ifaces[name] || []).forEach(ni => {
+                        if (ni && String(ni.address) === remoteAddr) sameMachine = true;
+                    });
+                });
+            } catch (_) { }
+        }
+        if (!sameMachine) {
+            return res.status(403).json({ success: false, error: 'Local Windows host only' });
+        }
+
+        let result;
+        try {
+            const { shareViaWhatsAppDesktop } = require('./utils/whatsappDesktop');
+            const body = req.body || {};
+            result = await shareViaWhatsAppDesktop({
+                phone: body.phone,
+                text: body.text,
+                imageDataUrl: body.imageDataUrl,
+                send: body.send !== false
+            });
+        } catch (err) {
+            result = { success: false, error: err.message };
+        }
+
+        if (!result || !result.success) {
+            return res.json({
+                success: false,
+                error: (result && result.error) || 'WhatsApp Desktop helper failed'
+            });
+        }
+        return res.json({ success: true, status: result.status || {} });
+    });
+
     // API Routes (loaded in yielding batches so Port 4000 stays live during cold boot)
     app.use('/api/logs', require('./routes/logs'));
     app.use('/api/accounts', require('./routes/accounts'));

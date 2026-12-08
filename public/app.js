@@ -7870,8 +7870,34 @@ function toggleBCActionMenu(e, bcId) {
     });
     menu.querySelector('#bcOptWhatsApp')?.addEventListener('click', () => {
         closeBCActionMenu();
+        const sName = currentShopSettings.ShopName || 'CUSTOMER SERVICE POINT (CSP)';
+        const dateStr = item.TransDate ? (parseApiDate(item.TransDate)?.toLocaleDateString('en-IN') || '') : '';
+        const snStr = item.SNCode || (item.GlobalSerialNo ? 'SN-' + item.GlobalSerialNo : '');
         const msg = `Namaste ${item.CustomerName || ''}, aapka ${item.ServiceType} ₹${amount} safaltapoorvak poora hua (RRN: ${item.RRN_UTR || item.BCID}). Shubh din!`;
-        openWhatsAppChat(item.CustomerPhone, msg);
+        if (typeof shareSlipImageOnWhatsApp === 'function') {
+            shareSlipImageOnWhatsApp(item.CustomerPhone, {
+                badge: 'BC / AEPS TRANSACTION SLIP',
+                accent: '#059669',
+                shopName: sName,
+                helpline: currentShopSettings.ShopPhone || '',
+                statusText: 'STATUS: SUCCESSFUL',
+                rows: [
+                    { label: 'Universal SN', value: snStr },
+                    { label: 'Date / Time', value: `${dateStr} ${item.TransTime || ''}`.trim() },
+                    { label: 'Receipt No', value: `BC-${item.BCID || '0001'}` },
+                    { label: 'Service', value: item.ServiceType, bold: true },
+                    { label: 'Customer', value: item.CustomerName, bold: true },
+                    { label: 'Mobile', value: item.CustomerPhone },
+                    { label: 'Bank', value: item.BankName },
+                    { label: 'RRN / UTR', value: item.RRN_UTR || '-' }
+                ],
+                amountLabel: 'AMOUNT',
+                amountValue: `₹${Number(item.Amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+                footer: currentShopSettings.ShopFooterMsg || 'Thank you for visiting! Phir padhaarein.'
+            }, `bc-slip-${item.BCID || 'receipt'}.jpg`, msg);
+        } else {
+            openWhatsAppChat(item.CustomerPhone, msg);
+        }
     });
     menu.querySelector('#bcOptKhata')?.addEventListener('click', () => {
         closeBCActionMenu();
@@ -10278,14 +10304,23 @@ function printReceipt(format = null) {
 }
 
 // Generic WhatsApp chat opener (CSC status alert, receipt share, etc.)
-function openWhatsAppChat(phone, message) {
+function openWhatsAppChat(phone, message, options = {}) {
+    if (typeof window.shareWhatsAppPayload === 'function') {
+        window.shareWhatsAppPayload({
+            phone: phone || '',
+            text: message == null ? '' : String(message),
+            imageDataUrl: options.imageDataUrl || '',
+            fileName: options.fileName || 'customer-slip.jpg'
+        });
+        return;
+    }
     const clean = String(phone || '').replace(/\D/g, '');
     const text = String(message == null ? '' : message);
     const waPhone = clean.length >= 10 ? ('91' + clean.slice(-10)) : '';
     const url = waPhone
-        ? `https://api.whatsapp.com/send?phone=${waPhone}&text=${encodeURIComponent(text)}`
-        : `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
-    window.open(url, '_blank');
+        ? `https://web.whatsapp.com/send?phone=${waPhone}&text=${encodeURIComponent(text)}`
+        : `https://web.whatsapp.com/send?text=${encodeURIComponent(text)}`;
+    window.open(url, 'cmbc_whatsapp_web');
 }
 
 function shareReceiptWhatsApp() {
@@ -10296,27 +10331,69 @@ function shareReceiptWhatsApp() {
     const timeStr = t.TransTime || '';
 
     const aClean = String(t.LinkedCustomerAadhaar || t.CustomerAadhaar || t.CustomerAadhaarLast4 || '').replace(/\D/g, '');
-    const aLine = aClean.length >= 4 ? `*Aadhaar:* XXXX-XXXX-${aClean.slice(-4)}\n` : '';
-    const sName = currentShopSettings.ShopName || 'CUSTOMER SERVICE POINT (CSP)';
-    const sPhone = currentShopSettings.ShopPhone ? `*Helpline:* ${currentShopSettings.ShopPhone}\n` : '';
+    const maskedAadhaar = aClean.length >= 4 ? `XXXX XXXX ${aClean.slice(-4)}` : '';
+    const b = getShopBranding('CUSTOMER SERVICE POINT (CSP)', 'Grahak Seva Kendra, CSC Center , AADHAAR Sewa Kendra');
+    const sName = b.name;
     let wBal = t.AccountBalance;
     if (Array.isArray(wBal)) wBal = wBal[0];
     const wBalNum = (wBal !== null && wBal !== undefined && wBal !== '')
         ? (typeof wBal === 'number' ? wBal : parseFloat(String(wBal).replace(/[^0-9.-]+/g, '')))
         : NaN;
-    const balLine = !isNaN(wBalNum)
-        ? `*A/c Balance (Bacha):* ₹${wBalNum.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`
-        : '';
+    const balStr = !isNaN(wBalNum) ? `₹${wBalNum.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '';
+    const snStr = (t.SNCode || t.GlobalSerialNo) ? (t.SNCode || ('SN-' + t.GlobalSerialNo)) : '';
+    const receiptNoStr = document.getElementById('slipReceiptNo')?.textContent || ('BC-' + new Date().getFullYear() + '-' + String(t.BCID || '0001').padStart(4, '0'));
+    const portalStr = (() => { const p = (t.PortalName && String(t.PortalName).trim()) || t.PortalNameDisplay || (t.Notes ? String(t.Notes).split('|')[0].trim() : ''); return /Lite|Technology|Unified/i.test(p) ? 'Digipay Lite' : (/Digipay/i.test(p) ? 'Digipay' : 'Manual / Dashboard'); })();
+    const phone = t.LinkedCustomerPhone || t.CustomerPhone || '';
+    const amtWords = (typeof numberToWordsINR === 'function') ? numberToWordsINR(t.Amount || 0) : '';
+    const fallbackText = `*${sName}* - Receipt ${receiptNoStr} (${t.ServiceType}) ₹${Number(t.Amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
 
-    const snLine = (t.SNCode || t.GlobalSerialNo) ? `*Universal SN:* ${t.SNCode || ('SN-' + t.GlobalSerialNo)}\n` : '';
-    const text = `*${sName}*\n*DIGITAL BANKING & GRAHAK SEVA*\n===============================\n${snLine}*Date:* ${dateStr} ${timeStr}\n*Receipt No:* BC-${t.BCID || '0001'}\n*Service:* ${t.ServiceType}\n*Portal:* ${(() => { const p = (t.PortalName && String(t.PortalName).trim()) || t.PortalNameDisplay || (t.Notes ? String(t.Notes).split('|')[0].trim() : ''); return /Lite|Technology|Unified/i.test(p) ? 'Digipay Lite' : (/Digipay/i.test(p) ? 'Digipay' : 'Manual / Dashboard'); })()}\n*Customer:* ${t.CustomerName}\n${(t.LinkedCustomerPhone || t.CustomerPhone) ? `*Mobile:* ${t.LinkedCustomerPhone || t.CustomerPhone}\n` : ''}${t.BankName ? `*Bank:* ${t.BankName}\n` : ''}${aLine}${t.AccountNumber ? `*A/c:* ${t.AccountNumber}\n` : ''}*Amount:* ₹${Number(t.Amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n${balLine}*RRN/UTR:* ${t.RRN_UTR || '-'}\n*Status:* SUCCESSFUL\n${sPhone}===============================\n${currentShopSettings.ShopFooterMsg || 'Thank you for visiting! Phir padhaarein.'}`;
-
-    const phone = t.CustomerPhone ? '91' + t.CustomerPhone.replace(/\D/g, '') : '';
-    const url = phone.length >= 12
-        ? `https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(text)}`
-        : `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
-
-    window.open(url, '_blank');
+    if (typeof shareSlipImageOnWhatsApp === 'function') {
+        shareSlipImageOnWhatsApp(phone, {
+            badge: 'DIGITAL BANKING & GRAHAK SEVA SLIP',
+            accent: '#059669',
+            accentDark: '#047857',
+            shopName: sName,
+            shopSubtitle: b.subtitle,
+            helpline: currentShopSettings.ShopPhone || '',
+            shopAddress: currentShopSettings.ShopAddress || '',
+            highlights: [
+                { label: 'Universal SN', value: snStr || receiptNoStr, color: '#0369a1' },
+                { label: 'Bank Ref / RRN', value: t.RRN_UTR || '-', color: '#4338ca' },
+                { label: 'Kaam / Sewa', value: t.ServiceType, color: '#047857' }
+            ],
+            sections: [
+                {
+                    title: 'LEN-DEN VIVRAN (TXN DETAILS)',
+                    rows: [
+                        { label: 'Universal SN (यूनिवर्सल नंबर)', value: snStr },
+                        { label: 'Receipt No (रसीद क्रमांक)', value: receiptNoStr, bold: true },
+                        { label: 'Tarikh & Samay (दिनांक/समय)', value: `${dateStr} ${timeStr}`.trim() },
+                        { label: 'Kis Kaam Ka (सेवा/काम)', value: t.ServiceType, bold: true },
+                        { label: 'Portal (पोर्टल)', value: portalStr },
+                        { label: 'Bank Ref / RRN (लेन-देन नंबर)', value: t.RRN_UTR || '-', bold: true }
+                    ]
+                },
+                {
+                    title: 'GRAHAK EVAM BANK VIVRAN',
+                    rows: [
+                        { label: 'Grahak (Name)', value: t.CustomerName, bold: true },
+                        { label: 'Mobile', value: phone },
+                        { label: 'Bank', value: t.BankName },
+                        { label: 'Aadhaar', value: maskedAadhaar },
+                        { label: 'Account No', value: t.AccountNumber },
+                        { label: 'Bank Balance (Bacha)', value: balStr, bold: true, color: '#059669' }
+                    ]
+                }
+            ],
+            amountLabel: `${String(t.ServiceType || 'TRANSACTION').toUpperCase()} RASHI`,
+            amountValue: `₹${Number(t.Amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+            amountWords: amtWords,
+            statusText: 'SUCCESSFUL',
+            footer: currentShopSettings.ShopFooterMsg || 'Thank you for visiting! Phir padhaarein.'
+        }, `bc-slip-${t.BCID || 'receipt'}.jpg`, fallbackText);
+    } else {
+        openWhatsAppChat(phone, fallbackText);
+    }
 }
 
 // Convert Number to Words (Indian Numbering System)
@@ -13678,7 +13755,7 @@ function sendFamilyWhatsAppReminder() {
     msg += `*कुल परिवार बकाया: ₹${Math.abs(net).toFixed(2)} ${net > 0 ? 'लेना है' : (net < 0 ? 'देना है' : 'हिसाब बराबर')}*\n\n`;
     msg += `धन्यवाद - Cash Management HisaabBC`;
 
-    window.open(`https://wa.me/91${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');
+    openWhatsAppChat(cleanPhone, msg);
 }
 
 function confirmDeleteCustomer(id, name) {
@@ -14060,8 +14137,31 @@ function toggleInvoiceActionMenu(e, invoiceId) {
     });
     menu.querySelector('#invOptWhatsApp')?.addEventListener('click', () => {
         closeInvoiceActionMenu();
-        const msg = `Namaste ${inv.CustomerName || ''}, aapke Bill #${inv.InvoiceNumber} ki kul rakam ₹${totalAmt} hai. ${balAmt > 0 ? `Baqi rakam: ₹${balAmt}` : 'Bhugtan prapt ho chuka hai (Paid).'}`;
-        openWhatsAppChat(inv.CustomerPhone, msg);
+        const sName = currentShopSettings.ShopName || 'AAPKI DUKAAN / HISAB BC';
+        const snStr = inv.SNCode || (inv.GlobalSerialNo ? 'SN-' + inv.GlobalSerialNo : ('SN-' + inv.InvoiceID));
+        const msg = `Namaste ${inv.CustomerName || ''}, aapke Bill #${inv.InvoiceNumber} ki kul rakam ₹${totalAmt} hai.`;
+        if (typeof shareSlipImageOnWhatsApp === 'function') {
+            shareSlipImageOnWhatsApp(inv.CustomerPhone, {
+                badge: 'TAX INVOICE / CASH MEMO',
+                accent: '#0f766e',
+                shopName: sName,
+                helpline: currentShopSettings.ShopPhone || '',
+                statusText: `PAYMENT: ${inv.PaymentStatus || 'Updated'}`,
+                rows: [
+                    { label: 'Universal SN', value: snStr },
+                    { label: 'Bill No', value: `#${inv.InvoiceNumber}`, bold: true },
+                    { label: 'Customer', value: inv.CustomerName, bold: true },
+                    { label: 'Mobile', value: inv.CustomerPhone },
+                    { label: 'Jama (Paid)', value: `₹${Number(inv.PaidAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` },
+                    { label: 'Baqi (Balance)', value: `₹${balAmt}`, bold: true, color: Number(inv.BalanceAmount || 0) > 0 ? '#dc2626' : '#059669' }
+                ],
+                amountLabel: 'TOTAL AMOUNT',
+                amountValue: `₹${totalAmt}`,
+                footer: currentShopSettings.ShopFooterMsg || 'Dhanyawad! Vyapar ke liye shukriya.'
+            }, `invoice-${inv.InvoiceNumber || inv.InvoiceID}.jpg`, msg);
+        } else {
+            openWhatsAppChat(inv.CustomerPhone, msg);
+        }
     });
     menu.querySelector('#invOptKhata')?.addEventListener('click', () => {
         closeInvoiceActionMenu();
@@ -14634,20 +14734,43 @@ function shareInvoiceWhatsApp() {
         return;
     }
     const inv = currentInvoiceDoc;
-    const sName = currentShopSettings.ShopName || '💰 AAPKI DUKAAN / HISAB BC';
-    const sPhone = currentShopSettings.ShopPhone ? `*Helpline:* ${currentShopSettings.ShopPhone}\n` : '';
+    const sName = currentShopSettings.ShopName || 'AAPKI DUKAAN / HISAB BC';
     const dateStr = formatDate(inv.InvoiceDate);
     const snStr = inv.SNCode || (inv.GlobalSerialNo ? 'SN-' + inv.GlobalSerialNo : ('SN-' + inv.InvoiceID));
+    const items = (inv.Items || []).map(it => ({
+        name: it.ItemName,
+        qty: `${it.Quantity} ${it.Unit || 'Pcs'}`,
+        total: `₹${Number(it.TotalPrice || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    }));
+    const text = `Invoice #${inv.InvoiceNumber} - ${inv.CustomerName} - ₹${Number(inv.TotalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
 
-    let itemsText = '';
-    if (inv.Items && inv.Items.length > 0) {
-        itemsText = inv.Items.map((it, i) => `${i + 1}. *${it.ItemName}* x ${it.Quantity} ${it.Unit || 'Pcs'} = ₹${Number(it.TotalPrice || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`).join('\n');
+    if (typeof shareSlipImageOnWhatsApp === 'function') {
+        shareSlipImageOnWhatsApp(inv.CustomerPhone, {
+            badge: 'TAX INVOICE / CASH MEMO',
+            accent: '#0f766e',
+            shopName: sName,
+            helpline: currentShopSettings.ShopPhone || '',
+            statusText: `${inv.PaymentStatus || 'Paid'} (${inv.PaymentMode || 'Cash'})`,
+            rows: [
+                { label: 'Universal SN', value: snStr },
+                { label: 'Bill No', value: `#${inv.InvoiceNumber}`, bold: true },
+                { label: 'Date', value: dateStr },
+                { label: 'Customer', value: inv.CustomerName, bold: true },
+                { label: 'Mobile', value: inv.CustomerPhone },
+                { label: 'Sub Total', value: `₹${Number(inv.SubTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` },
+                ...(inv.DiscountAmount > 0 ? [{ label: 'Discount', value: `-₹${Number(inv.DiscountAmount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` }] : []),
+                ...(inv.TaxAmount > 0 ? [{ label: `Tax/GST (${inv.TaxPercent}%)`, value: `+₹${Number(inv.TaxAmount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` }] : []),
+                { label: 'Jama (Paid)', value: `₹${Number(inv.PaidAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` },
+                { label: 'Baqi (Balance)', value: `₹${Number(inv.BalanceAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, bold: true, color: Number(inv.BalanceAmount || 0) > 0 ? '#dc2626' : '#059669' }
+            ],
+            items,
+            amountLabel: 'TOTAL AMOUNT',
+            amountValue: `₹${Number(inv.TotalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+            footer: currentShopSettings.ShopFooterMsg || 'Dhanyawad! Vyapar ke liye shukriya.'
+        }, `invoice-${inv.InvoiceNumber || inv.InvoiceID}.jpg`, text);
+    } else {
+        openWhatsAppChat(inv.CustomerPhone, text);
     }
-
-    const text = `🧾 *TAX INVOICE / CASH MEMO*\n*${sName}*\n===============================\n*Universal SN:* ${snStr}\n*Bill No:* #${inv.InvoiceNumber}\n*Date:* ${dateStr}\n*Customer:* ${inv.CustomerName}${inv.CustomerPhone ? `\n*Mobile:* ${inv.CustomerPhone}` : ''}\n*Payment Status:* ${inv.PaymentStatus}\n*Payment Mode:* ${inv.PaymentMode || 'Cash'}\n===============================\n*ITEMS (SAMAGRI):*\n${itemsText || 'Goods & Services'}\n===============================\n*Sub Total:* ₹${Number(inv.SubTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${inv.DiscountAmount > 0 ? `\n*Discount:* -₹${Number(inv.DiscountAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ''}${inv.TaxAmount > 0 ? `\n*Tax/GST (${inv.TaxPercent}%):* +₹${Number(inv.TaxAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ''}\n*TOTAL AMOUNT:* ₹${Number(inv.TotalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n*Jama (Paid):* ₹${Number(inv.PaidAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n*Baqi (Balance):* ₹${Number(inv.BalanceAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n${sPhone}===============================\n${currentShopSettings.ShopFooterMsg || 'Dhanyawad! Vyapar ke liye shukriya.'}`;
-
-    const clean = String(inv.CustomerPhone || '').replace(/\D/g, '');
-    openWhatsAppChat(clean, text);
 }
 
 function openInvoicePayModal(invoiceId) {
@@ -15406,7 +15529,7 @@ async function saveKhataEntry() {
                                 const msg = `Namaste ${custName} ji,\n` +
                                     (isGave ? `Aapke khate me ₹${amt.toLocaleString('en-IN')} Udhaar darz kiya gaya hai.` : `Aapka ₹${amt.toLocaleString('en-IN')} Jama hisaab darz kar liya gaya hai. Dhanyawad!`) +
                                     `\nTarikh: ${dateVal}\n- ${currentShopSettings.ShopName || 'Aapki Dukaan / Hisaab BC'}`;
-                                window.open(`https://wa.me/91${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');
+                                openWhatsAppChat(cleanPhone, msg);
                             } else {
                                 showToast('Grahak ka phone number nahi mila', 'warning');
                             }
@@ -15477,8 +15600,7 @@ function sendWhatsAppReminder(customerId) {
     }
 
     const msg = `Namaste ${cust.CustomerName} ji,\n\nAapka Hisaab-Kitaab Vivran:\n${statusText}\n\nKisi bhi jaankari ke liye sampark karein.\nDhanyawad! 🙏`;
-    const url = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(msg)}`;
-    window.open(url, '_blank');
+    openWhatsAppChat(cleanPhone, msg);
 }
 
 async function printCustomerPassbook(customerId, initialFormat = 'a4') {
@@ -17770,7 +17892,7 @@ function c360ShareWhatsApp() {
     const bal = parseFloat(c.CurrentBalance) || 0;
     const balMsg = bal > 0 ? `Aapka kul baaki hisaab ₹${bal.toLocaleString('en-IN')} lena baaki hai.` : (bal < 0 ? `Aapka hisaab ₹${Math.abs(bal).toLocaleString('en-IN')} jama hai.` : 'Aapka hisaab barabar hai.');
     const text = `Namaste ${c.CustomerName} ji,\n\n${balMsg}\nDhanyawad!\n- ${currentShopSettings.ShopName || 'Aapki Dukaan / Hisaab BC'}`;
-    window.open(`https://wa.me/91${cleanPhone}?text=${encodeURIComponent(text)}`, '_blank');
+    openWhatsAppChat(cleanPhone, text);
 }
 
 function printCustomerDossier(format = null) {
@@ -17958,16 +18080,46 @@ function shareKhataReceiptWhatsApp() {
     const k = currentKhataReceiptData;
     const isGave = k.EntryType === 'Gave';
     const isSettlement = k.EntryType === 'Settlement';
-    const custIdStr = k.CustomerID ? `*Customer ID:* #${k.CustomerID}\n` : '';
     const sName = currentShopSettings.ShopName || 'AAPKI DUKAAN / HISAB BC';
-    const sPhone = currentShopSettings.ShopPhone ? `*Helpline:* ${currentShopSettings.ShopPhone}\n` : '';
-    const snLine = (k.SNCode || k.GlobalSerialNo) ? `*Universal SN:* ${k.SNCode || ('SN-' + k.GlobalSerialNo)}\n` : '';
-    const text = `*KHATABOOK TRANSACTION SLIP*\n*${sName}*\n===============================\n${snLine}*Date:* ${document.getElementById('khataSlipDateTime').textContent}\n*Receipt No:* ${document.getElementById('khataSlipReceiptNo').textContent}\n${custIdStr}*Customer:* ${k.CustomerName}\n${k.CustomerPhone ? `*Mobile:* ${k.CustomerPhone}\n` : ''}${k.CustomerAadhaar ? `*Aadhaar:* 🪪 ${formatAadhaarDisplay(k.CustomerAadhaar)}\n` : ''}*Type:* ${k.EntryType === 'BC-Flow' ? (k.PaymentMode === 'Cash Out' ? 'BC Cash Flow - Cash Out' : 'BC Cash Flow - Cash In') : (isSettlement ? 'Advance se Auto-Settle' : (isGave ? 'Maine Diya (Udhaar)' : 'Mujhe Mila (Jama)'))}\n*Amount:* ₹${Number(k.Amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n*Mode:* ${k.PaymentMode || 'Cash'}\n${k.Description ? `*Notes:* ${fixMojibake(k.Description)}\n` : ''}${sPhone}===============================\n${currentShopSettings.ShopFooterMsg || 'Dhanyawad! - ' + sName}`;
-    const phone = k.CustomerPhone ? '91' + k.CustomerPhone.replace(/\D/g, '') : '';
-    const url = phone.length >= 12
-        ? `https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(text)}`
-        : `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
-    window.open(url, '_blank');
+    const snStr = (k.SNCode || k.GlobalSerialNo) ? (k.SNCode || ('SN-' + k.GlobalSerialNo)) : '';
+    const typeLabel = k.EntryType === 'BC-Flow'
+        ? (k.PaymentMode === 'Cash Out' ? 'BC Cash Flow - Cash Out' : 'BC Cash Flow - Cash In')
+        : (isSettlement ? 'Advance se Auto-Settle' : (isGave ? 'Maine Diya (Udhaar)' : 'Mujhe Mila (Jama)'));
+    const text = `Khata Slip ${k.CustomerName} ₹${Number(k.Amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+
+    if (typeof shareSlipImageOnWhatsApp === 'function') {
+        shareSlipImageOnWhatsApp(k.CustomerPhone, {
+            badge: 'KHATABOOK TRANSACTION SLIP',
+            accent: isGave ? '#dc2626' : '#7c3aed',
+            accentDark: isGave ? '#b91c1c' : '#6d28d9',
+            shopName: sName,
+            shopSubtitle: 'Grahak Khata & Udhaar-Jama Vivran',
+            helpline: currentShopSettings.ShopPhone || '',
+            shopAddress: currentShopSettings.ShopAddress || '',
+            highlights: [
+                { label: 'Universal SN', value: snStr || '-', color: '#0369a1' },
+                { label: 'Type', value: typeLabel, color: isGave ? '#dc2626' : '#059669' }
+            ],
+            rows: [
+                { label: 'Universal SN', value: snStr },
+                { label: 'Date / Time', value: document.getElementById('khataSlipDateTime')?.textContent || '' },
+                { label: 'Receipt No', value: document.getElementById('khataSlipReceiptNo')?.textContent || '', bold: true },
+                { label: 'Customer ID', value: k.CustomerID ? `#${k.CustomerID}` : '' },
+                { label: 'Customer', value: k.CustomerName, bold: true },
+                { label: 'Mobile', value: k.CustomerPhone },
+                { label: 'Aadhaar', value: k.CustomerAadhaar ? formatAadhaarDisplay(k.CustomerAadhaar) : '' },
+                { label: 'Payment Mode', value: k.PaymentMode || 'Cash' },
+                { label: 'Notes', value: k.Description ? fixMojibake(k.Description) : '' }
+            ],
+            amountLabel: typeLabel.toUpperCase(),
+            amountValue: `₹${Number(k.Amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+            amountWords: (typeof numberToWordsINR === 'function') ? numberToWordsINR(k.Amount || 0) : '',
+            statusText: 'VERIFIED',
+            footer: currentShopSettings.ShopFooterMsg || ('Dhanyawad! - ' + sName)
+        }, `khata-slip-${k.EntryID || 'receipt'}.jpg`, text);
+    } else {
+        openWhatsAppChat(k.CustomerPhone, text);
+    }
 }
 
 function openTransVoucherFromData(txnData) {
@@ -22444,28 +22596,35 @@ function shareCSCReceiptWhatsApp() {
     }
 
     const sName = currentShopSettings.ShopName || 'APNA CSC SEVA KENDRA';
-    const sPhone = currentShopSettings.ShopPhone ? `📞 *Helpline:* ${currentShopSettings.ShopPhone}\n` : '';
+    const snStr = `${app.SNCode || ('SN-' + (app.GlobalSerialNo || ''))}${app.ModuleCode ? ` (${app.ModuleCode})` : ''}`;
+    const fallbackText = `${sName} - CSC Slip ${app.ServiceType} (${app.CustomerName}) Paid: ₹${app.PaidAmount}`;
 
-    const msg = [
-        `🏛️ *${sName} - AAVEDAN PAWATI*`,
-        `━━━━━━━━━━━━━━━━━━━━`,
-        `🔢 *Universal SN:* ${app.SNCode || ('SN-' + (app.GlobalSerialNo || ''))}${app.ModuleCode ? ` (${app.ModuleCode})` : ''}`,
-        `👤 *Grahak:* ${app.CustomerName}`,
-        `📋 *Sewa:* ${app.ServiceType}`,
-        `🎫 *Ack / Token No:* ${app.AckNumber || 'Pending'}`,
-        `📅 *Apply Tarikh:* ${formatIndianDate(app.ApplyDate)}`,
-        `⏳ *Target Date:* ${app.ExpectedDate ? formatIndianDate(app.ExpectedDate) : '7 Days'}`,
-        `⚡ *Status:* ${app.Status}`,
-        `━━━━━━━━━━━━━━━━━━━━`,
-        `💰 *Kul Fee:* ₹${app.TotalFee}`,
-        `✅ *Jama Kiya:* ₹${app.PaidAmount}`,
-        `⚠️ *Bakiya:* ₹${app.DueAmount}`,
-        `━━━━━━━━━━━━━━━━━━━━`,
-        sPhone ? sPhone.trim() : '',
-        `_${currentShopSettings.ShopFooterMsg || 'Aapka form apply ho gaya hai. Taiyar hone par suchna di jayegi.'}_`
-    ].filter(Boolean).join('\n');
-
-    openWhatsAppChat(app.CustomerPhone, msg);
+    if (typeof shareSlipImageOnWhatsApp === 'function') {
+        shareSlipImageOnWhatsApp(app.CustomerPhone, {
+            badge: 'CSC AAVEDAN PAWATI SLIP',
+            accent: '#2563eb',
+            shopName: sName,
+            helpline: currentShopSettings.ShopPhone || '',
+            statusText: `STATUS: ${app.Status || 'Applied'}`,
+            rows: [
+                { label: 'Universal SN', value: snStr },
+                { label: 'Grahak', value: app.CustomerName, bold: true },
+                { label: 'Mobile', value: app.CustomerPhone },
+                { label: 'Sewa', value: app.ServiceType, bold: true },
+                { label: 'Ack / Token No', value: app.AckNumber || 'Pending' },
+                { label: 'Apply Tarikh', value: formatIndianDate(app.ApplyDate) },
+                { label: 'Target Date', value: app.ExpectedDate ? formatIndianDate(app.ExpectedDate) : '7 Days' },
+                { label: 'Kul Fee', value: `₹${app.TotalFee || 0}` },
+                { label: 'Jama Kiya', value: `₹${app.PaidAmount || 0}`, bold: true, color: '#059669' },
+                { label: 'Bakiya (Due)', value: `₹${app.DueAmount || 0}`, bold: true, color: Number(app.DueAmount || 0) > 0 ? '#dc2626' : '#059669' }
+            ],
+            amountLabel: 'TOTAL FEE',
+            amountValue: `₹${Number(app.TotalFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+            footer: currentShopSettings.ShopFooterMsg || 'Aapka form apply ho gaya hai. Taiyar hone par suchna di jayegi.'
+        }, `csc-slip-${app.AppID || 'receipt'}.jpg`, fallbackText);
+    } else {
+        openWhatsAppChat(app.CustomerPhone, fallbackText);
+    }
 }
 
 function sendCSCWhatsApp(appId) {
@@ -24242,28 +24401,32 @@ function shareBillReceiptWhatsApp() {
     const pDate = r.PaymentDate ? new Date(r.PaymentDate).toLocaleDateString('en-GB') : '';
 
     const b = getShopBranding('CSC & BC Kendra', 'Grahak Seva Kendra, CSC Center , AADHAAR Sewa Kendra');
-    const shopName = b.name;
-    const shopSubtitle = b.subtitle;
-    const shopContactLine = b.contact;
-    const text = `*⚡ BILL & EMI PAYMENT RECEIPT*\n` +
-        `*${shopName}*\n` +
-        `_${shopSubtitle}_\n` +
-        (shopContactLine ? `${shopContactLine}\n` : '') +
-        `--------------------------------\n` +
-        `*Grahak:* ${cleanCustomerName(r.CustomerName || '')}\n` +
-        `*Sewa/Provider:* ${r.ProviderName || r.BillCategory}\n` +
-        `*Khata No:* ${r.ConsumerNumber}\n` +
-        `*Tarikh:* ${pDate}\n` +
-        `*Bill Rashi:* ₹${billAmt}\n` +
-        `*Suvidha Shulk:* ₹${feeAmt}\n` +
-        `*Kul Cash Jama:* ₹${totalAmt}\n` +
-        `*Status:* SUCCESS\n` +
-        `*Ref No:* ${r.TxnReference || r.PaymentID}\n` +
-        `--------------------------------\n` +
-        `Dhanyawad! Hamare Kendra Par Aane Ke Liye Shukriya.`;
+    const fallbackText = `${b.name} - Bill Payment Receipt (${r.ProviderName || r.BillCategory}) ₹${totalAmt}`;
 
-    const url = phone ? `https://wa.me/91${phone}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
-    window.open(url, '_blank');
+    if (typeof shareSlipImageOnWhatsApp === 'function') {
+        shareSlipImageOnWhatsApp(phone, {
+            badge: 'BILL & EMI PAYMENT RECEIPT',
+            accent: '#0284c7',
+            shopName: b.name,
+            helpline: currentShopSettings.ShopPhone || '',
+            statusText: 'STATUS: SUCCESS',
+            rows: [
+                { label: 'Grahak', value: cleanCustomerName(r.CustomerName || ''), bold: true },
+                { label: 'Mobile', value: phone },
+                { label: 'Sewa / Provider', value: r.ProviderName || r.BillCategory, bold: true },
+                { label: 'Khata / Consumer No', value: r.ConsumerNumber },
+                { label: 'Tarikh', value: pDate },
+                { label: 'Ref No', value: r.TxnReference || r.PaymentID },
+                { label: 'Bill Rashi', value: `₹${billAmt}` },
+                { label: 'Suvidha Shulk', value: `₹${feeAmt}` }
+            ],
+            amountLabel: 'KUL CASH JAMA',
+            amountValue: `₹${totalAmt}`,
+            footer: 'Dhanyawad! Hamare Kendra Par Aane Ke Liye Shukriya.'
+        }, `bill-slip-${r.PaymentID || 'receipt'}.jpg`, fallbackText);
+    } else {
+        openWhatsAppChat(phone, fallbackText);
+    }
 }
 
 async function deleteBillPayment(paymentId) {

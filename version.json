@@ -1,8 +1,8 @@
 {
-  "version": "1.0.142",
+  "version": "1.0.143",
   "critical": false,
-  "releasedAt": "2026-12-07",
+  "releasedAt": "2026-12-08",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Fix Agent LAN update restart race and startup speed"
+  "notes": "WhatsApp slip: same-tab web share, HD JPEG slip, desktop auto-send"
 }
