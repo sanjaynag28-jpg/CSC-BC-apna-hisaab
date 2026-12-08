@@ -23,7 +23,7 @@
             tools: [
                 { id: 'photo_print', icon: '🖨️', name: 'PHOTO PRINT', help: 'Passport photos upload ya Ctrl+V paste karein, layout chunein (3×7, 6×7, 1×7) aur print karein.' },
                 { id: 'aadhaar_print', icon: '🪪', name: 'ADHAAR PRINT', help: 'eAadhaar PDF (password ke saath) ya photo upload karke Front+Back A4 print nikaalein.' },
-                { id: 'whatsapp_print', icon: '🖼️', name: 'WHATSAPP PRINT', help: 'WhatsApp se aayi Front aur Back photos upload/rotate karke ek hi A4 sheet par combine karein.' },
+                { id: 'whatsapp_print', icon: '🖼️', name: 'WHATSAPP PRINT', help: 'Front aur Back photos upload karke rotate, crop, colour adjust, combine, download ya print karein.' },
                 { id: 'id_print', icon: '🪪', name: 'ID PRINT', help: 'ID Card Print Studio Pro mein Front/Back scan upload karke margins aur filters ke saath print karein.' }
             ]
         },
@@ -53,13 +53,17 @@
 
     const ALL_TOOLS = {};
     TOLL_CATEGORIES.forEach(c => c.tools.forEach(t => { ALL_TOOLS[t.id] = t; }));
+    const DISABLED_TOLL_TOOLS = new Set(['pac_code']);
 
     const state = {
         initialized: false,
         sidebarCollapsed: false,
-        collapsedCats: {},
-        openTabs: ['pac_code', 'photo_print', 'aadhaar_print', 'whatsapp_print'],
-        activeTab: 'pac_code',
+        collapsedCats: TOLL_CATEGORIES.reduce((collapsed, category) => {
+            collapsed[category.id] = true;
+            return collapsed;
+        }, {}),
+        openTabs: [],
+        activeTab: null,
         // Tool states
         pdfCreateTitle: 'Document',
         pdfCreateContent: '',
@@ -97,10 +101,17 @@
         ppSlots: [],
         ppSelectedIdx: null,
         apImage: null,
-        apCrop: { x: 0.075, y: 0.72, w: 0.85, h: 0.211 },
+        apCrop: null,
+        apZoom: 1,
         apPreset: '',
-        wpFront: { src: null, rot: 0 },
-        wpBack: { src: null, rot: 0 },
+        wpFront: { src: null, originalSrc: null, angle: 0, brightness: 100, contrast: 100, saturation: 100, cropSelection: null, cropMode: false, cropStart: null },
+        wpBack: { src: null, originalSrc: null, angle: 0, brightness: 100, contrast: 100, saturation: 100, cropSelection: null, cropMode: false, cropStart: null },
+        wpLayout: 'left-right',
+        wpGap: 10,
+        wpCombinedDataUrl: null,
+        wpCombinedBytes: 0,
+        wpSizeMode: 'original',
+        wpCustomKb: 500,
         pwdStopFlag: false,
         pacSubTab: 'dashboard',
         pacData: [],
@@ -214,7 +225,6 @@
                 </div>
                 <div class="tolls-topbar-right">
                     <span class="tolls-pill-badge">⚡ 14 Tools Ready (Local Offline)</span>
-                    <button type="button" class="tolls-top-btn" onclick="TollsApp.openTool('pac_code')">📋 PAC Stock</button>
                     <button type="button" class="tolls-top-btn" onclick="TollsApp.closeAllTabs()">✕ Close Tabs</button>
                 </div>
             </div>
@@ -263,7 +273,7 @@
                     </button>
                     <div class="tolls-cat-items ${isClosed ? 'closed' : ''}">
                         ${cat.tools.map(t => `
-                            <button type="button" class="tolls-tool-btn ${state.activeTab === t.id ? 'active' : ''}" onclick="TollsApp.openTool('${t.id}')">
+                            <button type="button" class="tolls-tool-btn ${state.activeTab === t.id ? 'active' : ''}" ${DISABLED_TOLL_TOOLS.has(t.id) ? 'disabled aria-disabled="true" title="Temporarily disabled in Tolls"' : ''} onclick="TollsApp.openTool('${t.id}')">
                                 <span>${t.icon}</span>
                                 <span>${escTolls(t.name)}</span>
                             </button>
@@ -277,6 +287,8 @@
     function renderTabs() {
         const wrap = document.getElementById('tollsTabsScroll');
         if (!wrap) return;
+        const tabbar = wrap.closest('.tolls-tabbar');
+        if (tabbar) tabbar.style.display = state.openTabs.length ? '' : 'none';
         wrap.innerHTML = state.openTabs.map(id => {
             const t = ALL_TOOLS[id];
             if (!t) return '';
@@ -322,7 +334,7 @@
             photo_print: renderPhotoPrint,
             aadhaar_print: renderAadhaarPrint,
             whatsapp_print: renderWhatsappPrint,
-            id_print: () => { ws.innerHTML = `<iframe src="/id-card-print.html" style="width:100%;height:100%;border:none;display:block;"></iframe>`; },
+            id_print: () => { ws.innerHTML = `<iframe src="id-card-print.html" style="width:100%;height:100%;border:none;display:block;"></iframe>`; },
             agri_card: () => { ws.innerHTML = `<iframe src="/agri-card-tool.html" style="width:100%;height:100%;border:none;display:block;"></iframe>`; },
             aadhaar_pwd: () => renderPwdFinder(ws, 'aadhaar'),
             pan_pwd: () => renderPwdFinder(ws, 'pan'),
@@ -420,12 +432,88 @@
         });
     }
 
+    function showAadhaarPdfPasswordModal(_label = 'eAadhaar PDF', isWrong = false) {
+        return new Promise((resolve) => {
+            const old = document.getElementById('tollsAadhaarPdfPwdModal');
+            if (old) old.remove();
+
+            const overlay = document.createElement('div');
+            overlay.id = 'tollsAadhaarPdfPwdModal';
+            overlay.className = 'tolls-pwd-backdrop ap-pwd-backdrop';
+            overlay.innerHTML = `
+                <div class="ap-pwd-card" role="dialog" aria-modal="true" aria-label="PDF Password Dalein">
+                    <div class="ap-pwd-icon">🔐</div>
+                    <h3 class="ap-pwd-title">PDF Password Dalein</h3>
+                    <p class="ap-pwd-sub">
+                        Yeh PDF password protected hai.<br>
+                        eAadhaar ka default password hota hai:
+                    </p>
+                    <div class="ap-pwd-hint">
+                        <div>🔑 <b>Format:</b> Naam ke pehle 4 CAPITAL letters + Janam Saal</div>
+                        <div>📌 <b>Example:</b> Rahul Kumar → <b>RAHU1990</b></div>
+                        <div>📌 <b>Example:</b> Priya Sharma → <b>PRIY2001</b></div>
+                    </div>
+                    ${isWrong ? '<div class="ap-pwd-error" role="alert">❌ Galat password. Dobara try karein.</div>' : ''}
+                    <input type="text" id="tollsAadhaarPdfPwdInput" placeholder="Password yahan dalein" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+                    <div class="ap-pwd-actions">
+                        <button type="button" class="ap-pwd-cancel" id="tollsAadhaarPdfPwdCancel">Raddh Karein</button>
+                        <button type="button" class="ap-pwd-submit" id="tollsAadhaarPdfPwdSubmit">🔓 Kholein</button>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(overlay);
+
+            const input = document.getElementById('tollsAadhaarPdfPwdInput');
+            const cancelBtn = document.getElementById('tollsAadhaarPdfPwdCancel');
+            const submitBtn = document.getElementById('tollsAadhaarPdfPwdSubmit');
+            const cleanup = (value) => {
+                document.removeEventListener('keydown', onKey);
+                overlay.remove();
+                resolve(value);
+            };
+            input.addEventListener('input', () => {
+                const value = input.value;
+                const cursor = input.selectionStart;
+                const uppercase = value.toUpperCase();
+                if (value !== uppercase) {
+                    input.value = uppercase;
+                    if (cursor !== null) {
+                        const nextCursor = value.slice(0, cursor).toUpperCase().length;
+                        input.setSelectionRange(nextCursor, nextCursor);
+                    }
+                }
+            });
+            const submit = () => {
+                const value = (input.value || '').trim().toUpperCase();
+                if (!value) {
+                    input.focus();
+                    return;
+                }
+                cleanup(value);
+            };
+            const onKey = (event) => {
+                if (event.key === 'Escape') cleanup(null);
+                else if (event.key === 'Enter') {
+                    event.preventDefault();
+                    submit();
+                }
+            };
+            document.addEventListener('keydown', onKey);
+            cancelBtn.onclick = () => cleanup(null);
+            submitBtn.onclick = submit;
+            overlay.onclick = (event) => {
+                if (event.target === overlay) cleanup(null);
+            };
+            setTimeout(() => input.focus(), 30);
+        });
+    }
+
     function isPdfPasswordError(err) {
         if (!err) return false;
         return err.name === 'PasswordException' || /password/i.test(String(err.message || ''));
     }
 
-    async function loadPdfJsWithRetry(buf, label = 'PDF') {
+    async function loadPdfJsWithRetry(buf, label = 'PDF', passwordPrompt = showPdfPasswordModal) {
         await ensureLibs(['pdfjs']);
         let useDisableWorker = false;
         const openDoc = async (password) => {
@@ -449,7 +537,7 @@
             }
             let isWrong = false;
             while (true) {
-                const pwd = await showPdfPasswordModal(label, isWrong);
+                const pwd = await passwordPrompt(label, isWrong);
                 if (!pwd) return null;
                 try {
                     return await openDoc(pwd);
@@ -1543,10 +1631,16 @@
         if (!state.apPdfDoc) return;
         const pNum = Math.max(1, Math.min(state.apPdfDoc.numPages || 1, pageNum || 1));
         const page = await state.apPdfDoc.getPage(pNum);
-        const vp = page.getViewport({ scale: 2.8 });
+        const baseViewport = page.getViewport({ scale: 1 });
+        const maxPixels = 12000000;
+        const printScale = Math.min(
+            300 / 72,
+            Math.sqrt(maxPixels / (baseViewport.width * baseViewport.height))
+        );
+        const vp = page.getViewport({ scale: printScale });
         const c = document.createElement('canvas');
-        c.width = vp.width;
-        c.height = vp.height;
+        c.width = Math.ceil(vp.width);
+        c.height = Math.ceil(vp.height);
         const ctx = c.getContext('2d');
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, c.width, c.height);
@@ -1567,7 +1661,7 @@
             state.apTotalPages = 1;
             if (isPdf) {
                 const buf = await f.arrayBuffer();
-                const doc = await loadPdfJsWithRetry(buf, f.name || 'eAadhaar PDF');
+                const doc = await loadPdfJsWithRetry(buf, f.name || 'eAadhaar PDF', showAadhaarPdfPasswordModal);
                 if (!doc) {
                     if (statusEl) statusEl.textContent = '';
                     return;
@@ -1578,7 +1672,8 @@
                 state.apImage = await fileToDataUrl(f);
             }
             state.apPreset = '';
-            state.apCrop = { x: 0.075, y: 0.72, w: 0.85, h: 0.211 };
+            state.apCrop = null;
+            state.apZoom = 1;
             state.apCroppedDataUrl = null;
             state.apCroppedW = 0;
             state.apCroppedH = 0;
@@ -1611,22 +1706,54 @@
         box.style.top = (c.y * 100) + '%';
         box.style.width = (c.w * 100) + '%';
         box.style.height = (c.h * 100) + '%';
-        if (img.naturalWidth && img.naturalHeight) {
+        const displayedSize = img.getBoundingClientRect();
+        if (displayedSize.width && displayedSize.height) {
             const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-            setTxt('tApSelX', Math.round(c.x * img.naturalWidth));
-            setTxt('tApSelY', Math.round(c.y * img.naturalHeight));
-            setTxt('tApSelW', Math.round(c.w * img.naturalWidth));
-            setTxt('tApSelH', Math.round(c.h * img.naturalHeight));
+            setTxt('tApSelX', Math.round(c.x * displayedSize.width));
+            setTxt('tApSelY', Math.round(c.y * displayedSize.height));
+            setTxt('tApSelW', Math.round(c.w * displayedSize.width));
+            setTxt('tApSelH', Math.round(c.h * displayedSize.height));
         }
+    }
+
+    function applyApZoom(preserveCenter = false) {
+        const stage = document.getElementById('tApCanvasStage');
+        const img = document.getElementById('tApImg');
+        const imgBox = document.getElementById('tApImgBox');
+        if (!stage || !img || !imgBox || !img.naturalWidth) return;
+
+        const oldRect = img.getBoundingClientRect();
+        const stageRect = stage.getBoundingClientRect();
+        const centerX = oldRect.width
+            ? Math.max(0, Math.min(1, (stage.clientWidth / 2 - (oldRect.left - stageRect.left)) / oldRect.width))
+            : 0.5;
+        const centerY = oldRect.height
+            ? Math.max(0, Math.min(1, (stage.clientHeight / 2 - (oldRect.top - stageRect.top)) / oldRect.height))
+            : 0.5;
+
+        imgBox.style.width = `${Math.round((state.apZoom || 1) * 100)}%`;
+        const zoomLabel = document.getElementById('tApZoomValue');
+        if (zoomLabel) zoomLabel.textContent = `${Math.round((state.apZoom || 1) * 100)}%`;
+        const zoomOutButton = document.getElementById('tApZoomOut');
+        const zoomInButton = document.getElementById('tApZoomIn');
+        if (zoomOutButton) zoomOutButton.disabled = state.apZoom <= 0.5;
+        if (zoomInButton) zoomInButton.disabled = state.apZoom >= 3;
+
+        if (preserveCenter) {
+            const newRect = img.getBoundingClientRect();
+            stage.scrollLeft = Math.max(0, centerX * newRect.width - stage.clientWidth / 2);
+            stage.scrollTop = Math.max(0, centerY * newRect.height - stage.clientHeight / 2);
+        }
+        updateApBoxAndCoords();
     }
 
     function renderAadhaarPrint(ws) {
         if (!state.apImage) {
             ws.innerHTML = `
                 <div class="ap-upload-card" id="tApDropCard">
-                    <div style="font-size:46px;margin-bottom:10px;line-height:1;">📄</div>
+                    <div style="font-size:64px;margin-bottom:16px;line-height:1.5;">📄</div>
                     <h2 class="ap-upload-title">eAadhaar PDF ya Image Upload Karein</h2>
-                    <p style="font-size:14px;color:#475569;margin:0;line-height:1.55;">
+                    <p style="font-size:15px;color:#475569;margin:0 0 16px;line-height:1.5;">
                         PDF, JPG, PNG ya koi bhi image format drag &amp; drop karein<br>ya neeche button click karein
                     </p>
                     <label class="ap-upload-btn">📂 File Choose Karein
@@ -1661,6 +1788,12 @@
                 <div class="ap-canvas-col">
                     <div class="ap-canvas-banner">
                         <span>✂️ AREA SELECT KAREIN — MOUSE SE DRAG KAREIN</span>
+                        <div class="ap-zoom-controls" role="group" aria-label="Preview zoom">
+                            <button type="button" class="ap-zoom-btn" id="tApZoomOut" aria-label="Zoom out" title="Zoom out" onclick="TollsApp.zoomAp(-0.25)">−</button>
+                            <span id="tApZoomValue">${Math.round((state.apZoom || 1) * 100)}%</span>
+                            <button type="button" class="ap-zoom-btn" id="tApZoomIn" aria-label="Zoom in" title="Zoom in" onclick="TollsApp.zoomAp(0.25)">+</button>
+                            <button type="button" class="ap-zoom-fit" onclick="TollsApp.fitApZoom()">Fit Width</button>
+                        </div>
                         ${(state.apTotalPages || 1) > 1 ? `
                             <span style="display:inline-flex;align-items:center;gap:6px;">
                                 <button type="button" class="ap-btn-outline" style="padding:2px 8px;font-size:11px;" onclick="TollsApp.setApPage(${(state.apPageNum || 1) - 1})" ${(state.apPageNum || 1) <= 1 ? 'disabled' : ''}>◀</button>
@@ -1669,7 +1802,7 @@
                             </span>
                         ` : ''}
                     </div>
-                    <div class="ap-canvas-stage">
+                    <div class="ap-canvas-stage" id="tApCanvasStage">
                         <div class="ap-img-box" id="tApImgBox">
                             <img id="tApImg" src="${state.apImage}" alt="Aadhaar Preview" />
                             <div class="ap-crop-box" id="tApCropBox">
@@ -1704,10 +1837,8 @@
                         <h4 class="ap-side-h4">🎯 ACTIONS</h4>
                         <div class="ap-act-stack">
                             <button type="button" class="ap-btn-orange" onclick="TollsApp.cropApSelection()">✂️ Crop Karein</button>
-                            <div class="ap-act-row">
-                                <button type="button" class="ap-btn-outline" onclick="TollsApp.clearApSelection()">🔄 Reset</button>
-                                <button type="button" class="ap-btn-outline" onclick="TollsApp.resetAp()">+ Nayi File</button>
-                            </div>
+                            <button type="button" class="ap-btn-outline" onclick="TollsApp.clearApSelection()">🔄 Reset</button>
+                            <button type="button" class="ap-btn-newfile" onclick="TollsApp.resetAp()">+ Nayi File</button>
                         </div>
                     </div>
                     ${state.apCroppedDataUrl ? `
@@ -1732,7 +1863,7 @@
                                 <button type="button" class="ap-opt-btn ${pSize === 'a4fit' ? 'active' : ''}" onclick="TollsApp.setApPrintSize('a4fit')">A4 Fit</button>
                                 <button type="button" class="ap-opt-btn ${pSize === 'half' ? 'active' : ''}" onclick="TollsApp.setApPrintSize('half')">50%</button>
                             </div>
-                            <div class="ap-act-row">
+                            <div class="ap-act-stack">
                                 <button type="button" class="ap-btn-green" onclick="TollsApp.downloadApCrop()">⬇️ Download</button>
                                 <button type="button" class="ap-btn-navy" onclick="TollsApp.printApCrop()">🖨️ Print</button>
                             </div>
@@ -1748,8 +1879,12 @@
         const img = document.getElementById('tApImg');
         const imgBox = document.getElementById('tApImgBox');
         const box = document.getElementById('tApCropBox');
-        img.onload = () => updateApBoxAndCoords();
-        if (img.complete) updateApBoxAndCoords();
+        img.onload = () => applyApZoom();
+        if (img.complete) applyApZoom();
+
+        if (window._apResizeHandler) window.removeEventListener('resize', window._apResizeHandler);
+        window._apResizeHandler = () => applyApZoom(true);
+        window.addEventListener('resize', window._apResizeHandler);
 
         let mode = null;
         let dir = '';
@@ -1841,7 +1976,258 @@
     // ------------------------------------------------------------------------
     // 9. WHATSAPP PRINT (Dark Aadhaar Card Combiner)
     // ------------------------------------------------------------------------
+    function getWpSideState(side) {
+        return side === 'front' ? state.wpFront : state.wpBack;
+    }
+
+    function renderWpWorkspacePreservingScroll() {
+        if (state.activeTab !== 'whatsapp_print') return;
+        const workspace = document.getElementById('tollsWorkspace');
+        const top = workspace ? workspace.scrollTop : 0;
+        const left = workspace ? workspace.scrollLeft : 0;
+        renderActiveWorkspace();
+        const refreshedWorkspace = document.getElementById('tollsWorkspace');
+        if (refreshedWorkspace) {
+            refreshedWorkspace.scrollTop = top;
+            refreshedWorkspace.scrollLeft = left;
+        }
+    }
+
+    function invalidateWpCombined() {
+        const hadOutput = !!state.wpCombinedDataUrl;
+        state.wpCombinedDataUrl = null;
+        state.wpCombinedBytes = 0;
+        const result = document.getElementById('wp-combined-result');
+        const stale = document.getElementById('wp-output-stale');
+        if (result && hadOutput) result.hidden = true;
+        if (stale && hadOutput) stale.hidden = false;
+    }
+
+    function wpDataUrlBytes(dataUrl) {
+        const comma = dataUrl.indexOf(',');
+        if (comma < 0) return 0;
+        const encoded = dataUrl.slice(comma + 1);
+        const padding = encoded.endsWith('==') ? 2 : (encoded.endsWith('=') ? 1 : 0);
+        return Math.max(0, Math.floor(encoded.length * 3 / 4) - padding);
+    }
+
+    function wpDataUrlToBlob(dataUrl) {
+        const parts = dataUrl.split(',');
+        const mime = (parts[0].match(/data:([^;]+)/) || [])[1] || 'application/octet-stream';
+        const binary = atob(parts[1] || '');
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return new Blob([bytes], { type: mime });
+    }
+
+    const WP_MAX_IMAGE_PIXELS = 20000000;
+    const WP_MAX_IMAGE_DIMENSION = 8192;
+    const WP_TOP_MARGIN_MM = 10;
+    const WP_TOP_MARGIN_PX = Math.round(WP_TOP_MARGIN_MM * 96 / 25.4);
+
+    function decodeWpImage(src) {
+        return new Promise((resolve, reject) => {
+            const image = new Image();
+            image.onload = () => resolve(image);
+            image.onerror = () => reject(new Error('The selected image could not be opened.'));
+            image.src = src;
+        });
+    }
+
+    async function addWpTopMargin(src) {
+        const image = await decodeWpImage(src);
+        let low = 0;
+        let high = 1;
+        for (let i = 0; i < 24; i += 1) {
+            const candidate = (low + high) / 2;
+            const width = Math.max(1, Math.round(image.naturalWidth * candidate));
+            const height = Math.max(1, Math.round(image.naturalHeight * candidate));
+            if (
+                width <= WP_MAX_IMAGE_DIMENSION &&
+                height + WP_TOP_MARGIN_PX <= WP_MAX_IMAGE_DIMENSION &&
+                width * (height + WP_TOP_MARGIN_PX) <= WP_MAX_IMAGE_PIXELS
+            ) {
+                low = candidate;
+            } else {
+                high = candidate;
+            }
+        }
+        const scale = low;
+        const width = Math.max(1, Math.round(image.naturalWidth * scale));
+        const height = Math.max(1, Math.round(image.naturalHeight * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height + WP_TOP_MARGIN_PX;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Image export is not available in this browser.');
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, WP_TOP_MARGIN_PX, width, height);
+        return canvas.toDataURL('image/png');
+    }
+
+    async function transformWpImage(src, angle, brightness, contrast, saturation) {
+        const image = await decodeWpImage(src);
+        const radians = (Number(angle) || 0) * Math.PI / 180;
+        const cos = Math.abs(Math.cos(radians));
+        const sin = Math.abs(Math.sin(radians));
+        const maxWidth = image.naturalWidth * cos + image.naturalHeight * sin;
+        const maxHeight = image.naturalWidth * sin + image.naturalHeight * cos;
+        const scale = Math.min(1, WP_MAX_IMAGE_DIMENSION / Math.max(maxWidth, maxHeight), Math.sqrt(WP_MAX_IMAGE_PIXELS / (maxWidth * maxHeight)));
+        const sourceWidth = Math.max(1, Math.round(image.naturalWidth * scale));
+        const sourceHeight = Math.max(1, Math.round(image.naturalHeight * scale));
+        const canvasWidth = Math.max(1, Math.ceil(sourceWidth * cos + sourceHeight * sin));
+        const canvasHeight = Math.max(1, Math.ceil(sourceWidth * sin + sourceHeight * cos));
+        const canvas = document.createElement('canvas');
+        canvas.width = canvasWidth;
+        canvas.height = canvasHeight;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Image editing is not available in this browser.');
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, canvasWidth, canvasHeight);
+        context.translate(canvasWidth / 2, canvasHeight / 2);
+        context.rotate(radians);
+        context.filter = `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturation}%)`;
+        context.drawImage(image, -sourceWidth / 2, -sourceHeight / 2, sourceWidth, sourceHeight);
+        return canvas.toDataURL('image/png');
+    }
+
+    function updateWpPreview(side) {
+        const item = getWpSideState(side);
+        const image = document.getElementById(`wp-image-${side}`);
+        if (image) {
+            const frame = document.getElementById(`wp-image-frame-${side}`);
+            const stage = frame && frame.parentElement;
+            if (frame && stage && image.complete && image.naturalWidth && stage.clientWidth) {
+                const radians = (Number(item.angle) || 0) * Math.PI / 180;
+                const cos = Math.abs(Math.cos(radians));
+                const sin = Math.abs(Math.sin(radians));
+                const rotatedWidth = image.naturalWidth * cos + image.naturalHeight * sin;
+                const rotatedHeight = image.naturalWidth * sin + image.naturalHeight * cos;
+                const scale = Math.min(1, Math.max(1, stage.clientWidth - 16) / rotatedWidth, 300 / rotatedHeight);
+                frame.style.width = `${Math.ceil(rotatedWidth * scale)}px`;
+                frame.style.height = `${Math.ceil(rotatedHeight * scale)}px`;
+                image.style.position = 'absolute';
+                image.style.left = '50%';
+                image.style.top = '50%';
+                image.style.width = `${image.naturalWidth * scale}px`;
+                image.style.height = `${image.naturalHeight * scale}px`;
+                image.style.maxWidth = 'none';
+                image.style.maxHeight = 'none';
+            }
+            image.style.transform = `translate(-50%, -50%) rotate(${item.angle}deg)`;
+            image.style.filter = `brightness(${item.brightness}%) contrast(${item.contrast}%) saturate(${item.saturation}%)`;
+        }
+        const angleValue = document.getElementById(`wp-angle-value-${side}`);
+        if (angleValue) angleValue.textContent = `${Number(item.angle).toFixed(1)}°`;
+        ['brightness', 'contrast', 'saturation'].forEach(key => {
+            const value = document.getElementById(`wp-${key}-value-${side}`);
+            if (value) value.textContent = String(item[key]);
+        });
+        const cropEnableButton = document.getElementById(`wp-crop-enable-${side}`);
+        const hasEdits = Math.abs(Number(item.angle) || 0) > 0.01 ||
+            Number(item.brightness) !== 100 || Number(item.contrast) !== 100 || Number(item.saturation) !== 100;
+        if (cropEnableButton) {
+            cropEnableButton.disabled = hasEdits;
+            cropEnableButton.title = hasEdits ? 'Pehle Apply karein' : '';
+        }
+        const cropApplyButton = document.getElementById(`wp-crop-apply-${side}`);
+        if (cropApplyButton) cropApplyButton.disabled = !item.cropSelection;
+    }
+
+    function updateWpCropOverlay(side) {
+        const item = getWpSideState(side);
+        const frame = document.getElementById(`wp-image-frame-${side}`);
+        const overlay = document.getElementById(`wp-crop-selection-${side}`);
+        const hint = document.getElementById(`wp-crop-hint-${side}`);
+        if (frame) frame.classList.toggle('crop-mode', item.cropMode);
+        if (overlay) {
+            if (item.cropSelection) {
+                const crop = item.cropSelection;
+                overlay.hidden = false;
+                overlay.style.left = `${crop.x * 100}%`;
+                overlay.style.top = `${crop.y * 100}%`;
+                overlay.style.width = `${crop.w * 100}%`;
+                overlay.style.height = `${crop.h * 100}%`;
+            } else {
+                overlay.hidden = true;
+            }
+        }
+        if (hint) {
+            hint.textContent = item.cropMode
+                ? 'Image par drag karke crop area select karein.'
+                : (item.cropSelection ? 'Area select ho gaya. Crop button dabayein.' : '');
+        }
+        updateWpPreview(side);
+    }
+
     function renderWhatsappPrint(ws) {
+        const renderSide = (side, idx) => {
+            const item = getWpSideState(side);
+            const label = side === 'front' ? 'Aage (Front)' : 'Peeche (Back)';
+            if (!item.src) {
+                return `
+                    <div class="wp-side-card">
+                        <div class="wp-side-heading">
+                            <strong>📷 ${label}</strong>
+                            <span class="wp-side-badge">Side ${idx + 1}</span>
+                        </div>
+                        <label class="wp-drop" data-side="${side}">
+                            <span class="wp-drop-icon">🖼️</span>
+                            <span>Click karein ya drag karein</span>
+                            <input type="file" id="wp-file-${side}" accept="image/*" hidden />
+                        </label>
+                    </div>
+                `;
+            }
+            const crop = item.cropSelection;
+            const hasEdits = Math.abs(Number(item.angle) || 0) > 0.01 ||
+                Number(item.brightness) !== 100 || Number(item.contrast) !== 100 || Number(item.saturation) !== 100;
+            return `
+                <div class="wp-side-card">
+                    <div class="wp-side-heading">
+                        <strong>📷 ${label}</strong>
+                        <span class="wp-side-badge">Side ${idx + 1}</span>
+                        <button type="button" class="wp-clear-side" title="Is side ki photo hataayein" onclick="TollsApp.clearWp('${side}')">✕</button>
+                    </div>
+                    <div class="wp-preview-stage">
+                        <div class="wp-image-frame ${item.cropMode ? 'crop-mode' : ''}" id="wp-image-frame-${side}">
+                            <img class="wp-preview-image" id="wp-image-${side}" src="${item.src}" alt="${label} preview"
+                                style="transform:rotate(${item.angle}deg);filter:brightness(${item.brightness}%) contrast(${item.contrast}%) saturate(${item.saturation}%);" />
+                            <div class="wp-crop-selection" id="wp-crop-selection-${side}" ${crop ? '' : 'hidden'}
+                                style="${crop ? `left:${crop.x * 100}%;top:${crop.y * 100}%;width:${crop.w * 100}%;height:${crop.h * 100}%;` : ''}"></div>
+                        </div>
+                    </div>
+                    <div class="wp-edit-section">
+                        <div class="wp-section-title">📐 SEEDHA KARO</div>
+                        <label class="wp-range-label" for="wp-angle-${side}"><span>Angle</span><span id="wp-angle-value-${side}">${Number(item.angle).toFixed(1)}°</span></label>
+                        <input class="wp-range" id="wp-angle-${side}" type="range" min="-180" max="180" step="0.5" value="${item.angle}"
+                            oninput="TollsApp.updateWpControl('${side}','angle',this.value)" />
+                        <div class="wp-action-row">
+                            <button type="button" class="wp-btn wp-btn-apply" onclick="TollsApp.applyWpEdits('${side}')">✅ Apply</button>
+                            <button type="button" class="wp-btn" onclick="TollsApp.resetWpEdits('${side}')">↺ Reset</button>
+                            <button type="button" class="wp-btn" onclick="TollsApp.rotateWpSide('${side}',-90)">↺ 90°L</button>
+                            <button type="button" class="wp-btn" onclick="TollsApp.rotateWpSide('${side}',90)">↻ 90°R</button>
+                            <button type="button" class="wp-btn" id="wp-crop-enable-${side}" ${hasEdits ? 'disabled title="Pehle Apply karein"' : ''} onclick="TollsApp.setWpCropMode('${side}')">✂️ Crop</button>
+                            <button type="button" class="wp-btn" id="wp-crop-apply-${side}" ${crop ? '' : 'disabled'} onclick="TollsApp.cropWpSide('${side}')">↺ Crop</button>
+                        </div>
+                        <div class="wp-crop-hint" id="wp-crop-hint-${side}">${item.cropMode ? 'Image par drag karke crop area select karein.' : (crop ? 'Area select ho gaya. Crop button dabayein.' : '')}</div>
+                        <div class="wp-section-title wp-color-title">🎨 RANG &amp; ROSHNI</div>
+                        ${[
+                            ['brightness', '🔆 Brightness', 0, 200],
+                            ['contrast', '🌗 Contrast', 0, 200],
+                            ['saturation', '🎨 Saturation', 0, 200]
+                        ].map(([key, title, min, max]) => `
+                            <label class="wp-range-label" for="wp-${key}-${side}"><span>${title}</span><span id="wp-${key}-value-${side}">${item[key]}</span></label>
+                            <input class="wp-range" id="wp-${key}-${side}" type="range" min="${min}" max="${max}" step="1" value="${item[key]}"
+                                oninput="TollsApp.updateWpControl('${side}','${key}',this.value)" />
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        };
+        const hasAnyImage = !!(state.wpFront.src || state.wpBack.src);
+        const combined = state.wpCombinedDataUrl;
         ws.innerHTML = `
             <div class="wp-dark-wrap">
                 <div style="text-align:center;">
@@ -1849,40 +2235,125 @@
                     <div style="font-size:12.5px;color:#94a3b8;">Upload · Seedha Karo · Crop · Combine · Print / Download</div>
                 </div>
                 <div class="wp-cards-grid">
-                    ${['front', 'back'].map((side, idx) => {
-                        const s = side === 'front' ? state.wpFront : state.wpBack;
-                        return `
-                        <div class="wp-side-card">
-                            <div style="display:flex;justify-content:space-between;align-items:center;">
-                                <strong style="font-size:13.5px;">📷 ${side === 'front' ? 'Aage (Front)' : 'Peeche (Back)'}</strong>
-                                <span class="wp-side-badge">Side ${idx + 1}</span>
-                            </div>
-                            ${!s.src ? `
-                                <label class="wp-drop" style="display:block;">
-                                    <div style="font-size:26px;margin-bottom:4px;">🖼️</div>
-                                    <div style="font-size:12.5px;color:#cbd5e1;">Click karein ya drag karein</div>
-                                    <input type="file" accept="image/*" hidden onchange="TollsApp.loadWpSide('${side}', this)" />
-                                </label>
-                            ` : `
-                                <div style="margin-top:10px;text-align:center;">
-                                    <img src="${s.src}" style="max-width:100%;max-height:200px;border-radius:6px;transform:rotate(${s.rot}deg);" />
-                                    <div style="display:flex;gap:6px;justify-content:center;margin-top:8px;">
-                                        <button type="button" class="tolls-btn tolls-btn-gray" style="padding:4px 9px;font-size:11px;" onclick="TollsApp.rotWp('${side}', -90)">⟲ -90°</button>
-                                        <button type="button" class="tolls-btn tolls-btn-gray" style="padding:4px 9px;font-size:11px;" onclick="TollsApp.rotWp('${side}', 90)">⟳ +90°</button>
-                                        <button type="button" class="tolls-btn tolls-btn-red" style="padding:4px 9px;font-size:11px;" onclick="TollsApp.clearWp('${side}')">✕</button>
-                                    </div>
-                                </div>
-                            `}
-                        </div>`;
-                    }).join('')}
+                    ${['front', 'back'].map(renderSide).join('')}
                 </div>
-                ${(state.wpFront.src || state.wpBack.src) ? `
-                    <div style="margin-top:18px;text-align:center;display:flex;gap:10px;justify-content:center;">
-                        <button type="button" class="tolls-btn tolls-btn-blue" onclick="TollsApp.printWpCombined()">🖨️ Combine &amp; Print A4</button>
+                ${hasAnyImage ? `
+                    <div class="wp-combine-box">
+                        <div class="wp-combine-title">🔗 Combine &amp; Download</div>
+                        <div class="wp-combine-controls">
+                            <label for="wp-layout">Layout:</label>
+                            <select id="wp-layout" onchange="TollsApp.setWpLayout(this.value)">
+                                <option value="left-right" ${state.wpLayout === 'left-right' ? 'selected' : ''}>Left-Right</option>
+                                <option value="top-bottom" ${state.wpLayout === 'top-bottom' ? 'selected' : ''}>Upar-Neeche</option>
+                            </select>
+                            <label for="wp-gap">Gap:</label>
+                            <input class="wp-range wp-gap-range" id="wp-gap" type="range" min="0" max="100" step="1" value="${state.wpGap}"
+                                oninput="TollsApp.setWpGap(this.value)" />
+                            <span id="wp-gap-value">${state.wpGap}px</span>
+                            <button type="button" class="wp-btn wp-btn-combine" onclick="TollsApp.combineWpImages()">⚡ Combine Karo</button>
+                        </div>
+                        <div id="wp-output-stale" class="wp-stale-message" hidden>Settings badli hain. Naya preview banane ke liye Combine Karo dabayein.</div>
+                        ${combined ? `
+                            <div class="wp-combined-result" id="wp-combined-result">
+                                <p class="wp-combined-message">Combine ho gaya! Ab download ya print karo.</p>
+                                <div class="wp-output-preview"><img src="${combined}" alt="Combined front and back preview" /></div>
+                                <div class="wp-size-row">
+                                    <strong>📦 Size:</strong>
+                                    <label><input type="radio" name="wp-size-mode" value="original" ${state.wpSizeMode === 'original' ? 'checked' : ''}
+                                        onchange="TollsApp.setWpSizeMode('original')" /> Original</label>
+                                    <label><input type="radio" name="wp-size-mode" value="custom" ${state.wpSizeMode === 'custom' ? 'checked' : ''}
+                                        onchange="TollsApp.setWpSizeMode('custom')" /> Custom KB</label>
+                                    <span class="wp-original-size">(Original: ~${(state.wpCombinedBytes / 1024).toFixed(1)} KB)</span>
+                                    ${state.wpSizeMode === 'custom' ? `
+                                        <input class="wp-custom-kb" type="number" min="10" max="10000" step="10" value="${state.wpCustomKb}"
+                                            aria-label="Custom output size in KB" oninput="TollsApp.setWpCustomKb(this.value)" />
+                                        <span>KB</span>
+                                        <span class="wp-size-note">Custom size JPG/PDF par lagega; PNG lossless rahega.</span>
+                                    ` : ''}
+                                </div>
+                                <div class="wp-download-row">
+                                    <button type="button" class="wp-btn wp-btn-jpg" onclick="TollsApp.downloadWpCombined('jpg')">⬇️ JPG</button>
+                                    <button type="button" class="wp-btn wp-btn-png" onclick="TollsApp.downloadWpCombined('png')">⬇️ PNG</button>
+                                    <button type="button" class="wp-btn wp-btn-pdf" onclick="TollsApp.downloadWpCombined('pdf')">⬇️ PDF</button>
+                                    <button type="button" class="wp-btn wp-btn-print" onclick="TollsApp.printWpCombined()">🖨️ Print</button>
+                                </div>
+                            </div>
+                        ` : ''}
                     </div>
                 ` : ''}
             </div>
         `;
+
+        ['front', 'back'].forEach(side => {
+            const item = getWpSideState(side);
+            const input = ws.querySelector(`#wp-file-${side}`);
+            if (input) {
+                input.addEventListener('change', () => {
+                    const file = input.files && input.files[0];
+                    input.value = '';
+                    if (file) window.TollsApp.loadWpSide(side, { files: [file] });
+                });
+            }
+            const drop = ws.querySelector(`.wp-drop[data-side="${side}"]`);
+            if (drop) {
+                drop.addEventListener('dragover', event => { event.preventDefault(); drop.classList.add('dragover'); });
+                drop.addEventListener('dragleave', () => drop.classList.remove('dragover'));
+                drop.addEventListener('drop', event => {
+                    event.preventDefault();
+                    drop.classList.remove('dragover');
+                    const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+                    if (file) window.TollsApp.loadWpSide(side, { files: [file] });
+                });
+            }
+            const frame = ws.querySelector(`#wp-image-frame-${side}`);
+            if (!frame) return;
+            const previewImage = ws.querySelector(`#wp-image-${side}`);
+            if (previewImage) {
+                previewImage.addEventListener('load', () => updateWpPreview(side));
+                updateWpPreview(side);
+            }
+            const point = event => {
+                const rect = frame.getBoundingClientRect();
+                return {
+                    x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+                    y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
+                };
+            };
+            frame.addEventListener('pointerdown', event => {
+                if (!item.cropMode) return;
+                event.preventDefault();
+                item.cropStart = point(event);
+                item.cropSelection = { x: item.cropStart.x, y: item.cropStart.y, w: 0, h: 0 };
+                frame.setPointerCapture(event.pointerId);
+                updateWpCropOverlay(side);
+            });
+            frame.addEventListener('pointermove', event => {
+                if (!item.cropMode || !item.cropStart) return;
+                const current = point(event);
+                const start = item.cropStart;
+                item.cropSelection = {
+                    x: Math.min(start.x, current.x),
+                    y: Math.min(start.y, current.y),
+                    w: Math.abs(current.x - start.x),
+                    h: Math.abs(current.y - start.y)
+                };
+                updateWpCropOverlay(side);
+            });
+            const finishCropSelection = () => {
+                if (!item.cropMode) return;
+                item.cropMode = false;
+                item.cropStart = null;
+                if (!item.cropSelection || item.cropSelection.w < 0.02 || item.cropSelection.h < 0.02) {
+                    item.cropSelection = null;
+                }
+                updateWpCropOverlay(side);
+            };
+            frame.addEventListener('pointerup', finishCropSelection);
+            frame.addEventListener('pointercancel', finishCropSelection);
+        });
+        if (window._wpResizeHandler) window.removeEventListener('resize', window._wpResizeHandler);
+        window._wpResizeHandler = () => ['front', 'back'].forEach(updateWpPreview);
+        window.addEventListener('resize', window._wpResizeHandler);
     }
 
     // ------------------------------------------------------------------------
@@ -2436,7 +2907,7 @@
             renderSidebar();
         },
         openTool(toolId) {
-            if (!ALL_TOOLS[toolId]) return;
+            if (!ALL_TOOLS[toolId] || DISABLED_TOLL_TOOLS.has(toolId)) return;
             if (!state.openTabs.includes(toolId)) state.openTabs.push(toolId);
             state.activeTab = toolId;
             renderSidebar();
@@ -2708,6 +3179,9 @@
         },
         resetAp() {
             state.apImage = null;
+            state.apCrop = null;
+            state.apZoom = 1;
+            state.apPreset = '';
             state.apPdfDoc = null;
             state.apPageNum = 1;
             state.apTotalPages = 1;
@@ -2732,6 +3206,15 @@
             state.apCroppedDataUrl = null;
             renderActiveWorkspace();
         },
+        zoomAp(change) {
+            state.apZoom = Math.max(0.5, Math.min(3, (state.apZoom || 1) + change));
+            state.apZoom = Math.round(state.apZoom * 100) / 100;
+            applyApZoom(true);
+        },
+        fitApZoom() {
+            state.apZoom = 1;
+            applyApZoom(true);
+        },
         setApPreset(preset) {
             state.apPreset = preset;
             if (preset === 'front') state.apCrop = { x: 0, y: 0, w: 1, h: 0.45 };
@@ -2747,6 +3230,15 @@
                 alert('Pehle mouse se drag karke ya Quick Preset se area select karein');
                 return;
             }
+            const workspace = document.getElementById('tollsWorkspace');
+            const stage = document.getElementById('tApCanvasStage');
+            const sidebar = document.querySelector('#tollsWorkspace .ap-sidebar');
+            const scrollPosition = {
+                workspaceTop: workspace ? workspace.scrollTop : 0,
+                stageTop: stage ? stage.scrollTop : 0,
+                stageLeft: stage ? stage.scrollLeft : 0,
+                sidebarTop: sidebar ? sidebar.scrollTop : 0
+            };
             const cvs = document.createElement('canvas');
             const sx = Math.round(c.x * img.naturalWidth);
             const sy = Math.round(c.y * img.naturalHeight);
@@ -2765,6 +3257,15 @@
             state.apCroppedH = sh;
             state.apCroppedKb = Math.max(1, Math.round(approxBytes / 1024));
             renderActiveWorkspace();
+            const newWorkspace = document.getElementById('tollsWorkspace');
+            const newStage = document.getElementById('tApCanvasStage');
+            const newSidebar = document.querySelector('#tollsWorkspace .ap-sidebar');
+            if (newWorkspace) newWorkspace.scrollTop = scrollPosition.workspaceTop;
+            if (newStage) {
+                newStage.scrollTop = scrollPosition.stageTop;
+                newStage.scrollLeft = scrollPosition.stageLeft;
+            }
+            if (newSidebar) newSidebar.scrollTop = scrollPosition.sidebarTop;
         },
         setApFormat(fmt) {
             state.apFormat = fmt;
@@ -2841,7 +3342,8 @@
                 @page { size: A4 portrait; margin: 0; }
                 * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
                 html, body { margin: 0; padding: 0; width: 210mm; background: #fff; }
-                body { padding: 10mm; text-align: center; }
+                body { padding: 2mm 10mm 0; text-align: center; }
+                body > img { transform: scale(0.92); transform-origin: top center; }
             </style></head><body><img src="${src}" style="${imgStyle}"/><script>
                 window.onload = function () {
                     var imgs = Array.prototype.slice.call(document.images || []);
@@ -2860,28 +3362,336 @@
         async loadWpSide(side, input) {
             const f = input.files && input.files[0];
             if (!f) return;
-            const src = await fileToDataUrl(f);
-            if (side === 'front') state.wpFront = { src, rot: 0 };
-            else state.wpBack = { src, rot: 0 };
-            renderActiveWorkspace();
+            if (side !== 'front' && side !== 'back') {
+                alert('Unknown image side.');
+                return;
+            }
+            if (!f.type || !f.type.startsWith('image/')) {
+                alert('Image file chunein.');
+                return;
+            }
+            try {
+                const src = await fileToDataUrl(f);
+                await decodeWpImage(src);
+                const item = {
+                    src,
+                    originalSrc: src,
+                    angle: 0,
+                    brightness: 100,
+                    contrast: 100,
+                    saturation: 100,
+                    cropSelection: null,
+                    cropMode: false,
+                    cropStart: null
+                };
+                if (side === 'front') state.wpFront = item;
+                else state.wpBack = item;
+                invalidateWpCombined();
+                renderWpWorkspacePreservingScroll();
+            } catch (error) {
+                alert('Image load error: ' + error.message);
+            }
         },
-        rotWp(side, deg) {
-            const obj = side === 'front' ? state.wpFront : state.wpBack;
-            obj.rot = (obj.rot + deg) % 360;
-            renderActiveWorkspace();
+        updateWpControl(side, key, value) {
+            const item = getWpSideState(side);
+            if (!item || !item.src || !['angle', 'brightness', 'contrast', 'saturation'].includes(key)) return;
+            const number = Number(value);
+            if (!Number.isFinite(number)) return;
+            item[key] = key === 'angle'
+                ? Math.max(-180, Math.min(180, number))
+                : Math.max(0, Math.min(200, Math.round(number)));
+            item.cropMode = false;
+            item.cropSelection = null;
+            item.cropStart = null;
+            updateWpCropOverlay(side);
+            invalidateWpCombined();
+        },
+        async applyWpEdits(side) {
+            const item = getWpSideState(side);
+            if (!item || !item.src) return;
+            if (item.cropMode || item.cropSelection) {
+                alert('Pehle crop selection apply ya reset karein.');
+                return;
+            }
+            try {
+                item.src = await transformWpImage(item.src, item.angle, item.brightness, item.contrast, item.saturation);
+                item.angle = 0;
+                item.brightness = 100;
+                item.contrast = 100;
+                item.saturation = 100;
+                invalidateWpCombined();
+                renderWpWorkspacePreservingScroll();
+            } catch (error) {
+                alert('Image edit error: ' + error.message);
+            }
+        },
+        resetWpEdits(side) {
+            const item = getWpSideState(side);
+            if (!item || !item.originalSrc) return;
+            item.src = item.originalSrc;
+            item.angle = 0;
+            item.brightness = 100;
+            item.contrast = 100;
+            item.saturation = 100;
+            item.cropSelection = null;
+            item.cropMode = false;
+            item.cropStart = null;
+            invalidateWpCombined();
+            renderWpWorkspacePreservingScroll();
+        },
+        rotateWpSide(side, degrees) {
+            const item = getWpSideState(side);
+            if (!item || !item.src) return;
+            item.angle = Math.max(-180, Math.min(180, Number(item.angle) + Number(degrees)));
+            item.cropSelection = null;
+            item.cropMode = false;
+            updateWpPreview(side);
+            invalidateWpCombined();
+        },
+        setWpCropMode(side) {
+            const item = getWpSideState(side);
+            if (!item || !item.src) return;
+            const hasEdits = Math.abs(Number(item.angle) || 0) > 0.01 ||
+                Number(item.brightness) !== 100 || Number(item.contrast) !== 100 || Number(item.saturation) !== 100;
+            if (hasEdits) {
+                alert('Crop karne se pehle Apply dabayein.');
+                return;
+            }
+            item.cropMode = !item.cropMode;
+            item.cropStart = null;
+            item.cropSelection = null;
+            invalidateWpCombined();
+            updateWpCropOverlay(side);
+        },
+        async cropWpSide(side) {
+            const item = getWpSideState(side);
+            const crop = item && item.cropSelection;
+            if (!item || !item.src || !crop || crop.w < 0.02 || crop.h < 0.02) {
+                alert('Pehle Crop par click karke image par area select karein.');
+                return;
+            }
+            try {
+                const image = await decodeWpImage(item.src);
+                const sx = Math.max(0, Math.floor(crop.x * image.naturalWidth));
+                const sy = Math.max(0, Math.floor(crop.y * image.naturalHeight));
+                const sw = Math.max(1, Math.min(image.naturalWidth - sx, Math.round(crop.w * image.naturalWidth)));
+                const sh = Math.max(1, Math.min(image.naturalHeight - sy, Math.round(crop.h * image.naturalHeight)));
+                const scale = Math.min(1, WP_MAX_IMAGE_DIMENSION / Math.max(sw, sh), Math.sqrt(WP_MAX_IMAGE_PIXELS / (sw * sh)));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, Math.round(sw * scale));
+                canvas.height = Math.max(1, Math.round(sh * scale));
+                const context = canvas.getContext('2d');
+                if (!context) throw new Error('Image editing is not available in this browser.');
+                context.fillStyle = '#ffffff';
+                context.fillRect(0, 0, canvas.width, canvas.height);
+                context.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+                item.src = canvas.toDataURL('image/png');
+                item.cropSelection = null;
+                item.cropMode = false;
+                item.cropStart = null;
+                invalidateWpCombined();
+                renderWpWorkspacePreservingScroll();
+            } catch (error) {
+                alert('Crop error: ' + error.message);
+            }
         },
         clearWp(side) {
-            if (side === 'front') state.wpFront = { src: null, rot: 0 };
-            else state.wpBack = { src: null, rot: 0 };
-            renderActiveWorkspace();
+            const emptySide = {
+                src: null,
+                originalSrc: null,
+                angle: 0,
+                brightness: 100,
+                contrast: 100,
+                saturation: 100,
+                cropSelection: null,
+                cropMode: false,
+                cropStart: null
+            };
+            if (side === 'front') state.wpFront = emptySide;
+            else if (side === 'back') state.wpBack = emptySide;
+            else return;
+            invalidateWpCombined();
+            renderWpWorkspacePreservingScroll();
+        },
+        setWpLayout(layout) {
+            if (layout !== 'left-right' && layout !== 'top-bottom') return;
+            state.wpLayout = layout;
+            invalidateWpCombined();
+        },
+        setWpGap(value) {
+            const gap = Number(value);
+            if (!Number.isFinite(gap)) return;
+            state.wpGap = Math.max(0, Math.min(100, Math.round(gap)));
+            const label = document.getElementById('wp-gap-value');
+            if (label) label.textContent = `${state.wpGap}px`;
+            invalidateWpCombined();
+        },
+        setWpSizeMode(mode) {
+            if (mode !== 'original' && mode !== 'custom') return;
+            state.wpSizeMode = mode;
+            renderWpWorkspacePreservingScroll();
+        },
+        setWpCustomKb(value) {
+            const size = Number(value);
+            if (!Number.isFinite(size)) return;
+            state.wpCustomKb = Math.max(10, Math.min(10000, size));
+        },
+        async combineWpImages() {
+            const sides = [state.wpFront, state.wpBack].filter(item => item.src);
+            if (!sides.length) {
+                alert('Combine karne se pehle kam se kam ek image upload karein.');
+                return;
+            }
+            if (sides.some(item => item.cropMode || item.cropSelection)) {
+                alert('Pehle chal raha crop selection complete ya reset karein.');
+                return;
+            }
+            try {
+                const images = await Promise.all(sides.map(async item => {
+                    const src = await transformWpImage(item.src, item.angle, item.brightness, item.contrast, item.saturation);
+                    return decodeWpImage(src);
+                }));
+                const gap = Math.max(0, Math.min(100, Number(state.wpGap) || 0));
+                const horizontal = state.wpLayout === 'left-right';
+                const rawWidth = horizontal
+                    ? images.reduce((sum, image) => sum + image.naturalWidth, 0) + gap * (images.length - 1)
+                    : Math.max(...images.map(image => image.naturalWidth));
+                const rawHeight = horizontal
+                    ? Math.max(...images.map(image => image.naturalHeight))
+                    : images.reduce((sum, image) => sum + image.naturalHeight, 0) + gap * (images.length - 1);
+                const scale = Math.min(1, 10000 / Math.max(rawWidth, rawHeight), Math.sqrt(WP_MAX_IMAGE_PIXELS / (rawWidth * rawHeight)));
+                const canvasWidth = Math.max(1, Math.round(rawWidth * scale));
+                const canvasHeight = Math.max(1, Math.round(rawHeight * scale));
+                const canvas = document.createElement('canvas');
+                canvas.width = canvasWidth;
+                canvas.height = canvasHeight;
+                const context = canvas.getContext('2d');
+                if (!context) throw new Error('Image combining is not available in this browser.');
+                context.fillStyle = '#ffffff';
+                context.fillRect(0, 0, canvasWidth, canvasHeight);
+                let offset = 0;
+                images.forEach(image => {
+                    const width = image.naturalWidth * scale;
+                    const height = image.naturalHeight * scale;
+                    if (horizontal) {
+                        context.drawImage(image, offset, (canvasHeight - height) / 2, width, height);
+                        offset += width + gap * scale;
+                    } else {
+                        context.drawImage(image, (canvasWidth - width) / 2, offset, width, height);
+                        offset += height + gap * scale;
+                    }
+                });
+                state.wpCombinedDataUrl = canvas.toDataURL('image/png');
+                state.wpCombinedBytes = wpDataUrlBytes(state.wpCombinedDataUrl);
+                state.wpSizeMode = 'original';
+                renderWpWorkspacePreservingScroll();
+            } catch (error) {
+                alert('Combine error: ' + error.message);
+            }
+        },
+        async downloadWpCombined(format) {
+            const src = state.wpCombinedDataUrl;
+            if (!src) {
+                alert('Pehle Combine Karo dabayein.');
+                return;
+            }
+            if (!['jpg', 'png', 'pdf'].includes(format)) return;
+            try {
+                const customSize = state.wpSizeMode === 'custom';
+                const targetKb = Number(state.wpCustomKb);
+                if (customSize && (!Number.isFinite(targetKb) || targetKb < 10 || targetKb > 10000)) {
+                    throw new Error('Custom KB 10 se 10000 ke beech rakhein.');
+                }
+                const outputSrc = format === 'pdf' ? src : await addWpTopMargin(src);
+                let jpegData = null;
+                if (format !== 'png') {
+                    const image = await decodeWpImage(outputSrc);
+                    const canvas = document.createElement('canvas');
+                    let scale = 1;
+                    let best = null;
+                    const targetBytes = customSize ? targetKb * 1024 : Infinity;
+                    for (let attempt = 0; attempt < (customSize ? 6 : 1); attempt++) {
+                        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+                        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+                        const context = canvas.getContext('2d');
+                        if (!context) throw new Error('Image export is not available in this browser.');
+                        context.fillStyle = '#ffffff';
+                        context.fillRect(0, 0, canvas.width, canvas.height);
+                        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+                        let low = 0.12;
+                        let high = 0.96;
+                        for (let step = 0; step < (customSize ? 9 : 1); step++) {
+                            const quality = customSize ? (low + high) / 2 : 0.96;
+                            const candidate = canvas.toDataURL('image/jpeg', quality);
+                            if (!customSize) {
+                                best = candidate;
+                                break;
+                            }
+                            if (wpDataUrlBytes(candidate) <= targetBytes) {
+                                best = candidate;
+                                low = quality;
+                            } else {
+                                high = quality;
+                            }
+                        }
+                        if (best || !customSize) break;
+                        scale *= 0.82;
+                    }
+                    if (!best) throw new Error('Is image ko diye gaye KB size tak compress nahi kiya ja saka. Bada KB size chunein.');
+                    jpegData = best;
+                }
+                if (format === 'png') {
+                    downloadBlob(wpDataUrlToBlob(outputSrc), `whatsapp-combined-${Date.now()}.png`);
+                    return;
+                }
+                if (format === 'jpg') {
+                    downloadBlob(wpDataUrlToBlob(jpegData), `whatsapp-combined-${Date.now()}.jpg`);
+                    return;
+                }
+                await ensureLibs(['jspdf']);
+                const image = await decodeWpImage(jpegData);
+                const orientation = image.naturalWidth > image.naturalHeight ? 'landscape' : 'portrait';
+                const pdf = new window.jspdf.jsPDF({ orientation, unit: 'mm', format: 'a4' });
+                const pageWidth = pdf.internal.pageSize.getWidth();
+                const pageHeight = pdf.internal.pageSize.getHeight();
+                const sideMargin = 8;
+                const bottomMargin = 8;
+                const availableHeight = pageHeight - WP_TOP_MARGIN_MM - bottomMargin;
+                const scale = Math.min((pageWidth - sideMargin * 2) / image.naturalWidth, availableHeight / image.naturalHeight);
+                const width = image.naturalWidth * scale;
+                const height = image.naturalHeight * scale;
+                pdf.addImage(jpegData, 'JPEG', (pageWidth - width) / 2, WP_TOP_MARGIN_MM, width, height);
+                pdf.save(`whatsapp-combined-${Date.now()}.pdf`);
+            } catch (error) {
+                alert('Download error: ' + error.message);
+            }
         },
         printWpCombined() {
-            const w = window.open('', '_blank', 'width=900,height=700');
-            if (!w) return;
-            const f = state.wpFront.src ? `<div style="width:86mm;height:54mm;border:1px solid #ccc;overflow:hidden;display:flex;align-items:center;justify-content:center;"><img src="${state.wpFront.src}" style="max-width:100%;max-height:100%;transform:rotate(${state.wpFront.rot}deg);"/></div>` : '';
-            const b = state.wpBack.src ? `<div style="width:86mm;height:54mm;border:1px solid #ccc;overflow:hidden;display:flex;align-items:center;justify-content:center;"><img src="${state.wpBack.src}" style="max-width:100%;max-height:100%;transform:rotate(${state.wpBack.rot}deg);"/></div>` : '';
-            w.document.write(`<html><head><title>Aadhaar Combiner</title></head><body style="margin:15mm;display:flex;gap:8mm;justify-content:center;">${f}${b}<script>window.onload=()=>{window.print();}</script></body></html>`);
-            w.document.close();
+            const src = state.wpCombinedDataUrl;
+            if (!src) {
+                alert('Pehle Combine Karo dabayein.');
+                return;
+            }
+            const win = window.open('', '_blank', 'width=900,height=900');
+            if (!win) {
+                alert('Print window open nahi hui. Browser mein pop-ups allow karein.');
+                return;
+            }
+            win.document.write(`<!doctype html><html><head><title>WhatsApp Print</title><style>
+                @page { size: A4; margin: 0; }
+                html, body { width: 210mm; height: 297mm; margin: 0; padding: 0; background: #fff; }
+                body { box-sizing: border-box; padding: ${WP_TOP_MARGIN_MM}mm 8mm 8mm; display: flex; justify-content: center; }
+                .wp-print-frame { width: 194mm; height: ${297 - WP_TOP_MARGIN_MM - 8}mm; display: flex; justify-content: center; align-items: flex-start; }
+                img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: top center; }
+            </style></head><body><div class="wp-print-frame"><img src="${src}" alt="Combined image" /></div><script>
+                window.onload = function () {
+                    var image = document.querySelector('img');
+                    var printWhenReady = function () { setTimeout(function () { window.print(); }, 120); };
+                    if (image.complete) printWhenReady();
+                    else { image.onload = printWhenReady; image.onerror = printWhenReady; }
+                };
+            </script></body></html>`);
+            win.document.close();
         },
         refreshPac() { const t = getActivePacTarget(); if (t) renderPacCodeTool(t); },
         setPacSub(sub) { state.pacSubTab = sub; const t = getActivePacTarget(); if (t) renderPacCodeTool(t); },

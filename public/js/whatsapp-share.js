@@ -7,8 +7,8 @@
  *    (100% offline, koi external library nahi).
  * 2) WhatsApp Web: Chrome extension bridge se user ke ALREADY-OPEN web.whatsapp.com
  *    tab me hi chat switch + slip attach hoti hai (naya tab / reload nahi).
- * 3) WhatsApp Desktop: local helper (server) slip ko Windows clipboard me daal kar
- *    WhatsApp Desktop ka chat kholta hai, paste karta hai aur auto-send karta hai.
+ * 3) WhatsApp Desktop: local helper slip ko clipboard me daal kar preview kholta hai;
+ *    recipient verify karne ke baad user Send manually dabata hai.
  * 4) Dono options har share par available - user jis par click kare wahi channel.
  */
 (function () {
@@ -47,8 +47,14 @@
 
     function normalizeWaPhone(phone) {
         const clean = String(phone || '').replace(/\D/g, '');
-        if (clean.length >= 10) return '91' + clean.slice(-10);
+        const national = clean.slice(-10);
+        if (clean.length >= 10 && /^[6-9]\d{9}$/.test(national)) return '91' + national;
         return '';
+    }
+
+    function formatWaPhone(phone) {
+        const clean = normalizeWaPhone(phone);
+        return clean ? `+91 ${clean.slice(2, 7)} ${clean.slice(7)}` : '';
     }
 
     // ------------------------------------------------------------------
@@ -238,35 +244,37 @@
 
         // -------- sections measure --------
         const preparedSections = sections.map(sec => {
-            const valueWidth = INNER_W - 236;
+            const labelWidth = Math.min(210, INNER_W * 0.4);
+            const valueX = INNER_X + 14 + labelWidth + 14;
+            const valueWidth = INNER_X + INNER_W - 14 - valueX;
             const rows = sec.rows.map(r => {
-                const labelLines = wrapLines(mctx, String(r.label || ''), '600', 12.5, 206, 2);
+                const labelLines = wrapLines(mctx, String(r.label || ''), '600', 15, labelWidth, 2);
                 const valueText = String(r.value);
                 let weight = r.bold ? '800' : '700';
-                let size = 13;
+                let size = 16;
                 let lines = wrapLines(mctx, valueText, weight, size, valueWidth, 4);
                 if (lines.length === 1 && mctx.measureText(valueText).width > valueWidth) {
                     // extremely long single token -> shrink a bit
-                    lines = wrapLines(mctx, valueText, weight, 11.5, valueWidth, 4);
-                    size = 11.5;
+                    lines = wrapLines(mctx, valueText, weight, 14, valueWidth, 4);
+                    size = 14;
                 }
                 return { label: String(r.label || ''), labelLines, valueLines: lines, color: r.color || '', weight, size };
             });
             let h = (sec.title ? 36 : 10) + 8;
-            rows.forEach(r => { h += Math.max(r.labelLines.length, r.valueLines.length) * 18 + 16; });
-            return { title: sec.title, rows, h };
+            rows.forEach(r => { h += Math.max(r.labelLines.length, r.valueLines.length) * 22 + 16; });
+            return { title: sec.title, rows, h, valueX };
         });
 
         // -------- items measure --------
         let itemsH = 0;
         const preparedItems = items.map(it => {
-            const nameLines = wrapLines(mctx, String(it.name || 'Item'), '600', 13, INNER_W - 190, 2);
+            const nameLines = wrapLines(mctx, String(it.name || 'Item'), '600', 15, INNER_W - 190, 2);
             return { nameLines, qty: it.qty, total: it.total };
         });
         if (preparedItems.length > 0) {
             itemsH = 38;
             preparedItems.forEach(it => {
-                const rowH = Math.max(26, it.nameLines.length * 17 + 10);
+                const rowH = Math.max(30, it.nameLines.length * 20 + 12);
                 it.rowH = rowH;
                 itemsH += rowH;
             });
@@ -277,8 +285,8 @@
         let amountH = 0;
         let amountWordLines = [];
         if (spec.amountValue) {
-            amountWordLines = wrapLines(mctx, String(spec.amountWords || ''), 'italic 600', 11.5, INNER_W - 280, 2);
-            amountH = amountWordLines[0] ? 104 : 90;
+            amountWordLines = wrapLines(mctx, String(spec.amountWords || ''), 'italic 600', 13, INNER_W - 310, 2);
+            amountH = amountWordLines[0] ? 112 : 96;
         }
 
         const footerH = 88;
@@ -369,13 +377,13 @@
         });
 
         hy += 4;
-        setFont(ctx, '700', 13);
+        setFont(ctx, '700', 14);
         ctx.fillStyle = 'rgba(255,255,255,0.94)';
         drawTrackedText(ctx, subtitle.slice(0, 78), W / 2, hy, '1.2px');
         hy += 20;
 
         if (contactLine) {
-            setFont(ctx, '600', 11.5);
+            setFont(ctx, '600', 13);
             ctx.fillStyle = 'rgba(255,255,255,0.86)';
             ctx.fillText(contactLine.slice(0, 96), W / 2, hy);
             hy += 21;
@@ -383,7 +391,7 @@
 
         if (showBadge) {
             const badgeText = String(spec.badge).toUpperCase();
-            setFont(ctx, '800', 10.5);
+            setFont(ctx, '800', 12);
             const bw = Math.min(INNER_W, ctx.measureText(badgeText).width + 34);
             const bx = (W - bw) / 2;
             drawRoundedRect(ctx, bx, hy - 14, bw, 24, 12, 'rgba(255,255,255,0.18)', 'rgba(255,255,255,0.45)');
@@ -402,20 +410,23 @@
                 const py = highlightsBlock.y;
                 drawRoundedRect(ctx, px, py, cardW, 62, 12, '#f8fafc', '#e4ebf4');
                 ctx.textAlign = 'left';
-                setFont(ctx, '700', 9);
+                setFont(ctx, '700', 10.5);
                 ctx.fillStyle = '#74839a';
                 drawTrackedText(ctx, String(h.label || '').toUpperCase().slice(0, 22), px + 12, py + 20, '0.7px');
 
-                let valSize = 12.5;
+                let valSize = 15;
                 let lines = wrapLines(mctx, String(h.value), '800', valSize, cardW - 24, 2);
                 if (lines.length === 2) {
                     const longest = Math.max(...lines.map(l => mctx.measureText(l).width));
-                    if (longest > cardW - 24) lines = wrapLines(mctx, String(h.value), '800', 11, cardW - 24, 2);
+                    if (longest > cardW - 24) {
+                        valSize = 13;
+                        lines = wrapLines(mctx, String(h.value), '800', valSize, cardW - 24, 2);
+                    }
                 }
                 ctx.fillStyle = h.color || accentDark;
                 setFont(ctx, '800', valSize);
                 lines.forEach((line, li) => {
-                    ctx.fillText(line, px + 12, py + 38 + li * 16);
+                    ctx.fillText(line, px + 12, py + 38 + li * 18);
                 });
             });
         }
@@ -433,7 +444,7 @@
                 ctx.fillStyle = accent;
                 drawRoundedRect(ctx, INNER_X + 12, sy + 11, 4, 13, 2, accent, null);
                 ctx.textAlign = 'left';
-                setFont(ctx, '800', 11.5);
+                setFont(ctx, '800', 12.5);
                 ctx.fillStyle = accentDark;
                 drawTrackedText(ctx, sec.title.toUpperCase().slice(0, 58), INNER_X + 24, sy + 23, '0.5px');
                 sy += 34;
@@ -442,7 +453,7 @@
             }
 
             sec.rows.forEach((row, idx) => {
-                const rowH = Math.max(row.labelLines.length, row.valueLines.length) * 18 + 16;
+                const rowH = Math.max(row.labelLines.length, row.valueLines.length) * 22 + 16;
                 if (idx > 0) {
                     ctx.strokeStyle = '#e8eef7';
                     ctx.lineWidth = 1;
@@ -452,16 +463,16 @@
                     ctx.stroke();
                 }
 
-                const baseY = sy + 22;
+                const baseY = sy + 25;
                 ctx.textAlign = 'left';
-                setFont(ctx, '600', 12.5);
+                setFont(ctx, '600', 15);
                 ctx.fillStyle = '#5b6b82';
-                row.labelLines.forEach((line, li) => ctx.fillText(line, INNER_X + 14, baseY + li * 16));
+                row.labelLines.forEach((line, li) => ctx.fillText(line, INNER_X + 14, baseY + li * 20));
 
-                ctx.textAlign = 'right';
+                ctx.textAlign = 'left';
                 setFont(ctx, row.weight, row.size);
                 ctx.fillStyle = row.color || '#0f172a';
-                row.valueLines.forEach((line, li) => ctx.fillText(line, INNER_X + INNER_W - 14, baseY + li * 18));
+                row.valueLines.forEach((line, li) => ctx.fillText(line, sec.valueX, baseY + li * 22));
 
                 sy += rowH;
             });
@@ -473,7 +484,7 @@
             const y = itemsBlock.y;
             drawRoundedRect(ctx, INNER_X, y, INNER_W, itemsBlock.h, 14, '#f8fafc', '#e6edf6');
             ctx.textAlign = 'left';
-            setFont(ctx, '800', 11.5);
+            setFont(ctx, '800', 13);
             ctx.fillStyle = accentDark;
             drawTrackedText(ctx, 'ITEMS / SAMAGRI DETAILS', INNER_X + 14, y + 24, '0.5px');
 
@@ -488,15 +499,15 @@
                 }
                 iy += 6;
                 ctx.textAlign = 'left';
-                setFont(ctx, '600', 12.5);
+                setFont(ctx, '600', 15);
                 ctx.fillStyle = '#334155';
                 const qtyText = it.qty && Number(it.qty) !== 1 ? `  x${it.qty}` : '';
                 it.nameLines.forEach((line, li) => {
-                    ctx.fillText(line + (li === it.nameLines.length - 1 ? qtyText : ''), INNER_X + 14, iy + 12 + li * 16);
+                    ctx.fillText(line + (li === it.nameLines.length - 1 ? qtyText : ''), INNER_X + 14, iy + 14 + li * 19);
                 });
 
                 ctx.textAlign = 'right';
-                setFont(ctx, '800', 13);
+                setFont(ctx, '800', 15.5);
                 ctx.fillStyle = '#0f172a';
                 ctx.fillText(String(it.total || ''), INNER_X + INNER_W - 14, iy + 12);
                 iy += it.rowH;
@@ -511,18 +522,18 @@
             drawRoundedRect(ctx, INNER_X + 8, y + 12, 5, amountBlock.h - 24, 2.5, accent, null);
 
             ctx.textAlign = 'left';
-            setFont(ctx, '800', 11);
+            setFont(ctx, '800', 13);
             ctx.fillStyle = accentDark;
             drawTrackedText(ctx, String(spec.amountLabel || 'TOTAL AMOUNT').toUpperCase().slice(0, 34), INNER_X + 26, y + 30, '0.8px');
 
             if (amountWordLines[0]) {
-                setFont(ctx, 'italic 600', 11.5);
+                setFont(ctx, 'italic 600', 13);
                 ctx.fillStyle = '#54657d';
                 amountWordLines.forEach((line, li) => ctx.fillText(line, INNER_X + 26, y + 52 + li * 16));
             }
 
             ctx.textAlign = 'right';
-            setFont(ctx, '900', 34);
+            setFont(ctx, '900', 38);
             ctx.fillStyle = accentDark;
             ctx.fillText(String(spec.amountValue), INNER_X + INNER_W - 18, y + amountBlock.h - 22);
         }
@@ -539,7 +550,7 @@
             ctx.stroke();
 
             const statusText = String(spec.statusText || 'SUCCESSFUL').toUpperCase().slice(0, 26);
-            setFont(ctx, '800', 10.5);
+            setFont(ctx, '800', 12);
             const pillW = Math.min(INNER_W * 0.6, ctx.measureText(statusText).width + 44);
             drawRoundedRect(ctx, INNER_X, y + 14, pillW, 24, 12, '#dcfce7', '#86efac');
             ctx.textAlign = 'center';
@@ -547,17 +558,17 @@
             ctx.fillText('✓  ' + statusText, INNER_X + pillW / 2, y + 30);
 
             ctx.textAlign = 'right';
-            setFont(ctx, '600', 9.5);
+            setFont(ctx, '600', 10.5);
             ctx.fillStyle = '#9aa8bb';
             ctx.fillText('* Computer generated slip', INNER_X + INNER_W, y + 30);
 
             ctx.textAlign = 'center';
-            setFont(ctx, '600', 11.5);
+            setFont(ctx, '600', 13);
             ctx.fillStyle = '#475569';
-            const footLines = wrapLines(mctx, String(spec.footer), '600', 11.5, INNER_W - 20, 1);
+            const footLines = wrapLines(mctx, String(spec.footer), '600', 13, INNER_W - 20, 1);
             ctx.fillText(footLines[0] || '', W / 2, y + 56);
 
-            setFont(ctx, '600', 9.5);
+            setFont(ctx, '600', 10.5);
             ctx.fillStyle = '#9aa8bb';
             ctx.fillText('Shared on ' + nowStamp() + '  |  HisaabBC', W / 2, y + 74);
 
@@ -659,7 +670,7 @@
     // ------------------------------------------------------------------
     // UI: chooser / busy / status banner
     // ------------------------------------------------------------------
-    function promptWhatsAppModeChooser(onSelect) {
+    function promptWhatsAppModeChooser(onSelect, recipientPhone, hasImage) {
         try {
             const old = document.getElementById(CHOOSER_ID);
             if (old) old.remove();
@@ -683,17 +694,30 @@
 
             const sub = document.createElement('div');
             sub.style.cssText = 'font-size:12.5px;color:#475569;margin-bottom:14px;line-height:1.45;';
-            sub.textContent = 'HD photo slip banti hai. Jis option par click karenge, slip turant usi par khulegi:';
+            sub.textContent = hasImage
+                ? 'Sirf slip photo attach hogi, koi chat text nahi. Send aap khud dabayenge.'
+                : 'Jis option par click karenge, message usi channel me khulega. Send aap khud dabayenge.';
 
             const choose = (chosenMode) => {
                 backdrop.remove();
                 onSelect(chosenMode);
             };
+            const cancel = () => {
+                backdrop.remove();
+                onSelect(null);
+            };
+
+            const optionButtons = [];
 
             const mkOptionBtn = (icon, name, desc, bg, border, chosenMode) => {
                 const b = document.createElement('button');
                 b.type = 'button';
                 b.style.cssText = `width:100%;text-align:left;padding:12px 14px;border-radius:13px;border:1.5px solid ${border};background:${bg};cursor:pointer;margin-bottom:9px;font-family:${FONT_STACK};display:flex;gap:11px;align-items:flex-start;`;
+                b.disabled = Boolean(recipientPhone);
+                if (b.disabled) {
+                    b.style.opacity = '0.55';
+                    b.style.cursor = 'not-allowed';
+                }
                 const ic = document.createElement('div');
                 ic.style.cssText = 'font-size:21px;line-height:1;margin-top:2px;';
                 ic.textContent = icon;
@@ -709,7 +733,8 @@
                 body.appendChild(d);
                 b.appendChild(ic);
                 b.appendChild(body);
-                b.onclick = () => choose(chosenMode);
+                b.onclick = () => { if (!b.disabled) choose(chosenMode); };
+                optionButtons.push(b);
                 return b;
             };
 
@@ -717,20 +742,44 @@
             const extStale = !extOk && extensionInstalled();
             card.appendChild(title);
             card.appendChild(sub);
+            if (recipientPhone) {
+                const recipient = document.createElement('div');
+                recipient.style.cssText = 'padding:10px 12px;border-radius:10px;background:#fff7ed;border:1px solid #fed7aa;color:#7c2d12;font-size:13px;font-weight:800;margin-bottom:10px;';
+                recipient.textContent = `Slip recipient: ${formatWaPhone(recipientPhone)}`;
+                card.appendChild(recipient);
+
+                const verifyLabel = document.createElement('label');
+                verifyLabel.style.cssText = 'display:flex;align-items:flex-start;gap:8px;margin:0 0 12px;color:#334155;font-size:12px;line-height:1.4;cursor:pointer;';
+                const verifyBox = document.createElement('input');
+                verifyBox.type = 'checkbox';
+                verifyBox.style.cssText = 'margin:2px 0 0;flex:0 0 auto;';
+                const verifyText = document.createElement('span');
+                verifyText.textContent = 'Customer ka number check kar liya; WhatsApp chat header me bhi Send se pehle verify karunga.';
+                verifyLabel.appendChild(verifyBox);
+                verifyLabel.appendChild(verifyText);
+                verifyBox.onchange = () => {
+                    optionButtons.forEach((button) => {
+                        button.disabled = !verifyBox.checked;
+                        button.style.opacity = verifyBox.checked ? '1' : '0.55';
+                        button.style.cursor = verifyBox.checked ? 'pointer' : 'not-allowed';
+                    });
+                };
+                card.appendChild(verifyLabel);
+            }
             card.appendChild(mkOptionBtn(
                 '🌐',
                 'WhatsApp Web (khula tab)',
                 extOk
-                    ? 'Aapka jo WhatsApp Web tab pehle se khula hai usi me slip load hogi - naya tab nahi khulega.'
+                    ? 'Khule WhatsApp Web tab me slip preview hogi; number check karke Send manually dabayein.'
                     : (extStale
-                        ? 'Extension purana hai - same-tab ke liye page refresh / extension reload karein. Abhi slip copy ho jayegi.'
-                        : 'WhatsApp Web tab me slip khulegi. Same-tab ke liye Chrome extension enable karein (Settings > Extension).'),
+                        ? 'Extension purana hai - refresh/reload karein; slip clipboard me copy hogi.'
+                        : 'WhatsApp Web chat khulegi; slip preview ke liye Chrome extension enable karein.'),
                 '#eff6ff', '#3b82f6', 'web'
             ));
             card.appendChild(mkOptionBtn(
                 '🖥️',
                 'WhatsApp Desktop App',
-                'Slip photo clipboard me jayegi, app khulega, paste aur auto-send ho jayega.',
+                'Slip preview khulega; chat number verify karke Send button aap manually dabayenge.',
                 '#ecfdf5', '#10b981', 'desktop'
             ));
 
@@ -747,9 +796,9 @@
             cancelBtn.type = 'button';
             cancelBtn.textContent = 'Cancel';
             cancelBtn.style.cssText = `width:100%;padding:9px;border-radius:10px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;font-weight:700;cursor:pointer;font-family:${FONT_STACK};`;
-            cancelBtn.onclick = () => backdrop.remove();
+            cancelBtn.onclick = cancel;
 
-            backdrop.onclick = () => backdrop.remove();
+            backdrop.onclick = cancel;
             card.appendChild(cancelBtn);
             backdrop.appendChild(card);
             document.body.appendChild(backdrop);
@@ -922,59 +971,78 @@
                 const mode = (res.detail && res.detail.mode) || 'reused';
                 if (mode === 'created') {
                     showWaModeSwitcherBanner('web', imageDataUrl
-                        ? 'WhatsApp Web khul raha hai - slip tab load hote hi khud attach ho jayegi.'
+                        ? `WhatsApp Web khul raha hai (${formatWaPhone(waPhone)}). Chat number verify karein; preview dikhne par hi Send manually dabayein.`
                         : 'WhatsApp Web khul raha hai...');
+                } else if (mode === 'reload' && imageDataUrl) {
+                    const copied = await copyDataUrlAsPngToClipboard(imageDataUrl);
+                    showWaModeSwitcherBanner('web', copied
+                        ? `WhatsApp Web me ${formatWaPhone(waPhone)} chat khul rahi hai. Header number verify karein; preview na aaye to sahi chat confirm karke Ctrl+V karein, phir Send manually dabayein.`
+                        : `WhatsApp Web me ${formatWaPhone(waPhone)} chat khul rahi hai. Header number verify karein; preview na aaye to Send na dabayein aur dobara try karein.`, { sticky: true });
                 } else if (res.attached) {
                     showWaModeSwitcherBanner('web', imageDataUrl
-                        ? 'Slip aapke khule WhatsApp Web tab me load ho gayi - bas Send dabayein!'
+                        ? `Slip preview taiyaar hai (${formatWaPhone(waPhone)}). Chat header me number verify karke Send manually dabayein.`
                         : 'WhatsApp Web tab me chat khul gayi!');
                 } else {
                     const copied = imageDataUrl ? await copyDataUrlAsPngToClipboard(imageDataUrl) : false;
                     showWaModeSwitcherBanner('web', copied
-                        ? 'WhatsApp Web tab khul gaya - slip copy ho gayi, Ctrl+V + Enter dabayein.'
+                        ? `WhatsApp Web tab khul gaya (${formatWaPhone(waPhone)}) - slip copy hai. Number verify karke Ctrl+V aur Send manually dabayein.`
                         : 'WhatsApp Web tab khul gaya - slip attach nahi ho payi, dobara try karein.');
                 }
                 return true;
             }
 
             // Ack nahi aaya - dobara naya tab mat kholo (duplicate se bachao)
+            const copied = imageDataUrl ? await copyDataUrlAsPngToClipboard(imageDataUrl) : false;
             showWaModeSwitcherBanner('web', imageDataUrl
-                ? 'WhatsApp Web tab me slip bhejne ki koshish jaari hai - ek baar WhatsApp tab switch karke check karein.'
-                : 'WhatsApp Web tab me chat khul rahi hai...', { sticky: true });
+                ? (copied
+                    ? `Extension se response nahi mila. WhatsApp chat header me ${formatWaPhone(waPhone)} verify karein; sahi chat confirm hone ke baad hi Ctrl+V karein, preview check karke Send manually dabayein.`
+                    : `Extension se response nahi mila (${formatWaPhone(waPhone)}). Sahi chat verify karein; slip clipboard me copy nahi ho saki.`)
+                : `Extension se response nahi mila (${formatWaPhone(waPhone)}). WhatsApp Web tab check karein; chat na khuli ho to dobara try karein.`, { sticky: true });
             return true;
         }
 
         // Purani extension (bridge support nahi) - user ko saaf batao
         if (extensionInstalled()) {
-            const copiedOld = imageDataUrl ? await copyDataUrlAsPngToClipboard(imageDataUrl) : false;
             const oldUrl = waPhone
                 ? `https://web.whatsapp.com/send?phone=${waPhone}`
                 : 'https://web.whatsapp.com/';
-            openSingleWhatsAppWindow(oldUrl);
+            const opened = openSingleWhatsAppWindow(oldUrl);
+            const copiedOld = imageDataUrl ? await copyDataUrlAsPngToClipboard(imageDataUrl) : false;
             showWaModeSwitcherBanner('web', copiedOld
-                ? 'Extension purana hai - same-tab share ke liye ek baar page refresh / extension reload karein. Filhal slip copy ho gayi hai: Ctrl+V + Enter dabayein.'
-                : 'Extension purana hai - same-tab share ke liye page refresh karein.', { sticky: true });
+                ? (opened
+                    ? `Extension purana hai. Slip copy hai (${formatWaPhone(waPhone)}); chat number verify karke Ctrl+V aur Send manually dabayein.`
+                    : 'WhatsApp Web popup block hua. Popup allow karke dobara try karein; slip clipboard me copy hai.')
+                : (opened
+                    ? 'Extension purana hai - same-tab share ke liye page refresh / extension reload karein.'
+                    : 'WhatsApp Web popup block hua. Popup allow karke dobara try karein.'), { sticky: true });
             return true;
         }
 
-        // Extension nahi hai: reuse single named window + clipboard
-        const copied = imageDataUrl ? await copyDataUrlAsPngToClipboard(imageDataUrl) : false;
-        const url = waPhone
-            ? `https://web.whatsapp.com/send?phone=${waPhone}`
-            : 'https://web.whatsapp.com/';
-        openSingleWhatsAppWindow(url);
-
-        if (imageDataUrl) {
-            showWaModeSwitcherBanner('web', copied
-                ? 'WhatsApp Web khul raha hai - slip photo copy ho gayi hai, chat me Ctrl+V + Enter dabayein. (Same-tab ke liye Chrome extension enable karein.)'
-                : 'WhatsApp Web khul raha hai - slip attach karne ke liye Chrome extension enable karein.', { sticky: true });
-        } else {
+        // Extension nahi hai: popup ko clipboard await se pehle kholna zaroori hai;
+        // warna browser user gesture expire karke window.open block kar sakta hai.
+        if (!imageDataUrl) {
             const msgUrl = waPhone
                 ? `https://web.whatsapp.com/send?phone=${waPhone}&text=${encodeURIComponent(String(text || ''))}`
                 : `https://web.whatsapp.com/send?text=${encodeURIComponent(String(text || ''))}`;
-            openSingleWhatsAppWindow(msgUrl);
-            showWaModeSwitcherBanner('web', 'WhatsApp Web khul raha hai...');
+            const opened = openSingleWhatsAppWindow(msgUrl);
+            showWaModeSwitcherBanner('web', opened
+                ? 'WhatsApp Web khul raha hai...'
+                : 'WhatsApp Web popup block hua. Popup allow karke dobara try karein.', { sticky: !opened });
+            return true;
         }
+
+        const url = waPhone
+            ? `https://web.whatsapp.com/send?phone=${waPhone}`
+            : 'https://web.whatsapp.com/';
+        const opened = openSingleWhatsAppWindow(url);
+        const copied = await copyDataUrlAsPngToClipboard(imageDataUrl);
+        showWaModeSwitcherBanner('web', copied
+            ? (opened
+                ? `WhatsApp Web khul raha hai (${formatWaPhone(waPhone)}). Slip copy hai; chat header verify karke Ctrl+V aur Send manually dabayein.`
+                : 'WhatsApp Web popup block hua. Popup allow karke dobara try karein; slip clipboard me copy hai.')
+            : (opened
+                ? 'WhatsApp Web khul raha hai - slip attach karne ke liye Chrome extension enable karein.'
+                : 'WhatsApp Web popup block hua aur slip clipboard me copy nahi ho saki. Popup aur clipboard permission allow karke dobara try karein.'), { sticky: true });
         return true;
     }
 
@@ -983,9 +1051,15 @@
     // ------------------------------------------------------------------
     async function shareViaWhatsAppDesktop({ phone, text, imageDataUrl }) {
         const waPhone = normalizeWaPhone(phone);
-        showWaBusy('WhatsApp Desktop me slip bheji ja rahi hai - app khul raha hai, please wait...');
+        if (imageDataUrl && !waPhone) {
+            safeToast('Valid grahak mobile number nahi mila. Slip share nahi ki gayi.', 'error');
+            return false;
+        }
+        const recipientLabel = formatWaPhone(waPhone);
+        showWaBusy(`WhatsApp Desktop me slip preview taiyaar ho rahi hai (${recipientLabel}) - Send aap khud dabayenge...`);
 
         let status = null;
+        let helperError = '';
         try {
             const resp = await fetch('/api/system/whatsapp-desktop-paste', {
                 method: 'POST',
@@ -994,59 +1068,69 @@
                     phone: waPhone,
                     text: imageDataUrl ? '' : String(text || ''),
                     imageDataUrl: imageDataUrl || '',
-                    send: true
+                    send: false
                 })
             });
             const json = await resp.json().catch(() => null);
             if (resp.ok && json && json.success) status = json.status || {};
-        } catch (_) { }
+            else helperError = (json && json.error) || `HTTP ${resp.status}`;
+        } catch (err) {
+            helperError = err && err.message ? err.message : String(err);
+        }
 
         if (status && status.sent) {
             showWaModeSwitcherBanner('desktop', 'Slip WhatsApp Desktop par bhej di gayi hai!');
             return true;
         }
         if (status && status.pasted) {
-            showWaModeSwitcherBanner('desktop', 'Slip WhatsApp Desktop me paste ho gayi - bas Enter dabayein.', { sticky: true });
+            showWaModeSwitcherBanner('desktop', `Slip preview taiyaar hai (${recipientLabel}). WhatsApp chat header me number verify karke Send button manually dabayein. Koi chat text nahi bheja jayega.`, { sticky: true });
             return true;
         }
         if (status && status.stalePreview) {
-            showWaModeSwitcherBanner('desktop', 'WhatsApp me pehle se ek attachment khula hai. Pehle usse band karein (X dabayein), phir slip dobara share karein.', { sticky: true });
+            showWaModeSwitcherBanner('desktop', 'WhatsApp me pehle se attachment khula hai. Use band karke slip dobara share karein; Send aap manually karenge.', { sticky: true });
             return true;
         }
         if (status && status.focusFailed) {
             const copiedFocus = imageDataUrl ? await copyDataUrlAsPngToClipboard(imageDataUrl) : false;
             showWaModeSwitcherBanner('desktop', copiedFocus
-                ? 'WhatsApp Desktop window focus nahi hua, isliye slip attach nahi ki. Slip copy ho gayi hai - WhatsApp me Ctrl+V + Enter dabayein.'
-                : 'WhatsApp Desktop window focus nahi hua - WhatsApp app ek baar kholein, phir dobara share karein.', { sticky: true });
+                ? `WhatsApp Desktop focus nahi hua. Slip copy ho gayi (${recipientLabel}); sahi chat kholkar Ctrl+V karein, number verify karke Send manually dabayein.`
+                : `WhatsApp Desktop focus nahi hua (${recipientLabel}). Sahi chat kholkar dobara share karein.`, { sticky: true });
             return true;
         }
         if (status && status.found) {
             const copied = imageDataUrl ? await copyDataUrlAsPngToClipboard(imageDataUrl) : false;
             showWaModeSwitcherBanner('desktop', copied
-                ? 'WhatsApp Desktop me chat khul gayi - slip copy ho gayi hai, Ctrl+V + Enter dabayein.'
-                : 'WhatsApp Desktop me chat khul gayi hai.', { sticky: true });
+                ? `WhatsApp Desktop chat khul gayi (${recipientLabel}); slip copy hai. Chat header me number verify karke Ctrl+V, phir Send manually dabayein.`
+                : (imageDataUrl && !status.pasted
+                    ? `WhatsApp Desktop chat khul gayi (${recipientLabel}), par slip attach nahi hui. Web option try karein ya dobara share karein.`
+                    : 'WhatsApp Desktop me chat khul gayi hai.'), { sticky: true });
             return true;
         }
 
         // Local helper unavailable / WhatsApp Desktop not detected -> protocol + clipboard
-        const copied = imageDataUrl ? await copyDataUrlAsPngToClipboard(imageDataUrl) : false;
         const protoUrl = imageDataUrl
             ? (waPhone ? `whatsapp://send?phone=${waPhone}` : 'whatsapp://')
             : (waPhone
                 ? `whatsapp://send?phone=${waPhone}&text=${encodeURIComponent(String(text || ''))}`
                 : `whatsapp://send?text=${encodeURIComponent(String(text || ''))}`);
-        launchWhatsAppDesktopProtocol(protoUrl);
+        const launched = launchWhatsAppDesktopProtocol(protoUrl);
+        const helperDetail = helperError ? ` (${String(helperError).slice(0, 100)})` : '';
+        const copied = imageDataUrl ? await copyDataUrlAsPngToClipboard(imageDataUrl) : false;
 
         if (status && status.appMissing) {
             showWaModeSwitcherBanner('desktop', copied
-                ? 'WhatsApp Desktop app nahi mila. Slip photo copy ho gayi hai - WhatsApp me Ctrl+V + Enter dabayein, ya Web option use karein.'
-                : 'WhatsApp Desktop app nahi mila. Kripya Web option use karein.', { sticky: true });
+                ? `WhatsApp Desktop app nahi mila. Slip copy hai (${recipientLabel}); app me sahi chat kholkar Ctrl+V karein aur Send manually dabayein.`
+                : 'WhatsApp Desktop app nahi mila. Kripya app install/open karein ya Web option use karein.', { sticky: true });
             return true;
         }
 
-        showWaModeSwitcherBanner('desktop', copied
-            ? 'WhatsApp Desktop khul raha hai - slip photo copy ho gayi hai, Ctrl+V + Enter dabayein.'
-            : 'WhatsApp Desktop khul raha hai...', { sticky: true });
+        showWaModeSwitcherBanner('desktop', helperError
+            ? (copied
+                ? `Desktop helper fail hua${helperDetail}. Slip copy hai (${recipientLabel}); chat number verify karke Ctrl+V aur Send manually karein.`
+                : `Desktop auto-share helper fail hua${helperDetail}. ${launched ? 'App kholne ki koshish ki.' : 'App launch nahi hua.'} Web option try karein.`)
+            : (copied
+                ? `WhatsApp Desktop khul raha hai - slip copy hai (${recipientLabel}); chat number verify karke Ctrl+V aur Send manually karein.`
+                : `WhatsApp Desktop khul raha hai...${launched ? '' : ' App launch nahi hua; Web option try karein.'}`), { sticky: true });
         return true;
     }
 
@@ -1054,22 +1138,30 @@
     // Main entry
     // ------------------------------------------------------------------
     async function shareWhatsAppPayload({ phone = '', text = '', imageDataUrl = '', fileName = 'customer-slip.jpg', forceMode = null } = {}) {
-        lastShareArgs = { phone, text, imageDataUrl, fileName };
+        const recipientPhone = normalizeWaPhone(phone);
+        if (imageDataUrl && !recipientPhone) {
+            hideWaBusy();
+            safeToast('Valid grahak mobile number nahi mila. Slip share nahi ki gayi.', 'error');
+            return false;
+        }
+        const shareText = imageDataUrl ? '' : String(text || '');
+        lastShareArgs = { phone: recipientPhone || phone, text: shareText, imageDataUrl, fileName };
 
         const mode = forceMode;
         if (!mode) {
             return new Promise((resolve) => {
                 promptWhatsAppModeChooser((picked) => {
-                    shareWhatsAppPayload({ phone, text, imageDataUrl, fileName, forceMode: picked }).then(resolve);
-                });
+                    if (!picked) return resolve(false);
+                    shareWhatsAppPayload({ phone: recipientPhone || phone, text: shareText, imageDataUrl, fileName, forceMode: picked }).then(resolve);
+                }, recipientPhone, Boolean(imageDataUrl));
             });
         }
 
         try {
             if (mode === 'desktop') {
-                return await shareViaWhatsAppDesktop({ phone, text, imageDataUrl });
+                return await shareViaWhatsAppDesktop({ phone: recipientPhone || phone, text: shareText, imageDataUrl });
             }
-            return await shareViaWhatsAppWeb({ phone, text, imageDataUrl, fileName });
+            return await shareViaWhatsAppWeb({ phone: recipientPhone || phone, text: shareText, imageDataUrl, fileName });
         } catch (err) {
             hideWaBusy();
             safeToast('WhatsApp share me dikkat: ' + (err && err.message ? err.message : err), 'error');
@@ -1077,16 +1169,28 @@
         }
     }
 
-    async function shareSlipImageOnWhatsApp(phone, slipSpec, fileName = 'customer-slip.jpg', fallbackText = '') {
+    async function shareSlipImageOnWhatsApp(phone, slipSpec, fileName = 'customer-slip.jpg') {
+        const recipientPhone = normalizeWaPhone(phone);
+        if (!recipientPhone) {
+            safeToast('Grahak ka valid mobile number nahi hai. Slip share nahi ki gayi.', 'error');
+            return false;
+        }
+
         let imageDataUrl = '';
         try {
             imageDataUrl = renderSlipToJpeg(slipSpec);
         } catch (err) {
-            console.warn('[WhatsAppSlip] Canvas render fallback:', err && err.message);
+            console.warn('[WhatsAppSlip] Canvas render failed:', err && err.message);
+            safeToast('Slip image nahi ban payi. Koi WhatsApp message nahi bheja gaya.', 'error');
+            return false;
+        }
+        if (!imageDataUrl || !imageDataUrl.startsWith('data:image/jpeg;base64,')) {
+            safeToast('Slip image nahi ban payi. Koi WhatsApp message nahi bheja gaya.', 'error');
+            return false;
         }
         return shareWhatsAppPayload({
-            phone,
-            text: imageDataUrl ? '' : fallbackText,
+            phone: recipientPhone,
+            text: '',
             imageDataUrl,
             fileName
         });

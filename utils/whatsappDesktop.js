@@ -4,8 +4,8 @@
  * WhatsApp Desktop helper (Windows only)
  * --------------------------------------
  * Slip JPEG ko Windows clipboard me daalta hai, `whatsapp://send?phone=...` se
- * chat kholta hai, WhatsApp window ko foreground laata hai, Ctrl+V karta hai aur
- * (opt-in) Enter se send bhi kar deta hai.
+ * chat kholta hai, WhatsApp window ko foreground laata hai aur Ctrl+V se preview
+ * attach karta hai. User number verify karke Send button manually dabata hai.
  *
  * Poora kaam PowerShell -STA me hota hai kyunki Clipboard image ke liye STA
  * thread zaroori hai. Status asli hota hai (found/pasted/sent) - UI ko jhooth
@@ -31,7 +31,7 @@ function buildProtocolUrl({ phone, text, hasImage }) {
     return `whatsapp://send?text=${encoded}`;
 }
 
-function buildDesktopScript({ protoUrl, imgPath, send }) {
+function buildDesktopScript({ protoUrl, imgPath }) {
     const lines = [
         "$ErrorActionPreference = 'Stop'",
         '$started = Get-Date',
@@ -78,7 +78,6 @@ function buildDesktopScript({ protoUrl, imgPath, send }) {
         '$already = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -like "WhatsApp*" }).Count -gt 0',
         'try { Start-Process $protoUrl } catch { }',
         '$target = $null',
-        `$sendNow = ${send ? '$true' : '$false'}`,
         'for ($i = 0; $i -lt 40; $i++) {',
         // Sirf asli WhatsApp Desktop process - Chrome/Edge ka WhatsApp Web tab
         // window title me "WhatsApp" hone se galat target ban jata tha.
@@ -86,7 +85,7 @@ function buildDesktopScript({ protoUrl, imgPath, send }) {
         '  if ($candidates.Count -gt 0) { $target = $candidates[0]; break }',
         '  Start-Sleep -Milliseconds 500',
         '}',
-        '$result = @{ found = $false; pasted = $false; sent = $false; focusFailed = $false; composeFocus = $false; stalePreview = $false; wasRunning = $already; waitedMs = 0; title = ""; fgProcess = "" }',
+        '$result = @{ found = $false; pasted = $false; sent = $false; imageReady = $hasImage; focusFailed = $false; composeFocus = $false; stalePreview = $false; wasRunning = $already; waitedMs = 0; title = ""; fgProcess = "" }',
         'if ($target) {',
         '  $result.found = $true',
         '  $result.title = [string]$target.MainWindowTitle',
@@ -126,8 +125,7 @@ function buildDesktopScript({ protoUrl, imgPath, send }) {
         '  $result.fgProcess = $fgProc',
         '  if ($fgProc -notlike "WhatsApp*") { $result.focusFailed = $true }',
         // Agar pehle se koi purana attachment preview khula hai to ESC se band
-        // karo - warna naya Ctrl+V purani preview ko replace nahi karta aur
-        // Enter par kuch bhi send nahi hota.
+        // karo - warna naya Ctrl+V purani preview ko replace nahi karta.
         '  if (-not $result.focusFailed) { try { [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep -Milliseconds 350 } catch { } }',
         // WhatsApp window activate hone par focus aksar SEARCH box me hota hai.
         // Message box par click karke focus wahan le jaate hain, tabhi Ctrl+V
@@ -149,7 +147,7 @@ function buildDesktopScript({ protoUrl, imgPath, send }) {
         // Agar WhatsApp me pehle se attachment preview khula hai to ye click
         // "+" (add media) par lagta hai aur Windows file dialog khul jata hai.
         // Us haalat me dialog band karke user ko saaf batate hain - andha paste
-        // karke galat jagah Enter nahi dabate.
+        // karke galat jagah slip nahi jodte.
         '        if ([CmbcWin]::GetForegroundWindow() -ne $hwnd) {',
         '          try { [System.Windows.Forms.SendKeys]::SendWait("{ESC}") } catch { }',
         '          $result.stalePreview = $true',
@@ -166,10 +164,6 @@ function buildDesktopScript({ protoUrl, imgPath, send }) {
         '    [System.Windows.Forms.SendKeys]::SendWait("^v")',
         '    $result.pasted = $true',
         '    Start-Sleep -Milliseconds 1500',
-        '  }',
-        '  if ($sendNow -and ($result.pasted -or ($clicked -and -not $hasImage))) {',
-        '    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")',
-        '    $result.sent = $true',
         '  }',
         '}',
         '$result.waitedMs = [int]((Get-Date) - $started).TotalMilliseconds',
@@ -188,14 +182,20 @@ function parseStatus(stdout) {
     return null;
 }
 
-async function shareViaWhatsAppDesktop({ phone = '', text = '', imageDataUrl = '', send = true } = {}) {
+async function shareViaWhatsAppDesktop({ phone = '', text = '', imageDataUrl = '' } = {}) {
     let tmpImg = '';
     try {
         if (process.platform !== 'win32') {
             return { success: false, error: 'Local Windows host only' };
         }
 
-        if (String(imageDataUrl).startsWith('data:image/')) {
+        const expectsImage = String(imageDataUrl).startsWith('data:image/');
+        const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+        if (expectsImage && !/^[6-9]\d{9}$/.test(cleanPhone)) {
+            return { success: false, error: 'Valid customer phone required for slip share' };
+        }
+
+        if (expectsImage) {
             const b64 = String(imageDataUrl).split(',')[1] || '';
             if (b64) {
                 tmpImg = path.join(os.tmpdir(), `cmbc_wa_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`);
@@ -205,7 +205,7 @@ async function shareViaWhatsAppDesktop({ phone = '', text = '', imageDataUrl = '
 
         const hasImage = Boolean(tmpImg);
         const protoUrl = buildProtocolUrl({ phone, text, hasImage });
-        const script = buildDesktopScript({ protoUrl, imgPath: tmpImg, send });
+        const script = buildDesktopScript({ protoUrl, imgPath: tmpImg });
         const encoded = Buffer.from(script, 'utf16le').toString('base64');
 
         const run = await new Promise((resolve) => {
@@ -227,7 +227,6 @@ async function shareViaWhatsAppDesktop({ phone = '', text = '', imageDataUrl = '
         }
 
         if (status.found === false) status.appMissing = true;
-        if (!send) status.sent = false;
         return { success: true, status };
     } catch (err) {
         return { success: false, error: err && err.message ? err.message : String(err) };

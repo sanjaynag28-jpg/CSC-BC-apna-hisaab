@@ -215,6 +215,11 @@ body.tolls-standalone #page-tolls.active {
     color: #ffffff;
     font-weight: 700;
 }
+.tolls-tool-btn:disabled {
+    color: #94a3b8;
+    opacity: 0.5;
+    cursor: not-allowed;
+}
 
 /* Right Workspace Column */
 .tolls-main-col {
@@ -762,6 +767,7 @@ body.tolls-standalone #page-tolls.active {
 .pp-a4-sheet {
     width: 595px;
     min-height: 842px;
+    zoom: 1.2;
     background: #ffffff;
     padding: 16px;
     box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
@@ -822,10 +828,10 @@ body.tolls-standalone #page-tolls.active {
 
 /* Aadhaar Print Orange Zone */
 .ap-upload-card {
-    max-width: 490px;
-    margin: 34px auto;
+    max-width: 494px;
+    margin: 40px auto;
     border: 2px dashed #FF6B00;
-    border-radius: 14px;
+    border-radius: 20px;
     padding: 48px 28px;
     text-align: center;
     background: #ffffff;
@@ -879,67 +885,105 @@ body.tolls-standalone #page-tolls.active {
 }
 .ap-stage-wrap {
     display: grid;
-    grid-template-columns: 1fr 310px;
-    gap: 14px;
+    grid-template-columns: minmax(0, 1fr) 200px;
+    gap: 0;
     align-items: start;
 }
 .ap-canvas-col {
     display: flex;
     flex-direction: column;
-    background: #6b7280;
-    border-radius: 10px;
+    background: #1a1a1a;
+    border-radius: 0;
     overflow: hidden;
-    border: 1px solid #4b5563;
+    border: none;
 }
 .ap-canvas-banner {
-    background: #4b5563;
-    color: #f8fafc;
-    font-size: 11.5px;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-    padding: 8px 14px;
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    line-height: 1.5;
+    padding: 6px 14px;
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
 }
+.ap-zoom-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+}
+.ap-zoom-controls > span {
+    min-width: 42px;
+    text-align: center;
+}
+.ap-zoom-btn,
+.ap-zoom-fit {
+    min-width: 26px;
+    height: 24px;
+    padding: 2px 7px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+    font: inherit;
+    cursor: pointer;
+}
+.ap-zoom-btn:hover,
+.ap-zoom-fit:hover {
+    background: rgba(255, 255, 255, 0.2);
+}
+.ap-zoom-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
 .ap-canvas-stage {
-    background: #6b7280;
-    padding: 16px;
+    background: #1a1a1a;
+    padding: 0;
     display: flex;
-    justify-content: center;
+    justify-content: flex-start;
     align-items: flex-start;
     overflow: auto;
     max-height: 640px;
+    scrollbar-gutter: stable;
 }
 .ap-img-box {
     position: relative;
-    display: inline-block;
+    display: block;
+    flex: 0 0 auto;
+    width: 100%;
+    max-width: none;
+    margin: 0 auto;
     user-select: none;
     background: #fff;
-    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28);
+    box-shadow: none;
     cursor: crosshair;
 }
 .ap-img-box img {
     display: block;
-    max-width: 100%;
-    max-height: 580px;
+    width: 100%;
+    height: auto;
+    max-width: none;
     pointer-events: none;
 }
 .ap-crop-box {
     position: absolute;
-    border: 2px solid #f97316;
-    background: rgba(249, 115, 22, 0.12);
-    box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.35);
+    border: 2px solid #ff6b00;
+    background: rgba(255, 107, 0, 0.12);
+    box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.28);
     cursor: move;
     box-sizing: border-box;
 }
 .ap-crop-handle {
     position: absolute;
-    width: 11px;
-    height: 11px;
+    width: 10px;
+    height: 10px;
     background: #ffffff;
-    border: 2px solid #f97316;
+    border: 2px solid #ff6b00;
     border-radius: 2px;
     box-sizing: border-box;
 }
@@ -950,70 +994,68 @@ body.tolls-standalone #page-tolls.active {
 
 .ap-sidebar {
     background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    padding: 14px;
+    border: none;
+    border-radius: 0;
+    padding: 0;
     max-height: 640px;
     overflow-y: auto;
     box-sizing: border-box;
 }
 .ap-side-sec {
-    margin-bottom: 14px;
-    padding-bottom: 12px;
-    border-bottom: 1px solid #f1f5f9;
+    margin: 0;
+    padding: 10px;
+    border-bottom: 1px solid #e5e7eb;
 }
 .ap-side-sec:last-child {
-    margin-bottom: 0;
-    padding-bottom: 0;
     border-bottom: none;
 }
 .ap-side-h4 {
     margin: 0 0 8px;
-    font-size: 11.5px;
-    font-weight: 800;
-    color: #334155;
-    letter-spacing: 0.04em;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #666666;
+    letter-spacing: 0.02em;
     text-transform: uppercase;
 }
 .ap-xywh-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 6px;
+    gap: 4px;
 }
 .ap-xywh-cell {
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
+    background: #f0f0ee;
+    border: 1px solid #e0e0e0;
     border-radius: 6px;
-    padding: 6px 8px;
-    font-size: 12px;
-    font-weight: 700;
-    color: #0f172a;
+    padding: 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #666666;
     display: flex;
     justify-content: space-between;
 }
-.ap-xywh-cell span:first-child { color: #64748b; }
+.ap-xywh-cell span:first-child { color: #666666; }
 .ap-preset-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 6px;
+    gap: 4px;
 }
 .ap-preset-btn {
-    border: 1px solid #cbd5e1;
-    background: #f8fafc;
-    color: #1e293b;
+    border: 1px solid #e0e0e0;
+    background: #f0f4ff;
+    color: #1a237e;
     border-radius: 7px;
-    padding: 7px 8px;
-    font-size: 12px;
-    font-weight: 700;
+    padding: 6px 3px;
+    font-size: 10.5px;
+    font-weight: 600;
     cursor: pointer;
     text-align: center;
 }
-.ap-preset-btn:hover { background: #fff7ed; border-color: #f97316; color: #c2410c; }
-.ap-preset-btn.active { background: #fff7ed; border-color: #f97316; color: #ea580c; }
+.ap-preset-btn:hover { background: #fff3e8; border-color: #ff6b00; color: #ff6b00; }
+.ap-preset-btn.active { background: #fff3e8; border-color: #ff6b00; color: #ff6b00; }
 .ap-act-stack {
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 5px;
 }
 .ap-act-row {
     display: grid;
@@ -1021,28 +1063,45 @@ body.tolls-standalone #page-tolls.active {
     gap: 7px;
 }
 .ap-btn-orange {
-    background: #f97316;
+    background: #ff6b00;
     color: #ffffff;
     border: none;
     border-radius: 8px;
-    padding: 9px 12px;
-    font-size: 13px;
-    font-weight: 800;
+    padding: 8px 6px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 18px;
     cursor: pointer;
     width: 100%;
 }
-.ap-btn-orange:hover { background: #ea580c; }
+.ap-btn-orange:hover { background: #e65f00; }
 .ap-btn-outline {
     background: #ffffff;
     color: #334155;
     border: 1px solid #cbd5e1;
     border-radius: 8px;
-    padding: 7px 10px;
-    font-size: 12.5px;
+    padding: 8px 6px;
+    font-size: 11px;
     font-weight: 700;
     cursor: pointer;
 }
+.ap-act-stack > .ap-btn-outline {
+    width: 100%;
+    background: #f0f0ee;
+    color: #666666;
+    border-color: #e0e0e0;
+}
 .ap-btn-outline:hover { background: #f8fafc; }
+.ap-btn-newfile {
+    width: 100%;
+    background: transparent;
+    color: #666666;
+    border: 1px dashed #e0e0e0;
+    border-radius: 7px;
+    padding: 7px;
+    font-size: 11px;
+    cursor: pointer;
+}
 .ap-preview-box {
     background: #f8fafc;
     border: 1px solid #e2e8f0;
@@ -1090,9 +1149,9 @@ body.tolls-standalone #page-tolls.active {
     cursor: pointer;
 }
 .ap-opt-btn.active {
-    border: 1.5px solid #f97316;
-    background: #fff7ed;
-    color: #ea580c;
+    border: 1.5px solid #ff6b00;
+    background: #fff3e8;
+    color: #ff6b00;
 }
 .ap-btn-green {
     background: #16a34a;
@@ -1103,6 +1162,7 @@ body.tolls-standalone #page-tolls.active {
     font-size: 12.5px;
     font-weight: 800;
     cursor: pointer;
+    width: 100%;
 }
 .ap-btn-green:hover { background: #15803d; }
 .ap-btn-navy {
@@ -1114,14 +1174,16 @@ body.tolls-standalone #page-tolls.active {
     font-size: 12.5px;
     font-weight: 800;
     cursor: pointer;
+    width: 100%;
 }
 .ap-btn-navy:hover { background: #1e293b; }
 .ap-tip-footer {
     font-size: 11px;
-    color: #64748b;
+    color: #8b5e3c;
     line-height: 1.45;
-    background: #f8fafc;
-    border-radius: 6px;
+    background: #fffaf0;
+    border: 1px solid #facc15;
+    border-radius: 7px;
     padding: 8px 10px;
 }
 @media (max-width: 900px) {
@@ -1134,6 +1196,9 @@ body.tolls-standalone #page-tolls.active {
     font-size: 13.5px;
     font-weight: 700;
     color: #ea580c;
+}
+.ap-loading-msg:empty {
+    display: none;
 }
 
 /* PDF Password Modal Popup */
@@ -1221,6 +1286,120 @@ body.tolls-standalone #page-tolls.active {
     justify-content: flex-end;
     gap: 8px;
 }
+.ap-pwd-backdrop {
+    background: rgba(0, 0, 0, 0.58);
+}
+.ap-pwd-card {
+    width: 100%;
+    max-width: 440px;
+    box-sizing: border-box;
+    padding: 48px 36px 40px;
+    border-radius: 20px;
+    background: #ffffff;
+    color: #333333;
+    text-align: center;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3);
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+.ap-pwd-icon {
+    margin-bottom: 28px;
+    font-size: 50px;
+    line-height: 1;
+}
+.ap-pwd-title {
+    margin: 0 0 8px;
+    color: #1a237e;
+    font-size: 23px;
+    font-weight: 800;
+}
+.ap-pwd-sub {
+    margin: 0 0 22px;
+    color: #707070;
+    font-size: 14px;
+    line-height: 1.55;
+}
+.ap-pwd-hint {
+    margin-bottom: 20px;
+    padding: 12px 15px;
+    border: 1px solid #ffc94a;
+    border-radius: 12px;
+    background: #fff8e6;
+    color: #856448;
+    font-size: 13px;
+    line-height: 1.6;
+    text-align: left;
+}
+.ap-pwd-error {
+    margin: -8px 0 12px;
+    color: #b91c1c;
+    font-size: 13px;
+    font-weight: 700;
+    text-align: left;
+}
+.ap-pwd-card > input {
+    display: block;
+    width: 100%;
+    height: 64px;
+    box-sizing: border-box;
+    margin: 0 0 18px;
+    padding: 12px 16px;
+    border: 2px solid #e0e0e0;
+    border-radius: 14px;
+    outline: none;
+    background: #ffffff;
+    color: #333333;
+    font: 500 21px "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+    letter-spacing: 0.08em;
+    text-align: center;
+}
+.ap-pwd-card > input:focus {
+    border-color: #ff6b00;
+}
+.ap-pwd-actions {
+    display: grid;
+    grid-template-columns: 0.8fr 1.1fr;
+    gap: 12px;
+}
+.ap-pwd-actions button {
+    min-height: 60px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    font: 600 16px "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+    cursor: pointer;
+}
+.ap-pwd-cancel {
+    border: 2px solid #e0e0e0;
+    background: #f3f3f1;
+    color: #777777;
+}
+.ap-pwd-submit {
+    border: 0;
+    background: #ff781c;
+    color: #ffffff;
+    box-shadow: 0 5px 14px rgba(255, 107, 0, 0.24);
+}
+.ap-pwd-cancel:hover {
+    background: #eaeae7;
+}
+.ap-pwd-submit:hover {
+    background: #ed6b0c;
+}
+@media (max-width: 480px) {
+    .ap-pwd-card {
+        padding: 32px 22px 24px;
+    }
+
+    .ap-pwd-actions {
+        grid-template-columns: 1fr 1.15fr;
+        gap: 8px;
+    }
+
+    .ap-pwd-actions button {
+        min-height: 54px;
+        padding: 8px;
+        font-size: 14px;
+    }
+}
 
 /* WhatsApp Print Dark Combiner */
 .wp-dark-wrap {
@@ -1254,14 +1433,279 @@ body.tolls-standalone #page-tolls.active {
     border-radius: 12px;
     padding: 16px;
 }
+.wp-side-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #7fc0ff;
+    font-size: 13.5px;
+}
+.wp-clear-side {
+    margin-left: auto;
+    width: 25px;
+    height: 25px;
+    border: 1px solid #374151;
+    border-radius: 7px;
+    background: #202630;
+    color: #fca5a5;
+    cursor: pointer;
+}
 .wp-drop {
     border: 1.5px dashed #475569;
     border-radius: 10px;
-    padding: 28px 14px;
+    min-height: 104px;
+    padding: 18px 14px;
     text-align: center;
     cursor: pointer;
     margin-top: 10px;
     background: rgba(15, 23, 42, 0.55);
+    color: #cbd5e1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+}
+.wp-drop.dragover {
+    border-color: #60a5fa;
+    background: rgba(30, 64, 175, 0.2);
+}
+.wp-drop-icon {
+    font-size: 28px;
+}
+.wp-preview-stage {
+    min-height: 180px;
+    margin-top: 10px;
+    padding: 8px;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.48);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+.wp-image-frame {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+    line-height: 0;
+    touch-action: none;
+}
+.wp-image-frame.crop-mode {
+    cursor: crosshair;
+}
+.wp-preview-image {
+    display: block;
+    max-width: 100%;
+    max-height: 300px;
+    border-radius: 7px;
+    transform-origin: center;
+}
+.wp-crop-selection {
+    position: absolute;
+    z-index: 1;
+    border: 2px dashed #fb923c;
+    background: rgba(251, 146, 60, 0.12);
+    box-sizing: border-box;
+    pointer-events: none;
+}
+.wp-edit-section {
+    margin-top: 12px;
+}
+.wp-section-title {
+    margin: 8px 0 6px;
+    color: #ffbf3f;
+    font-size: 13px;
+    font-weight: 800;
+}
+.wp-color-title {
+    margin-top: 14px;
+}
+.wp-range-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 8px 0 2px;
+    color: #9fb0c5;
+    font-size: 13px;
+}
+.wp-range {
+    display: block;
+    width: 100%;
+    margin: 4px 0 9px;
+    accent-color: #fb7b61;
+}
+.wp-action-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-top: 10px;
+}
+.wp-btn {
+    min-height: 32px;
+    padding: 5px 10px;
+    border: 1px solid #343b46;
+    border-radius: 8px;
+    background: #171c24;
+    color: #e2e8f0;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.wp-btn:hover:not(:disabled) {
+    border-color: #657187;
+    background: #222a36;
+}
+.wp-btn:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+}
+.wp-btn-apply {
+    border-color: #f3bb35;
+    background: #eab735;
+    color: #18202b;
+}
+.wp-btn-apply:hover:not(:disabled) {
+    background: #facc45;
+}
+.wp-crop-hint {
+    min-height: 15px;
+    margin-top: 5px;
+    color: #fbbf24;
+    font-size: 11px;
+}
+.wp-combine-box {
+    margin-top: 18px;
+    padding: 18px 16px;
+    border: 1px solid #303945;
+    border-radius: 12px;
+    background: #161b22;
+}
+.wp-combine-title {
+    margin-bottom: 12px;
+    color: #4ade80;
+    font-size: 16px;
+    font-weight: 800;
+}
+.wp-combine-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    color: #9fb0c5;
+    font-size: 13px;
+}
+#page-tolls .tolls-workspace .wp-combine-controls select,
+#page-tolls .tolls-workspace .wp-custom-kb {
+    width: auto !important;
+    min-height: 34px;
+    padding: 5px 10px;
+    border: 1px solid #343b46 !important;
+    border-radius: 8px;
+    background: #1b2028 !important;
+    color: #e2e8f0 !important;
+}
+.wp-gap-range {
+    width: 90px;
+    margin: 0;
+}
+.wp-btn-combine {
+    min-height: 44px;
+    padding: 8px 18px;
+    border: 0;
+    background: #fa7b61;
+    color: #fff;
+    font-size: 15px;
+}
+.wp-btn-combine:hover:not(:disabled) {
+    background: #ff8a70;
+}
+.wp-stale-message {
+    margin-top: 12px;
+    color: #fbbf24;
+    font-size: 13px;
+}
+.wp-combined-result {
+    margin-top: 16px;
+}
+.wp-combined-message {
+    margin: 0 0 10px;
+    color: #4ade80;
+    text-align: center;
+}
+.wp-output-preview {
+    padding: 8px;
+    border: 1px solid #303945;
+    border-radius: 10px;
+    background: #0e1117;
+    text-align: center;
+}
+.wp-output-preview img {
+    display: block;
+    max-width: 100%;
+    max-height: 360px;
+    margin: 0 auto;
+    object-fit: contain;
+}
+.wp-size-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 12px;
+    padding: 12px 14px;
+    border: 1px solid #303945;
+    border-radius: 10px;
+    color: #9fb0c5;
+    font-size: 13px;
+}
+.wp-size-row label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: #e2e8f0;
+    cursor: pointer;
+}
+.wp-size-row input[type="radio"] {
+    accent-color: #fb7b61;
+}
+.wp-original-size {
+    color: #4ade80;
+}
+#page-tolls .tolls-workspace .wp-custom-kb {
+    width: 95px !important;
+}
+.wp-size-note {
+    flex-basis: 100%;
+    color: #94a3b8;
+    font-size: 11px;
+}
+.wp-download-row {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 14px;
+}
+.wp-download-row .wp-btn {
+    min-width: 104px;
+    min-height: 42px;
+    font-size: 14px;
+}
+.wp-btn-jpg,
+.wp-btn-png {
+    background: #70b8f5;
+    color: #101923;
+}
+.wp-btn-pdf {
+    background: #4ed15f;
+    color: #102015;
+}
+.wp-btn-print {
+    background: #9750e9;
+    color: #fff;
 }
 
 /* Password Finder Cards (Aadhaar & PAN) */

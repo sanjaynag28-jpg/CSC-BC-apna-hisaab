@@ -124,6 +124,7 @@ const ALLOWED_ORIGIN_RE = new RegExp('^(' + [
     'chrome-extension://[a-z]+',
     'moz-extension://[a-z0-9-]+',
     'https?://([a-z0-9-]+\\.)*csc\\.gov\\.in(:\\d+)?',
+    'https?://([a-z0-9-]+\\.)*csccloud\\.in(:\\d+)?',
     'https?://([a-z0-9-]+\\.)*digipaylite\\.in(:\\d+)?',
     'https?://([a-z0-9-]+\\.)*sbi\\.co\\.in(:\\d+)?',
     'https?://([a-z0-9-]+\\.)*spicemoney\\.(in|com)(:\\d+)?',
@@ -1069,11 +1070,18 @@ async function mountDeferredRoutesAndFinalize() {
         res.json(result);
     });
 
-    // Local-host helper: slip image -> Windows clipboard, open WhatsApp Desktop chat,
-    // paste (Ctrl+V) and auto-send (Enter). Real status return karta hai taaki UI sach bata sake.
+    // Local-host helper: slip image -> Windows clipboard and WhatsApp Desktop preview.
+    // User verifies the recipient and presses WhatsApp's Send button manually.
     app.post('/api/system/whatsapp-desktop-paste', async (req, res) => {
         if (process.platform !== 'win32') {
             return res.status(403).json({ success: false, error: 'Local Windows host only' });
+        }
+
+        const body = req.body || {};
+        const imageDataUrl = String(body.imageDataUrl || '');
+        const recipientPhone = String(body.phone || '').replace(/\D/g, '').slice(-10);
+        if (imageDataUrl && !/^[6-9]\d{9}$/.test(recipientPhone)) {
+            return res.status(400).json({ success: false, error: 'Valid customer phone required for slip share' });
         }
 
         // Loopback ya isi PC ka LAN IP (jab app http://192.168.x.x:4000 se khula ho) - dono allowed.
@@ -1097,12 +1105,10 @@ async function mountDeferredRoutesAndFinalize() {
         let result;
         try {
             const { shareViaWhatsAppDesktop } = require('./utils/whatsappDesktop');
-            const body = req.body || {};
             result = await shareViaWhatsAppDesktop({
                 phone: body.phone,
-                text: body.text,
-                imageDataUrl: body.imageDataUrl,
-                send: body.send !== false
+                text: imageDataUrl ? '' : body.text,
+                imageDataUrl
             });
         } catch (err) {
             result = { success: false, error: err.message };

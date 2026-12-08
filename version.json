@@ -1,8 +1,8 @@
 {
-  "version": "1.0.144",
+  "version": "1.0.145",
   "critical": false,
   "releasedAt": "2026-12-08",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "WhatsApp Desktop share: focus-lock fix, message-box click, stale-preview guard"
+  "notes": "CSP CRM Search CORS/fallback, offline-capable CSP extension, and WhatsApp Web saved-contact/attach fix"
 }

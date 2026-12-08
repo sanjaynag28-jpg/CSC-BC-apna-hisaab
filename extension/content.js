@@ -2543,6 +2543,7 @@
     // ========================================================================
     if (location.hostname === 'web.whatsapp.com' && window.top === window) {
         let waAttaching = false;
+        let waTrustedNavPhone = '';
 
         function dataUrlToJpegFile(dataUrl, fileName) {
             const parts = String(dataUrl || '').split(',');
@@ -2558,6 +2559,7 @@
 
         const COMPOSE_SELECTORS = [
             '#main footer div[contenteditable="true"][data-tab]',
+            '#main footer div[contenteditable="true"][role="textbox"]',
             '#main footer div[contenteditable="true"]',
             '[data-testid="conversation-compose-box-input"]',
             '#main [contenteditable="true"][data-lexical-editor="true"]'
@@ -2567,7 +2569,9 @@
             '[data-testid="media-editor-send-button"]',
             '[data-testid="media-caption-input-container"]',
             '[data-testid="media-editor"]',
-            '[data-testid="media-viewer"]'
+            '[data-testid="media-viewer"]',
+            '[aria-label="Add a caption"]',
+            '[aria-placeholder="Add a caption"]'
         ];
 
         async function waitFor(fn, timeoutMs = 5000, stepMs = 200) {
@@ -2592,12 +2596,20 @@
 
         function mediaPreviewOpen() {
             if (PREVIEW_SELECTORS.some(sel => document.querySelector(sel))) return true;
-            return Boolean(document.querySelector('#main footer img[src^="blob:"]'));
+            const sendOutsideFooter = Array.from(document.querySelectorAll('div[aria-label="Send"][role="button"], button[aria-label="Send"]'))
+                .some(el => el.offsetParent !== null && !el.closest('#main footer'));
+            if (sendOutsideFooter) return true;
+            return Boolean(document.querySelector('#main footer img[src^="blob:"], [data-animate-media-viewer="true"] img[src^="blob:"]'));
         }
 
         function getImageInput() {
-            const inputs = Array.from(document.querySelectorAll('#main input[type="file"]'));
-            return inputs.find(i => /image/.test(i.accept || '')) || inputs[0] || document.querySelector('input[type="file"][accept*="image"]');
+            const allInputs = Array.from(document.querySelectorAll('input[type="file"]'));
+            const mainInputs = Array.from(document.querySelectorAll('#main input[type="file"]'));
+            return allInputs.find(i => /image/i.test(i.accept || '') && /video/i.test(i.accept || ''))
+                || mainInputs.find(i => /image/i.test(i.accept || ''))
+                || mainInputs[0]
+                || allInputs.find(i => /image/i.test(i.accept || ''))
+                || null;
         }
 
         function setInputFiles(input, dt) {
@@ -2611,7 +2623,8 @@
             }
         }
 
-        async function tryPasteAttach(box, dt) {
+        async function tryPasteAttach(box, dt, phone) {
+            if (!currentChatMatches(phone)) return null;
             try {
                 box.focus();
                 box.dispatchEvent(new ClipboardEvent('paste', {
@@ -2623,15 +2636,16 @@
             return waitFor(mediaPreviewOpen, 2800, 200);
         }
 
-        async function tryInputAttach(box, dt) {
+        async function tryInputAttach(box, dt, phone) {
             try {
-                const plusBtn = document.querySelector('[data-testid="attach-menu-plus"], [aria-label="Attach"], [aria-label="Attach"], span[data-icon="plus"]');
+                const plusBtn = document.querySelector('[data-testid="attach-menu-plus"], [aria-label="Attach"], button[title="Attach"], span[data-icon="plus"], span[data-icon="plus-rounded"]');
                 const clickable = plusBtn && plusBtn.closest('button, [role="button"]');
                 if (clickable) {
                     clickable.click();
                     await waSleep(450);
                 }
             } catch (_) { }
+            if (!currentChatMatches(phone)) return null;
             const input = getImageInput();
             if (input && setInputFiles(input, dt)) {
                 const opened = await waitFor(mediaPreviewOpen, 3000, 200);
@@ -2640,7 +2654,8 @@
             return null;
         }
 
-        async function tryDropAttach(box, dt) {
+        async function tryDropAttach(box, dt, phone) {
+            if (!currentChatMatches(phone)) return null;
             try {
                 const mainEl = document.querySelector('#main') || box;
                 for (const type of ['dragenter', 'dragover', 'drop']) {
@@ -2659,19 +2674,30 @@
             const composeTimeout = (options && options.composeTimeout) || 12000;
             waAttaching = true;
             try {
+                const expectedPhone = String(payload.phone || '').replace(/\D/g, '').slice(-10);
+                if (payload.imageDataUrl && !/^[6-9]\d{9}$/.test(expectedPhone)) {
+                    return { ok: false, error: 'recipient-number-required' };
+                }
                 const box = await waitFor(findCompose, composeTimeout, 400);
                 if (!box) return { ok: false, error: 'compose-not-found' };
+                if (payload.imageDataUrl && !currentChatMatches(expectedPhone)) {
+                    return { ok: false, error: 'recipient-mismatch' };
+                }
                 await waSleep(350);
 
                 if (payload.imageDataUrl) {
+                    if (!currentChatMatches(expectedPhone)) return { ok: false, error: 'recipient-mismatch' };
                     const file = dataUrlToJpegFile(payload.imageDataUrl, payload.fileName || 'customer-slip.jpg');
                     const dt = new DataTransfer();
                     dt.items.add(file);
 
                     const attempts = [tryPasteAttach, tryInputAttach, tryDropAttach];
                     for (const attempt of attempts) {
-                        const opened = await attempt(box, dt);
-                        if (opened) return { ok: true, preview: true };
+                        const opened = await attempt(box, dt, expectedPhone);
+                        if (opened) {
+                            if (!currentChatMatches(expectedPhone)) return { ok: false, error: 'recipient-mismatch' };
+                            return { ok: true, preview: true };
+                        }
                     }
                     return { ok: false, error: 'preview-not-open' };
                 }
@@ -2705,18 +2731,64 @@
             return (el && el.textContent ? el.textContent : '').replace(/\D/g, '');
         }
 
+        function showWaShareStatus(message, isError = false) {
+            const id = 'cm-wa-share-status';
+            const previous = document.getElementById(id);
+            if (previous) previous.remove();
+
+            const status = document.createElement('div');
+            status.id = id;
+            status.setAttribute('role', 'status');
+            status.textContent = message;
+            status.style.cssText = `position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:2147483647;max-width:min(560px,calc(100vw - 32px));padding:12px 16px;border-radius:10px;background:${isError ? '#991b1b' : '#166534'};color:#fff;font:600 14px/1.45 Arial,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.24);`;
+            (document.body || document.documentElement).appendChild(status);
+            setTimeout(() => status.remove(), 8000);
+        }
+
+        function hasInvalidWhatsAppNumberPopup() {
+            const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [data-testid="popup-contents"]'));
+            return dialogs.some(d => /phone number shared via url is invalid|url is invalid/i.test(d.textContent || ''));
+        }
+
+        function currentChatMatches(phone) {
+            const clean10 = String(phone || '').replace(/\D/g, '').slice(-10);
+            const header = document.querySelector('#main header');
+            if (!/^[6-9]\d{9}$/.test(clean10) || !header) return false;
+            const details = [header.textContent, header.getAttribute('aria-label'), header.getAttribute('title')];
+            header.querySelectorAll('[aria-label], [title], [data-id]').forEach((el) => {
+                details.push(el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('data-id'));
+            });
+            const headerDigits = details.filter(Boolean).join(' ').replace(/\D/g, '');
+            if (headerDigits.includes(clean10)) return true;
+
+            // Saved contacts hide phone numbers from #main header, but message JIDs in #main still carry the phone
+            const jidMatch = Array.from(document.querySelectorAll('#main [data-id*="@c.us"], #main [data-id*="@s.whatsapp.net"]'))
+                .some(el => String(el.getAttribute('data-id') || '').replace(/\D/g, '').includes(clean10));
+            if (jidMatch) return true;
+
+            // If header explicitly shows a DIFFERENT 10-digit Indian mobile number, never match
+            if (/[6-9]\d{9}/.test(headerDigits)) return false;
+
+            // After direct send?phone=... navigation, once compose box is ready and no invalid-number popup appeared,
+            // WhatsApp opened that exact recipient's chat even when saved contact name hides the number in header.
+            if (waTrustedNavPhone === clean10 && findCompose() && !hasInvalidWhatsAppNumberPopup()) {
+                return true;
+            }
+            return false;
+        }
+
         async function switchChatWithoutReload(phone) {
             const clean10 = String(phone || '').replace(/\D/g, '').slice(-10);
-            if (!clean10) return { ok: true, alreadyOpen: false, reason: 'no-phone' };
+            if (!/^[6-9]\d{9}$/.test(clean10)) return { ok: false, reason: 'invalid-phone' };
 
             // Already open? (0 reload)
-            const headerNow = document.querySelector('#main header');
-            if (headerNow && digitsOf(headerNow).includes(clean10)) {
+            if (currentChatMatches(clean10)) {
                 return { ok: true, alreadyOpen: true };
             }
 
             // Sidebar search - fast SPA switch for existing / recent chats
-            const searchBox = document.querySelector('#side div[contenteditable="true"][data-tab="3"], [data-testid="chat-list-search"] [contenteditable="true"], #side div[role="textbox"][contenteditable="true"]');
+            const searchBox = Array.from(document.querySelectorAll('#side div[contenteditable="true"][data-tab="3"], [data-testid="chat-list-search"] [contenteditable="true"], #side div[role="textbox"][contenteditable="true"]'))
+                .find(el => el.offsetParent !== null && !el.closest('#main') && !el.closest('footer'));
             if (searchBox) {
                 await setReactEditableText(searchBox, clean10);
                 await waSleep(700);
@@ -2730,15 +2802,13 @@
                     });
 
                 const exactRow = rows.find(r => digitsOf(r).includes(clean10));
-                const chosen = exactRow || (rows.length === 1 ? rows[0] : null);
 
-                if (chosen) {
-                    chosen.click();
+                if (exactRow) {
+                    exactRow.click();
                     await waSleep(550);
 
                     // Safety: sirf tabhi attach karo jab header me wahi number ho
-                    const header = document.querySelector('#main header');
-                    const correct = Boolean(header && digitsOf(header).includes(clean10));
+                    const correct = currentChatMatches(clean10);
                     await setReactEditableText(searchBox, '');
                     await waSleep(150);
                     if (correct) return { ok: true, alreadyOpen: false };
@@ -2754,16 +2824,19 @@
             if (newChatBtn) {
                 newChatBtn.click();
                 await waSleep(450);
-                const drawerBox = document.querySelector('div[contenteditable="true"][data-tab="3"], div[role="textbox"][contenteditable="true"]');
+                const drawer = Array.from(document.querySelectorAll('[data-testid="drawer-left"], [data-testid="new-chat-modal"], [role="dialog"]'))
+                    .find(el => el.offsetParent !== null) || document.querySelector('#side');
+                const drawerBox = drawer && Array.from(drawer.querySelectorAll('div[contenteditable="true"][data-tab="3"], [role="textbox"][contenteditable="true"]'))
+                    .find(el => el.offsetParent !== null && !el.closest('#main') && !el.closest('footer'));
                 if (drawerBox) {
                     await setReactEditableText(drawerBox, clean10);
                     await waSleep(900);
-                    const contactItem = document.querySelector('[data-testid="contact-list-key"] [data-testid="cell-frame-container"], [data-testid="drawer-left"] [data-testid="cell-frame-container"]');
+                    const contactItem = Array.from(drawer.querySelectorAll('[data-testid="contact-list-key"], [data-testid="cell-frame-container"]'))
+                        .find(el => digitsOf(el).includes(clean10));
                     if (contactItem) {
                         contactItem.click();
                         await waSleep(450);
-                        const header = document.querySelector('#main header');
-                        if (header && digitsOf(header).includes(clean10)) return { ok: true, alreadyOpen: false };
+                        if (currentChatMatches(clean10)) return { ok: true, alreadyOpen: false };
                         return { ok: false, wrongChat: true };
                     }
                 }
@@ -2793,6 +2866,9 @@
             if (request.action === 'WHATSAPP_OPEN_AND_ATTACH') {
                 (async () => {
                     const p = request.payload || {};
+                    if (p.imageDataUrl && !/^[6-9]\d{9}$/.test(String(p.phone || '').replace(/\D/g, '').slice(-10))) {
+                        return sendResponse({ ok: false, error: 'recipient-number-required' });
+                    }
                     if (p.phone) {
                         const switched = await switchChatWithoutReload(p.phone);
                         if (!switched.ok) {
@@ -2816,9 +2892,27 @@
                 }
                 chrome.storage.local.remove(['cm_pending_wa_share']);
                 (async () => {
-                    await waitFor(findCompose, 25000, 500);
-                    if (pending.phone) await switchChatWithoutReload(pending.phone);
-                    await attachJpegToWhatsApp(pending, { composeTimeout: 25000 });
+                    const expectedPhone = String(pending.phone || '').replace(/\D/g, '').slice(-10);
+                    if (!/^[6-9]\d{9}$/.test(expectedPhone)) return;
+                    waTrustedNavPhone = expectedPhone;
+                    const chatReady = await waitFor(() => currentChatMatches(expectedPhone), 25000, 500);
+                    if (hasInvalidWhatsAppNumberPopup()) {
+                        waTrustedNavPhone = '';
+                        showWaShareStatus(`Ye number (+91 ${expectedPhone}) WhatsApp par registered nahi hai.`, true);
+                        return;
+                    }
+                    if (!chatReady) {
+                        waTrustedNavPhone = '';
+                        showWaShareStatus(`WhatsApp me +91 ${expectedPhone} chat confirm nahi hui. Sahi chat manually kholkar dobara try karein; kuch send nahi hua.`, true);
+                        return;
+                    }
+                    const result = await attachJpegToWhatsApp(pending, { composeTimeout: 25000 });
+                    waTrustedNavPhone = '';
+                    if (result.ok && result.preview) {
+                        showWaShareStatus('Slip preview taiyaar hai. Chat header me number verify karke Send manually dabayein.');
+                    } else {
+                        showWaShareStatus('Slip preview attach nahi hui. Number verify karein; Send na dabayein aur share dobara try karein.', true);
+                    }
                 })();
             });
         } catch (_) { }

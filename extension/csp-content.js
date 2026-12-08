@@ -237,40 +237,83 @@
   window.addEventListener("unhandledrejection", onUnhandledRejection);
 
   const send = (type, data) => new Promise(resolve => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve({ ok: false, error: "timeout", timeout: true });
+    }, 4500);
+    const done = (val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(val);
+    };
     try {
       chrome.runtime.sendMessage({ type, data }, r => {
-        if (chrome.runtime.lastError) return resolve({ ok: false });
-        resolve(r || { ok: false });
+        if (chrome.runtime.lastError) {
+          const msg = String(chrome.runtime.lastError.message || "");
+          return done({ ok: false, error: msg, extInvalid: /invalidated/i.test(msg) });
+        }
+        done(r || { ok: false });
       });
-    } catch (_) {
-      resolve({ ok: false });
+    } catch (err) {
+      const msg = String(err?.message || err || "");
+      done({ ok: false, error: msg, extInvalid: /invalidated/i.test(msg) });
     }
   });
+  const SESSION_FALLBACK_KEY = "cspCustomerSessionFallback";
+  async function readSessionFallback() {
+    try {
+      const r = await chrome.storage.local.get(SESSION_FALLBACK_KEY);
+      if (r && r[SESSION_FALLBACK_KEY] && typeof r[SESSION_FALLBACK_KEY] === "object") {
+        return r[SESSION_FALLBACK_KEY];
+      }
+    } catch (_) { }
+    try {
+      const raw = sessionStorage.getItem("__csp_session_fallback");
+      if (raw) return JSON.parse(raw) || {};
+    } catch (_) { }
+    return {};
+  }
+  async function writeSessionFallback(obj) {
+    let saved = false;
+    try { await chrome.storage.local.set({ [SESSION_FALLBACK_KEY]: obj || {} }); saved = true; } catch (_) { }
+    try { sessionStorage.setItem("__csp_session_fallback", JSON.stringify(obj || {})); saved = true; } catch (_) { }
+    return saved;
+  }
+  async function clearSessionFallback() {
+    try { await chrome.storage.local.remove(SESSION_FALLBACK_KEY); } catch (_) { }
+    try { sessionStorage.removeItem("__csp_session_fallback"); } catch (_) { }
+  }
   async function getData() {
     const r = await send("CSP_SESSION_GET");
-    return r.data || {};
+    if (r?.ok && r.data) return r.data;
+    return await readSessionFallback();
   }
   async function saveData(patch) {
     const old = await getData();
     const next = { ...old, ...patch, savedAt: Date.now() };
+    const localSaved = await writeSessionFallback(next);
     const r = await send("CSP_SESSION_SAVE", next);
-    if (r.ok) {
+    if (r.ok || localSaved) {
       selectedBank = next.bank ?? "";
       bankCategory = next.bankCategory ?? "";
       lastSavedSignature = JSON.stringify([next.mobile || "", next.aadhaar || "", next.bank || "", next.bankCategory || ""]);
       renderMemory(next, true);
       showStatus("✓ डेटा अपने आप सेव हो गया।");
-      logEvent("INFO", "save:ok", {
+      logEvent("INFO", r.ok ? "save:ok" : "save:local_fallback", {
         mobile: maskPII(next.mobile),
         aadhaar: maskPII(next.aadhaar),
         bankCategory: next.bankCategory || "",
         bank: next.bank || ""
       });
+      return true;
     } else {
       showStatus("डेटा सेव नहीं हो पाया। दोबारा प्रयास करें।");
       logEvent("ERROR", "save:fail", { keys: Object.keys(patch || {}) });
     }
-    return r.ok;
+    return false;
   }
 
   function ownFieldText(el) {
@@ -1378,15 +1421,49 @@
     const statusBadge = document.getElementById("csp-crm-server-status");
     const closeBtn = document.getElementById("csp-crm-close-btn");
 
-    const setServerStatus = (isOnline, errText = "") => {
+    const CRM_CACHE_KEY = "cspCrmCustomersCache";
+    const cacheCrmRows = async (rows) => {
+      if (!Array.isArray(rows) || !rows.length) return;
+      try {
+        const stored = await chrome.storage.local.get(CRM_CACHE_KEY);
+        const existing = Array.isArray(stored?.[CRM_CACHE_KEY]) ? stored[CRM_CACHE_KEY] : [];
+        const map = new Map();
+        const keyOf = (c) => String(c?.id || c?.aadhaarNumber || c?.mobileNumber || c?.customerName || "").trim().toLowerCase();
+        for (const c of [...rows, ...existing]) {
+          const k = keyOf(c);
+          if (!k || map.has(k)) continue;
+          map.set(k, c);
+          if (map.size >= 250) break;
+        }
+        await chrome.storage.local.set({ [CRM_CACHE_KEY]: Array.from(map.values()) });
+      } catch (_) { }
+    };
+    const searchCrmCache = async (q) => {
+      try {
+        const stored = await chrome.storage.local.get(CRM_CACHE_KEY);
+        const list = Array.isArray(stored?.[CRM_CACHE_KEY]) ? stored[CRM_CACHE_KEY] : [];
+        const needle = String(q || "").trim().toLowerCase();
+        if (!needle) return list.slice(0, 15);
+        return list.filter(c => {
+          const hay = [c?.customerName, c?.mobileNumber, c?.aadhaarNumber, c?.bankName].map(v => String(v || "").toLowerCase()).join(" ");
+          return hay.includes(needle);
+        }).slice(0, 15);
+      } catch (_) {
+        return [];
+      }
+    };
+
+    const setServerStatus = (isOnline, errText = "", meta = {}) => {
       if (!statusBadge) return;
       statusBadge.classList.remove("online", "offline");
       if (isOnline) {
         statusBadge.classList.add("online");
-        statusBadge.textContent = "🟢 Server 4000 Connected";
+        statusBadge.textContent = meta.cached ? "🟡 Server 4000 Offline (Cached)" : "🟢 Server 4000 Connected";
       } else {
         statusBadge.classList.add("offline");
-        statusBadge.textContent = errText ? `🔴 Server 4000 Offline` : "🔴 Server 4000 Offline";
+        if (meta.needLogin) statusBadge.textContent = "🔐 CRM Login Required";
+        else if (meta.extInvalid) statusBadge.textContent = "🟡 Page Refresh Karein (Ext Updated)";
+        else statusBadge.textContent = "🔴 Server 4000 Offline";
       }
     };
 
@@ -1401,17 +1478,52 @@
     const runSearch = async (q) => {
       const seq = ++reqSeq;
       if (listEl) listEl.innerHTML = `<div class="csp-crm-empty">⏳ Search ho raha hai...</div>`;
-      const res = await send("CRM_SEARCH_CUSTOMER", { query: q || "" });
+      let res = await send("CRM_SEARCH_CUSTOMER", { query: q || "" });
+      if ((!res || !res.ok) && !res?.needLogin) {
+        // Direct localhost fallback if extension service worker was sleeping/invalidated
+        for (const base of ["http://127.0.0.1:4000", "http://localhost:4000"]) {
+          try {
+            const ctrl = new AbortController();
+            const t = setTimeout(() => ctrl.abort(), 1800);
+            const resp = await fetch(`${base}/api/customers/autofill-search?q=${encodeURIComponent(q || "")}&limit=15`, {
+              method: "GET",
+              credentials: "include",
+              cache: "no-store",
+              signal: ctrl.signal
+            });
+            clearTimeout(t);
+            const j = await resp.json().catch(() => null);
+            if (resp.ok && j && j.success) {
+              res = { ok: true, data: j.data || [] };
+              break;
+            }
+          } catch (_) { }
+        }
+      }
       if (seq !== reqSeq || !listEl) return;
 
+      let fromCache = false;
+      if ((!res || !res.ok) && !res?.needLogin && !res?.extInvalid) {
+        const cachedRows = await searchCrmCache(q);
+        if (cachedRows.length) {
+          res = { ok: true, data: cachedRows };
+          fromCache = true;
+        }
+      }
+
       if (!res || !res.ok) {
-        setServerStatus(false, res?.error || "");
-        const msg = res?.error || "Local CRM server se connect nahi ho saka";
-        listEl.innerHTML = `<div class="csp-crm-empty">⚠️ ${msg.replace(/</g, "&lt;")}<br><small>Check karein ki http://localhost:4000 chal raha hai aur aap logged-in hain.</small></div>`;
+        setServerStatus(false, res?.error || "", { needLogin: res?.needLogin, extInvalid: res?.extInvalid });
+        const msg = res?.extInvalid
+          ? "Extension abhi update/reload hua hai — is Digipay page ko ek baar Refresh (F5) karein."
+          : (res?.error || "Local CRM server se connect nahi ho saka");
+        listEl.innerHTML = `<div class="csp-crm-empty">⚠️ ${msg.replace(/</g, "&lt;")}<br><small>Server offline hone par bhi CSP Auto-fill, Remember aur Slip tools offline kaam karte rahenge.</small></div>`;
         return;
       }
 
-      setServerStatus(true);
+      if (!fromCache && Array.isArray(res.data) && res.data.length) {
+        cacheCrmRows(res.data);
+      }
+      setServerStatus(true, "", { cached: fromCache });
       const rows = Array.isArray(res.data) ? res.data : [];
       if (!rows.length) {
         listEl.innerHTML = `<div class="csp-crm-empty">Koi customer nahi mila. Name, Mobile ya Aadhaar ke digits check karein.</div>`;
@@ -2784,7 +2896,7 @@
       btn("🔍 CRM Search", openCrmSearchPopup, "subtle", "🔍", "Local CRM (localhost:4000) se customer search karein (Shortcut: Q)"),
       btn("याद रखें", rememberManually, "", "याद रखें", "वर्तमान फॉर्म का डेटा याद रखें"),
       btn("दूसरे फॉर्म में भरें", fillManually, "", "भरें", "याद किया गया डेटा इस फॉर्म में भरें"),
-      btn("ग्राहक डेटा साफ करें", async () => { clearTimeout(saveTimer); liveAadhaarDigits = ""; await send("CSP_SESSION_CLEAR"); selectedBank = ""; bankCategory = ""; lastSavedSignature = ""; renderMemory({}, false); logEvent("INFO", "session:cleared"); showStatus("ग्राहक डेटा साफ कर दिया गया।"); }, "danger", "साफ", "याद किया गया ग्राहक डेटा साफ करें")
+      btn("ग्राहक डेटा साफ करें", async () => { clearTimeout(saveTimer); liveAadhaarDigits = ""; await clearSessionFallback(); await send("CSP_SESSION_CLEAR"); selectedBank = ""; bankCategory = ""; lastSavedSignature = ""; renderMemory({}, false); logEvent("INFO", "session:cleared"); showStatus("ग्राहक डेटा साफ कर दिया गया।"); }, "danger", "साफ", "याद किया गया ग्राहक डेटा साफ करें")
     );
     panel.querySelector("#csp-helper-logs").append(
       btn("📋 लॉग कॉपी", copyLogs, "subtle", "📋", "लॉग कॉपी करें"),
@@ -2950,11 +3062,6 @@
   loadPrefs().then(async () => {
     const initialCsc = detectPageCscId();
     if (initialCsc) lastDetectedCscId = initialCsc;
-    const licRes = await send("CSP_LICENSE_GET", {cscId: initialCsc});
-    if (licRes?.status) {
-      licenseState = {...licenseState, ...licRes.status};
-      licenseAllowed = licenseState.allowed !== false;
-    }
     logEvent("INFO", "init", {
       path: location.pathname,
       hotReload: wasHotReloaded,
@@ -2988,5 +3095,13 @@
         showStatus("✋ Manual मोड चालू — डेटा हमेशा अपने आप याद होगा; भरने के लिए बटन दबाएँ।");
       }
     }
+    // Sync license asynchronously in background so offline server never delays CSP startup
+    send("CSP_LICENSE_GET", {cscId: initialCsc}).then((licRes) => {
+      if (licRes?.status) {
+        licenseState = {...licenseState, ...licRes.status};
+        licenseAllowed = licenseState.allowed !== false;
+        applyLicenseState();
+      }
+    }).catch(() => {});
   });
 })();

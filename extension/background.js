@@ -9,7 +9,7 @@
 // kar deta hai (page refresh ki bhi zarurat nahi).
 // ============================================================================
 
-const API_SERVERS = ['http://localhost:4000', 'http://127.0.0.1:4000', 'http://localhost:3000', 'http://127.0.0.1:3000'];
+const API_SERVERS = ['http://127.0.0.1:4000', 'http://localhost:4000', 'http://127.0.0.1:3000', 'http://localhost:3000'];
 
 async function getConfiguredHosts() {
     const hosts = [];
@@ -78,10 +78,14 @@ async function checkForExtensionUpdates() {
         const hosts = await getConfiguredHosts();
         for (const host of hosts) {
             try {
+                const ctrl = new AbortController();
+                const t = setTimeout(() => ctrl.abort(), 1500);
                 const res = await fetch(`${host}/api/extension/version`, {
                     cache: 'no-store',
-                    headers: { 'Cache-Control': 'no-cache' }
+                    headers: { 'Cache-Control': 'no-cache' },
+                    signal: ctrl.signal
                 });
+                clearTimeout(t);
                 if (!res.ok) continue;
 
                 const data = await res.json();
@@ -344,9 +348,12 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         (async () => {
             const payload = request.payload || {};
             const phone = String(payload.phone || '').replace(/\D/g, '');
-            const text = String(payload.text || '');
             const imageDataUrl = String(payload.imageDataUrl || '');
+            const text = imageDataUrl ? '' : String(payload.text || '');
             const fileName = String(payload.fileName || 'customer-slip.jpg');
+            if (imageDataUrl && !/^[6-9]\d{9}$/.test(phone.slice(-10))) {
+                return sendResponse({ ok: false, error: 'Valid customer phone required for slip share' });
+            }
 
             const waTabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' });
             let targetTab = null;
@@ -370,7 +377,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                 try { await chrome.windows.update(targetTab.windowId, { focused: true }); } catch (_) { }
                 try { await chrome.tabs.update(targetTab.id, { active: true }); } catch (_) { }
 
-                // Fast zero-reload SPA chat switch + JPEG attach inside existing WhatsApp Web tab
+                if (imageDataUrl) {
+                    await chrome.storage.local.set({
+                        cm_pending_wa_share: { phone, imageDataUrl, fileName, ts: Date.now() }
+                    });
+                    await chrome.tabs.update(targetTab.id, { url: buildUrl() });
+                    return sendResponse({ ok: true, mode: 'reload', attached: false, reusedTabId: targetTab.id });
+                }
+
+                // Text-only shares still use the fast zero-reload SPA chat switch.
                 try {
                     const fastRes = await chrome.tabs.sendMessage(targetTab.id, {
                         action: 'WHATSAPP_OPEN_AND_ATTACH',
@@ -1002,7 +1017,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             let syncedStatus = null;
             for (const base of bases) {
                 try {
-                    const resp = await fetch(`${base}/api/license/status`, { method: 'GET', headers, cache: 'no-store' });
+                    const ctrl = new AbortController();
+                    const t = setTimeout(() => ctrl.abort(), 1200);
+                    const resp = await fetch(`${base}/api/license/status`, {
+                        method: 'GET',
+                        headers,
+                        cache: 'no-store',
+                        signal: ctrl.signal
+                    });
+                    clearTimeout(t);
                     if (!resp.ok) continue;
                     const json = await resp.json();
                     if (json && json.success && json.license) {
@@ -1053,18 +1076,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const cfg = await chrome.storage.local.get(['cm_server_url', 'cm_api_token']);
             const bases = [];
             if (cfg?.cm_server_url) bases.push(String(cfg.cm_server_url).replace(/\/+$/, ''));
-            for (const h of API_SERVERS) {
+            for (const h of ['http://127.0.0.1:4000', 'http://localhost:4000', 'http://127.0.0.1:3000', 'http://localhost:3000']) {
                 if (!bases.includes(h)) bases.push(h);
             }
-            const headers = { Accept: 'application/json' };
-            if (cfg?.cm_api_token) headers['X-Api-Token'] = cfg.cm_api_token;
 
             let lastErr = 'Local CRM server (http://localhost:4000) se connect nahi ho saka';
             for (const base of bases) {
+                const headers = { Accept: 'application/json' };
+                if (cfg?.cm_api_token) headers['X-Api-Token'] = cfg.cm_api_token;
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 3500);
                 try {
                     const url = `${base}/api/customers/autofill-search?q=${encodeURIComponent(q)}&limit=15`;
-                    const resp = await fetch(url, { method: 'GET', headers, cache: 'no-store' });
+                    let resp = await fetch(url, { method: 'GET', headers, credentials: 'include', cache: 'no-store', signal: ctrl.signal });
+                    if ((resp.status === 401 || resp.status === 403) && headers['X-Api-Token']) {
+                        delete headers['X-Api-Token'];
+                        resp = await fetch(url, { method: 'GET', headers, credentials: 'include', cache: 'no-store', signal: ctrl.signal });
+                    }
                     if (resp.status === 401 || resp.status === 403) {
+                        clearTimeout(timer);
                         return sendResponse({
                             ok: false,
                             needLogin: true,
@@ -1072,11 +1102,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         });
                     }
                     const json = await resp.json();
+                    clearTimeout(timer);
                     if (json && json.success) {
                         return sendResponse({ ok: true, data: json.data || [] });
                     }
                     lastErr = json?.error || `HTTP ${resp.status}`;
                 } catch (e) {
+                    clearTimeout(timer);
                     lastErr = String(e?.message || e);
                 }
             }

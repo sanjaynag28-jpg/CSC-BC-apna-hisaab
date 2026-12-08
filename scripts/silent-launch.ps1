@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$ProjectDir = '',
     [ValidateSet('boot', 'logon', 'open', 'supervisor', 'repair')][string]$Mode = 'logon'
 )
