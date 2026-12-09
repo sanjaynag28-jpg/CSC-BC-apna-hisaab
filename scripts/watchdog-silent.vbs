@@ -75,5 +75,7 @@ Function IsServerHealthy(p)
     On Error GoTo 0
     If statusCode = 200 And InStr(1, body, """dbReady"":true", 1) > 0 Then
         IsServerHealthy = True
+    ElseIf statusCode = 503 And InStr(1, body, """bootId""", 1) > 0 Then
+        IsServerHealthy = True
     End If
 End Function

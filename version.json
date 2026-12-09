@@ -1,8 +1,8 @@
 {
-  "version": "1.0.147",
+  "version": "1.0.148",
   "critical": false,
   "releasedAt": "2026-12-09",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Zero-flash watchdog VBS tracked for all PCs, hidden PS/CMD flags, PAC latest-first sort, runtime JWT_SECRET & weak sync PIN block"
+  "notes": "Stop 1-minute PowerShell watchdog flash when WSH is disabled and skip watchdog during 503 boot"
 }

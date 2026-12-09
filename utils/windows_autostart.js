@@ -381,16 +381,19 @@ function ensureWatchdogTask() {
         ? `"${watchdogVbs}"`
         : (hasSilentPs ? buildSilentLaunchArgs('supervisor') : `/d /s /c ""${supBat}""`);
 
+    const expectedTriggers = useVbsWatchdog ? 2 : 1;
+
     const ps = [
         "$ErrorActionPreference = 'Stop'",
         `$dir = '${ROOT_DIR.replace(/'/g, "''")}'`,
         `$wdExe = '${wdExe.replace(/'/g, "''")}'`,
         `$wdArg = '${wdArg.replace(/'/g, "''")}'`,
         `$wdTask = '${WATCHDOG_TASK_NAME}'`,
+        `$expectedTriggers = ${expectedTriggers}`,
         '$currName = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name',
         '$existing = Get-ScheduledTask -TaskName $wdTask -ErrorAction SilentlyContinue',
         '$needsWrite = $true',
-        'if ($existing -and $existing.Actions -and $existing.Actions.Count -gt 0 -and $existing.Triggers -and $existing.Triggers.Count -ge 2) {',
+        'if ($existing -and $existing.Actions -and $existing.Actions.Count -gt 0 -and $existing.Triggers -and $existing.Triggers.Count -eq $expectedTriggers) {',
         '  $a0 = $existing.Actions[0]',
         '  if ($a0.Execute -ieq $wdExe -and "$($a0.Arguments)" -eq $wdArg -and $existing.State -ne "Disabled") { $needsWrite = $false }',
         '}',
@@ -412,11 +415,13 @@ function ensureWatchdogTask() {
         '$tWake = $td.Triggers.Create(0)',
         '$tWake.Subscription = \'<QueryList><Query Id="0" Path="System"><Select Path="System">*[System[Provider[@Name="Microsoft-Windows-Power-Troubleshooter"] and EventID=1]] or *[System[Provider[@Name="Microsoft-Windows-Kernel-Power"] and (EventID=107 or EventID=507)]]</Select></Query></QueryList>\'',
         '$tWake.Enabled = $true',
-        '$tMin = $td.Triggers.Create(1)',
-        '$tMin.StartBoundary = (Get-Date).AddSeconds(20).ToString("s")',
-        '$tMin.Repetition.Interval = "PT1M"',
-        '$tMin.Repetition.StopAtDurationEnd = $false',
-        '$tMin.Enabled = $true',
+        ...(useVbsWatchdog ? [
+            '$tMin = $td.Triggers.Create(1)',
+            '$tMin.StartBoundary = (Get-Date).AddSeconds(20).ToString("s")',
+            '$tMin.Repetition.Interval = "PT1M"',
+            '$tMin.Repetition.StopAtDurationEnd = $false',
+            '$tMin.Enabled = $true'
+        ] : []),
         '$act = $td.Actions.Create(0)',
         '$act.Path = $wdExe',
         '$act.Arguments = $wdArg',
