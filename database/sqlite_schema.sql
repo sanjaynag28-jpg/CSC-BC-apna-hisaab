@@ -753,6 +753,7 @@ CREATE TABLE IF NOT EXISTS "Users" (
     "IsActive" INTEGER DEFAULT 1,
     "ApiToken" TEXT,
     "SettingsJson" TEXT,
+    "PermissionsJson" TEXT,
     "CreatedAt" TEXT DEFAULT (datetime('now', 'localtime')),
     "UpdatedAt" TEXT DEFAULT (datetime('now', 'localtime')),
     "ActiveSessionToken" TEXT,

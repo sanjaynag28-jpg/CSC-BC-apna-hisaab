@@ -727,6 +727,8 @@ async function refreshAllActiveViews(source = '') {
             tasks.push(loadDocumentsPage(true));
         } else if (currentPage === 'csc' && typeof loadCSCPage === 'function') {
             tasks.push(loadCSCPage());
+        } else if ((currentPage === 'pac' || currentPage === 'tolls') && typeof TollsApp !== 'undefined' && typeof TollsApp.refreshPac === 'function') {
+            tasks.push(TollsApp.refreshPac({ silent: true }));
         }
 
         // Always update all sidebar badges across all sections from live SQL Server
@@ -3428,6 +3430,27 @@ function refreshIcons(scope = null) {
 }
 
 function showPage(page, navEl) {
+    // Staff / LAN-Agent: sirf admin-granted sections khulenge.
+    // Click, URL hash, ya direct JS — teeno par same permission guard.
+    if (window.currentUser && window.currentUser.Role === 'Staff') {
+        const target = page || 'dashboard';
+        const allowed = (typeof window.getStaffPermissions === 'function')
+            ? window.getStaffPermissions()
+            : [];
+        const required = (target === 'database' || target === 'extension') ? 'settings' : target;
+        if (!allowed.includes(required)) {
+            if (typeof window.showStaffAccessDenied === 'function') window.showStaffAccessDenied(target);
+            // Koi page active nahi hai to pehla allowed page kholo.
+            const activePage = document.querySelector('.page.active');
+            if (!activePage && allowed.length > 0) {
+                const first = allowed[0];
+                if (first !== target) {
+                    return showPage(first, document.getElementById(`nav-${first}`));
+                }
+            }
+            return;
+        }
+    }
     if (!page) page = 'dashboard';
     if (typeof closeAllActionMenus === 'function') closeAllActionMenus();
 

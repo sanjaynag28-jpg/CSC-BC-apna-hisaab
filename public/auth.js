@@ -284,10 +284,10 @@
             <div style="width:100%;max-width:560px;max-height:92vh;display:flex;flex-direction:column;background:#ffffff;color:#0f172a;border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,0.45);overflow:hidden;">
                 <div style="background:linear-gradient(135deg,#1e293b 0%,#2563eb 60%,#7c3aed 100%);color:#fff;padding:14px 20px;flex-shrink:0;">
                     <h3 style="margin:0;font-size:17px;font-weight:800;">🔄 Server Mode Chunein (Switch Server)</h3>
-                    <div style="font-size:12px;opacity:0.88;margin-top:2px;">Apna PC Server chalayein ya Shared Network Main PC se connect karein</div>
+                    <div style="font-size:12px;opacity:0.88;margin-top:2px;">Apna PC Server chalayein, Shared Network se connect karein, ya Agent Login karein</div>
                 </div>
                 <div style="padding:16px 20px;overflow-y:auto;flex:1;" id="smpBody">
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin-bottom:12px;">
                         <button type="button" id="smpOwnPcBtn" style="text-align:left;padding:12px 14px;border-radius:11px;border:2px solid #cbd5e1;background:#f8fafc;cursor:pointer;">
                             <div style="font-size:20px;margin-bottom:4px;">💻</div>
                             <div style="font-size:14px;font-weight:800;color:#0f172a;">Own PC Server</div>
@@ -297,6 +297,11 @@
                             <div style="font-size:20px;margin-bottom:4px;">🌐</div>
                             <div style="font-size:14px;font-weight:800;color:#1d4ed8;">Shared Network PC</div>
                             <div style="font-size:11.5px;color:#1e40af;margin-top:2px;">Main PC + Agent Login</div>
+                        </button>
+                        <button type="button" id="smpAgentLoginBtn" style="text-align:left;padding:12px 14px;border-radius:11px;border:2px solid #a855f7;background:#faf5ff;cursor:pointer;">
+                            <div style="font-size:20px;margin-bottom:4px;">👤</div>
+                            <div style="font-size:14px;font-weight:800;color:#7e22ce;">Agent Login</div>
+                            <div style="font-size:11.5px;color:#6b21a8;margin-top:2px;">Staff account — is PC par</div>
                         </button>
                     </div>
 
@@ -332,6 +337,17 @@
                             <input type="password" id="smpAgentPass" placeholder="Agent Password" style="width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #cbd5e1;border-radius:8px;font-size:13.5px;margin-bottom:10px;" />
                             <button type="button" id="smpAgentSubmitBtn" style="width:100%;border:none;background:#16a34a;color:#fff;border-radius:8px;padding:10px;font-size:13.5px;font-weight:800;cursor:pointer;">🔓 Agent Login Karein &amp; Data Sync Karein</button>
                         </div>
+
+                        <div id="smpStepDirectLogin" style="display:none;padding:14px;border-radius:10px;background:#faf5ff;border:1px solid #d8b4fe;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                                <div style="font-size:13.5px;font-weight:800;color:#6b21a8;">👤 Agent Login (is PC par)</div>
+                                <button type="button" id="smpBackToDiscover2" style="border:none;background:transparent;color:#7e22ce;font-size:12px;font-weight:700;cursor:pointer;">← Back</button>
+                            </div>
+                            <div style="font-size:11.5px;color:#6b21a8;margin-bottom:10px;">Staff / Agent ka Username aur Password daalein. Login ke baad aap agent ke permissions ke hisaab se kaam karenge.</div>
+                            <input type="text" id="smpDirectUser" placeholder="Agent Username (e.g. test)" autocapitalize="none" style="width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #cbd5e1;border-radius:8px;font-size:13.5px;margin-bottom:8px;" />
+                            <input type="password" id="smpDirectPass" placeholder="Agent Password" style="width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #cbd5e1;border-radius:8px;font-size:13.5px;margin-bottom:10px;" />
+                            <button type="button" id="smpDirectSubmitBtn" style="width:100%;border:none;background:#7c3aed;color:#fff;border-radius:8px;padding:10px;font-size:13.5px;font-weight:800;cursor:pointer;">🔓 Agent Login Karein</button>
+                        </div>
                     </div>
 
                     <div id="smpOwnPcStatus" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:12.5px;font-weight:700;"></div>
@@ -349,6 +365,7 @@
             document.getElementById('smpStepDiscover').style.display = stepName === 'discover' ? 'block' : 'none';
             document.getElementById('smpStepPin').style.display = stepName === 'pin' ? 'block' : 'none';
             document.getElementById('smpStepAgentLogin').style.display = stepName === 'login' ? 'block' : 'none';
+            document.getElementById('smpStepDirectLogin').style.display = stepName === 'direct' ? 'block' : 'none';
         };
 
         document.getElementById('smpOwnPcBtn').onclick = async () => {
@@ -463,6 +480,53 @@
         document.getElementById('smpRescanBtn').onclick = runDiscover;
         document.getElementById('smpBackToDiscover').onclick = () => { showErr(''); showStep('discover'); };
         document.getElementById('smpBackToPin').onclick = () => { showErr(''); showStep('pin'); };
+
+        // Third option: Agent Login directly on this PC (no LAN discovery / PIN needed).
+        document.getElementById('smpAgentLoginBtn').onclick = () => {
+            showErr('');
+            document.getElementById('smpSharedArea').style.display = 'block';
+            showStep('direct');
+            setTimeout(() => {
+                const el = document.getElementById('smpDirectUser');
+                if (el) el.focus();
+            }, 50);
+        };
+        document.getElementById('smpBackToDiscover2').onclick = () => { showErr(''); showStep('discover'); };
+        document.getElementById('smpDirectSubmitBtn').onclick = async () => {
+            const usernameEl = document.getElementById('smpDirectUser');
+            const passwordEl = document.getElementById('smpDirectPass');
+            const username = usernameEl ? usernameEl.value.trim() : '';
+            const password = passwordEl ? passwordEl.value : '';
+            if (!username || !password) return showErr('Agent Username aur Password dono daalein.');
+            showErr('');
+            const btn = document.getElementById('smpDirectSubmitBtn');
+            const oldText = btn ? btn.textContent : '🔓 Agent Login Karein';
+            if (btn) { btn.disabled = true; btn.textContent = '⏳ Login ho raha hai...'; }
+            try {
+                const r = await originalFetch('/api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password })
+                });
+                const j = await r.json().catch(() => ({}));
+                if (!r.ok || !j.success || !j.token) {
+                    showErr(j.error || ('Agent Login fail (HTTP ' + r.status + ')'));
+                    return;
+                }
+                localStorage.setItem('token', j.token);
+                localStorage.setItem('user', JSON.stringify(j.user || {}));
+                localStorage.setItem('cm_last_active_user', JSON.stringify(j.user || {}));
+                window.currentUser = j.user;
+                if (ov && ov.parentNode) ov.remove();
+                try { window.location.hash = '#dashboard'; } catch (_) { }
+                // Agent session token localStorage me hai — logout tak yahi user rahega.
+                window.location.reload();
+            } catch (e) {
+                showErr('Login error: ' + e.message);
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = oldText; }
+            }
+        };
         document.getElementById('smpManualConnectBtn').onclick = () => {
             const u = document.getElementById('smpManualUrl').value.trim();
             if (!u) return showErr('Main PC IP daalein (e.g. http://192.168.10.102:4000)');
@@ -534,6 +598,320 @@
         };
     };
 
+    // ------------------------------------------------------------------------
+    // Staff / LAN-Agent per-page permissions.
+    // Admin (Settings -> Dukaan & Mitra) har Staff ke liye tick karta hai ki
+    // kaun-kaunse sidebar sections khulenge. Non-granted sections dikhte hain
+    // par gray + lock + non-clickable hote hain, aur direct page open bhi band.
+    // ------------------------------------------------------------------------
+    const CM_PAGE_KEYS = [
+        'dashboard', 'bc', 'transactions', 'accounts', 'parties', 'customers',
+        'billing', 'khatabook', 'documents', 'csc', 'billpayments', 'ucl',
+        'pac', 'tolls', 'budgets', 'bills', 'reports', 'categories',
+        'recyclebin', 'history', 'settings'
+    ];
+    const CM_PAGE_LABELS = {
+        dashboard: 'Dashboard',
+        bc: 'BC Counter (CSP)',
+        transactions: 'Transactions (Cashbook)',
+        accounts: 'Accounts',
+        parties: 'Parties',
+        customers: 'Customers',
+        billing: 'Billing / Invoices',
+        khatabook: 'Khatabook',
+        documents: 'Documents',
+        csc: 'CSC Services',
+        billpayments: 'Bill Payments',
+        ucl: 'UCL',
+        pac: 'PAC',
+        tolls: 'Tolls',
+        budgets: 'Budgets',
+        bills: 'Bills',
+        reports: 'Reports',
+        categories: 'Categories',
+        recyclebin: 'Recycle Bin',
+        history: 'Activity History',
+        settings: 'Settings'
+    };
+    const CM_DEFAULT_STAFF_PERMISSIONS = [
+        'dashboard', 'bc', 'transactions', 'customers', 'billing', 'khatabook',
+        'documents', 'csc', 'billpayments', 'ucl', 'pac', 'tolls', 'bills'
+    ];
+
+    function cmNormalizePermissions(input) {
+        if (input === null || input === undefined) return null;
+        let raw = input;
+        if (typeof raw === 'string') {
+            const s = raw.trim();
+            if (!s) return [];
+            try { raw = JSON.parse(s); } catch (_) { return []; }
+        }
+        if (!Array.isArray(raw)) return [];
+        const seen = new Set();
+        const out = [];
+        raw.forEach((v) => {
+            const key = String(v || '').trim().toLowerCase();
+            if (CM_PAGE_KEYS.includes(key) && !seen.has(key)) {
+                seen.add(key);
+                out.push(key);
+            }
+        });
+        return out;
+    }
+
+    function cmResolveStaffPermissions(user) {
+        if (!user || user.Role !== 'Staff') return CM_PAGE_KEYS.slice();
+        if (Object.prototype.hasOwnProperty.call(user, 'Permissions')) {
+            const norm = cmNormalizePermissions(user.Permissions);
+            if (norm !== null) return norm;
+        }
+        // Legacy account / old server: safe default staff pages.
+        return CM_DEFAULT_STAFF_PERMISSIONS.slice();
+    }
+
+    function cmPermissionPageKey(page) {
+        return (page === 'database' || page === 'extension') ? 'settings' : page;
+    }
+
+    window.getStaffPermissions = function () {
+        return cmResolveStaffPermissions(window.currentUser);
+    };
+
+    window.isStaffPageAllowed = function (page) {
+        if (!window.currentUser || window.currentUser.Role !== 'Staff') return true;
+        return window.getStaffPermissions().includes(cmPermissionPageKey(page));
+    };
+
+    function showStaffAccessDenied(page) {
+        const key = cmPermissionPageKey(page);
+        const label = CM_PAGE_LABELS[key] || key || 'Yeh section';
+        if (typeof showToast === 'function') {
+            showToast(`🔒 ${label} ki permission nahi hai. Kripya Admin (Shop Owner) se sampark karein.`, 'warning', 'Access Restricted');
+        } else {
+            console.warn('[Staff Permissions] denied:', key);
+        }
+    }
+
+    function showStaffLockedNotice() {
+        try {
+            const main = document.getElementById('mainContent');
+            if (!main) return;
+            document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+            let box = document.getElementById('cm-staff-locked');
+            if (!box) {
+                box = document.createElement('div');
+                box.id = 'cm-staff-locked';
+                box.className = 'page';
+                box.innerHTML = `
+                    <div style="max-width:520px;margin:8vh auto 0;background:var(--bg-card,#ffffff);border:1.5px solid var(--border,#e2e8f0);border-radius:16px;padding:34px 26px;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,0.10);">
+                        <div style="font-size:44px;line-height:1;">🔒</div>
+                        <h2 style="margin:14px 0 8px;font-size:19px;font-weight:800;color:var(--text-primary,#0f172a);">Access Restricted</h2>
+                        <p style="margin:0;font-size:13.5px;line-height:1.6;color:var(--text-muted,#475569);">
+                            Is Staff / Agent account par abhi koi section allowed nahi hai.<br>
+                            Admin (Shop Owner) <b>Settings → Dukaan &amp; Mitra</b> me permissions set karein.
+                        </p>
+                    </div>`;
+                main.appendChild(box);
+            }
+            box.classList.add('active');
+            document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+        } catch (_) { }
+    }
+
+    function hideStaffLockedNotice() {
+        try {
+            const box = document.getElementById('cm-staff-locked');
+            if (box) box.remove();
+        } catch (_) { }
+    }
+
+    function applyStaffSidebarLock(user) {
+        const isStaff = Boolean(user && user.Role === 'Staff');
+        const allowed = isStaff ? new Set(cmResolveStaffPermissions(user)) : null;
+        try {
+            document.querySelectorAll('.nav-menu .nav-item').forEach((el) => {
+                if (!el.dataset.cmLockSaved) {
+                    el.dataset.cmLockSaved = '1';
+                    el.dataset.cmPrevHref = el.getAttribute('href') || '';
+                    el.dataset.cmPrevOnclick = el.getAttribute('onclick') || '';
+                }
+                const key = String(el.id || '').replace(/^nav-/, '');
+                const isAllowed = !isStaff || Boolean(key && allowed.has(key));
+                if (!isAllowed) {
+                    el.classList.add('nav-locked');
+                    el.style.pointerEvents = 'none';
+                    el.style.opacity = '0.45';
+                    el.style.cursor = 'not-allowed';
+                    el.style.filter = 'grayscale(1)';
+                    el.setAttribute('aria-disabled', 'true');
+                    el.setAttribute('tabindex', '-1');
+                    el.removeAttribute('href');
+                    el.setAttribute('onclick', 'return false;');
+                    if (!el.querySelector('.nav-lock-icon')) {
+                        const lock = document.createElement('span');
+                        lock.className = 'nav-lock-icon';
+                        lock.textContent = '🔒';
+                        lock.style.cssText = 'margin-left:auto;font-size:11px;opacity:0.9;';
+                        el.appendChild(lock);
+                    }
+                } else {
+                    el.classList.remove('nav-locked');
+                    el.style.pointerEvents = '';
+                    el.style.opacity = '';
+                    el.style.cursor = '';
+                    el.style.filter = '';
+                    el.removeAttribute('aria-disabled');
+                    el.removeAttribute('tabindex');
+                    if ('cmPrevHref' in el.dataset) el.setAttribute('href', el.dataset.cmPrevHref);
+                    if ('cmPrevOnclick' in el.dataset) el.setAttribute('onclick', el.dataset.cmPrevOnclick);
+                    const lock = el.querySelector('.nav-lock-icon');
+                    if (lock) lock.remove();
+                }
+            });
+
+            if (!isStaff) {
+                hideStaffLockedNotice();
+                return;
+            }
+            if (allowed.size === 0) {
+                showStaffLockedNotice();
+                return;
+            }
+            hideStaffLockedNotice();
+
+            // Agar current page allowed nahi hai to pehla allowed page kholo.
+            const activeEl = document.querySelector('.page.active');
+            const activeKey = (activeEl && activeEl.id && activeEl.id !== 'cm-staff-locked')
+                ? activeEl.id.replace(/^page-/, '')
+                : '';
+            const hashKey = (window.location.hash || '').replace(/^#/, '');
+            const candidate = activeKey || hashKey;
+            if (!candidate || !allowed.has(cmPermissionPageKey(candidate))) {
+                const first = CM_PAGE_KEYS.find(k => allowed.has(k));
+                if (first && typeof window.showPage === 'function') {
+                    setTimeout(() => {
+                        try {
+                            const cur = document.querySelector('.page.active');
+                            const curKey = (cur && cur.id && cur.id !== 'cm-staff-locked')
+                                ? cur.id.replace(/^page-/, '')
+                                : '';
+                            if (!curKey || !allowed.has(cmPermissionPageKey(curKey))) {
+                                window.showPage(first, document.getElementById(`nav-${first}`));
+                            }
+                        } catch (_) { }
+                    }, 30);
+                }
+            }
+        } catch (_) { }
+    }
+
+    // ------------------------------------------------------------------------
+    // Staff Permissions modal (SuperAdmin -> Settings -> Dukaan & Mitra)
+    // ------------------------------------------------------------------------
+    function renderStaffPermissionCheckboxes(selected) {
+        const grid = document.getElementById('permsCheckboxGrid');
+        if (!grid) return;
+        const set = new Set(selected || []);
+        grid.innerHTML = CM_PAGE_KEYS.map(k => `
+            <label style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border,#e2e8f0);border-radius:8px;background:var(--bg-secondary,#f8fafc);font-size:12.5px;font-weight:700;color:var(--text-primary,#0f172a);cursor:pointer;">
+                <input type="checkbox" class="perms-cb" data-page-key="${k}" ${set.has(k) ? 'checked' : ''} style="width:16px;height:16px;accent-color:#7c3aed;cursor:pointer;">
+                <span>${CM_PAGE_LABELS[k] || k}</span>
+            </label>
+        `).join('');
+    }
+
+    window.staffPermsSelectAll = function (checked) {
+        document.querySelectorAll('#permsCheckboxGrid .perms-cb').forEach(cb => { cb.checked = Boolean(checked); });
+    };
+
+    function injectStaffPermissionsModal() {
+        if (document.getElementById('modal-staff-perms')) return;
+        const m = document.createElement('div');
+        m.id = 'modal-staff-perms';
+        m.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,0.75);backdrop-filter:blur(6px);display:none;align-items:center;justify-content:center;padding:20px;';
+        m.innerHTML = `
+            <div style="background:var(--bg-card,#ffffff);color:var(--text-primary,#0f172a);border:1.5px solid var(--border,#cbd5e1);border-radius:14px;width:min(96vw,820px);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,0.3);overflow:hidden;">
+                <div style="padding:16px 22px;border-bottom:1.5px solid var(--border,#e2e8f0);display:flex;justify-content:space-between;align-items:center;background:var(--bg-secondary,#f8fafc);flex-shrink:0;">
+                    <div>
+                        <h3 style="margin:0;font-size:16px;font-weight:800;">🔐 Staff Permissions</h3>
+                        <div id="permsStaffName" style="font-size:11.5px;color:var(--text-muted,#64748b);font-weight:700;margin-top:3px;"></div>
+                    </div>
+                    <button type="button" onclick="closeStaffPermissionsModal()" style="background:none;border:none;color:var(--text-muted,#64748b);font-size:24px;cursor:pointer;line-height:1;">&times;</button>
+                </div>
+                <form onsubmit="submitStaffPermissions(event)" style="display:flex;flex-direction:column;min-height:0;flex:1;">
+                    <div style="padding:18px 22px;overflow-y:auto;flex:1;min-height:0;">
+                        <input type="hidden" id="permsStaffId">
+                        <p style="margin:0 0 12px;font-size:12.5px;line-height:1.5;color:var(--text-muted,#475569);">Jo sections tick karenge wahi is agent ke browser me khulenge. Baaki sidebar me dikhenge par gray + 🔒 lock rahenge.</p>
+                        <div id="permsCheckboxGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;"></div>
+                        <div style="display:flex;gap:8px;margin-top:14px;">
+                            <button type="button" onclick="staffPermsSelectAll(true)" style="background:#ecfdf5;color:#047857;border:1.5px solid #a7f3d0;border-radius:7px;padding:7px 12px;font-size:11.5px;font-weight:800;cursor:pointer;">✅ Select All</button>
+                            <button type="button" onclick="staffPermsSelectAll(false)" style="background:#fef2f2;color:#b91c1c;border:1.5px solid #fecaca;border-radius:7px;padding:7px 12px;font-size:11.5px;font-weight:800;cursor:pointer;">⬜ Clear All</button>
+                        </div>
+                    </div>
+                    <div style="display:flex;gap:10px;justify-content:flex-end;border-top:1.5px solid var(--border,#e2e8f0);padding:14px 22px;background:var(--bg-card,#ffffff);flex-shrink:0;">
+                        <button type="button" onclick="closeStaffPermissionsModal()" style="background:var(--bg-secondary,#e2e8f0);color:var(--text-primary,#334155);border:1px solid var(--border,#cbd5e1);border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer;">Cancel</button>
+                        <button type="submit" id="saveStaffPermsBtn" style="background:#7c3aed;color:#ffffff;border:none;border-radius:8px;padding:10px 20px;font-weight:800;cursor:pointer;box-shadow:0 2px 6px rgba(124,58,237,0.3);">Save Permissions 💾</button>
+                    </div>
+                </form>
+            </div>
+        `;
+        document.body.appendChild(m);
+    }
+
+    window.openStaffPermissionsModal = function (userId) {
+        const u = (window.allTenantUsers || []).find(item => Number(item.UserID) === Number(userId));
+        if (!u) { alert('Staff ki jaankari nahi mili'); return; }
+        if (u.Role !== 'Staff') { alert('Permissions sirf Staff / Agent accounts ke liye hain.'); return; }
+        let m = document.getElementById('modal-staff-perms');
+        if (!m) { injectStaffPermissionsModal(); m = document.getElementById('modal-staff-perms'); }
+        const nameEl = document.getElementById('permsStaffName');
+        if (nameEl) nameEl.textContent = `${u.OwnerName || 'Staff'} (@${u.Username || ''}) • Staff #${u.UserID}`;
+        document.getElementById('permsStaffId').value = u.UserID;
+        const norm = cmNormalizePermissions(u.PermissionsJson);
+        renderStaffPermissionCheckboxes(norm === null ? CM_DEFAULT_STAFF_PERMISSIONS : norm);
+        if (m) m.style.display = 'flex';
+    };
+
+    window.closeStaffPermissionsModal = function () {
+        const m = document.getElementById('modal-staff-perms');
+        if (m) m.style.display = 'none';
+    };
+
+    window.submitStaffPermissions = async function (e) {
+        if (e) e.preventDefault();
+        const id = document.getElementById('permsStaffId').value;
+        const permissions = Array.from(document.querySelectorAll('#permsCheckboxGrid .perms-cb'))
+            .filter(cb => cb.checked)
+            .map(cb => cb.getAttribute('data-page-key'));
+        const btn = document.getElementById('saveStaffPermsBtn');
+        const oldText = btn ? btn.textContent : 'Save Permissions 💾';
+        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+        try {
+            const res = await fetch(`/api/admin/users/${id}/permissions`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ permissions })
+            });
+            const data = await res.json();
+            if (data.success) {
+                if (typeof showToast === 'function') showToast(data.message || 'Permissions update ho gayi!', 'success');
+                else alert('Permissions update ho gayi!');
+                window.closeStaffPermissionsModal();
+                if (typeof loadTenantShops === 'function') loadTenantShops();
+            } else {
+                alert(data.error || 'Permissions save nahi hui');
+            }
+        } catch (err) {
+            alert(err.message);
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = oldText; }
+        }
+    };
+
+    window.showStaffLockedNotice = showStaffLockedNotice;
+    window.showStaffAccessDenied = showStaffAccessDenied;
+    window.applyStaffSidebarLock = applyStaffSidebarLock;
+
     function updateUserHeaderUI(user) {
         if (!user) return;
         const shopEl = document.getElementById('activeShopName');
@@ -552,10 +930,9 @@
                 : `${actorDisplay} (${user.Role || 'Admin'})`;
         }
         if (logoutBtn) {
-            // Main PC (localhost) auto-login user doesn't need to log in or out accidentally
-            logoutBtn.style.display = (isLocalServerHost() && user.Role === 'SuperAdmin' && !localStorage.getItem('token'))
-                ? 'none'
-                : 'flex';
+            // Logout option sabhi roles ke liye visible rahe (SuperAdmin bhi).
+            // Logout ke baad user Own PC / Shared Network / Agent Login choose kar sakta hai.
+            logoutBtn.style.display = 'flex';
         }
         if (pill) {
             pill.style.display = 'block';
@@ -577,6 +954,9 @@
         if (fleetTabBtn) {
             fleetTabBtn.style.display = (user.Role === 'SuperAdmin') ? 'flex' : 'none';
         }
+
+        // Staff / LAN-Agent: sidebar ke saare options lock kar do (gray + 🔒, non-clickable)
+        applyStaffSidebarLock(user);
     }
 
     // ------------------------------------------------------------------------
@@ -818,6 +1198,11 @@
                     </td>
                     <td style="padding: 14px 16px; vertical-align: middle; text-align: right;">
                         <div style="display: flex; gap: 6px; justify-content: flex-end; align-items: center;">
+                            ${u.Role === 'Staff' ? `
+                                <button type="button" onclick="openStaffPermissionsModal(${Number(u.UserID)})" style="background: #7c3aed; color: white; border: none; padding: 6px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; box-shadow: 0 2px 4px rgba(124, 58, 237, 0.25);" title="Is agent ko kaun-kaunse section khulenge">
+                                    🔐 Permissions
+                                </button>
+                            ` : ''}
                             <button type="button" onclick="openEditShopModal(${Number(u.UserID)})" style="background: #2563eb; color: white; border: none; padding: 6px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; box-shadow: 0 2px 4px rgba(37, 99, 235, 0.25);" title="Dukaan ki details edit karein">
                                 ✏️ Edit
                             </button>
@@ -1026,6 +1411,23 @@
     // ------------------------------------------------------------------------
     // CREATE SHOP / STAFF MODAL
     // ------------------------------------------------------------------------
+    function renderNewStaffPermissionCheckboxes() {
+        const grid = document.getElementById('newStaffPermsGrid');
+        if (!grid || grid.dataset.rendered === '1') return;
+        grid.dataset.rendered = '1';
+        const set = new Set(CM_DEFAULT_STAFF_PERMISSIONS);
+        grid.innerHTML = CM_PAGE_KEYS.map(k => `
+            <label style="display:flex;align-items:center;gap:5px;padding:4px 6px;border:1px solid var(--border,#e2e8f0);border-radius:6px;background:var(--bg-secondary,#f8fafc);font-size:11px;line-height:1.25;font-weight:700;color:var(--text-primary,#0f172a);cursor:pointer;">
+                <input type="checkbox" class="new-perm-cb" data-page-key="${k}" ${set.has(k) ? 'checked' : ''} style="width:14px;height:14px;flex:0 0 14px;accent-color:#10b981;cursor:pointer;">
+                <span>${CM_PAGE_LABELS[k] || k}</span>
+            </label>
+        `).join('');
+    }
+
+    window.newStaffPermsSelectAll = function (checked) {
+        document.querySelectorAll('#newStaffPermsGrid .new-perm-cb').forEach(cb => { cb.checked = Boolean(checked); });
+    };
+
     window.handleNewAccountRoleChange = function () {
         const roleEl = document.getElementById('newShopRole');
         const shopGroup = document.getElementById('newShopNameGroup');
@@ -1035,6 +1437,10 @@
         const staffHint = document.getElementById('newStaffRoleHint');
         const submitBtn = document.getElementById('submitNewShopBtn');
         const isStaff = roleEl && roleEl.value === 'Staff';
+
+        const permsGroup = document.getElementById('newStaffPermissionsGroup');
+        if (permsGroup) permsGroup.style.display = isStaff ? 'block' : 'none';
+        if (isStaff) renderNewStaffPermissionCheckboxes();
 
         if (isStaff) {
             const parentShop = (window.currentUser && window.currentUser.ShopName) || 'My CSC & BC Center';
@@ -1066,6 +1472,8 @@
             injectCreateShopModal();
             m = document.getElementById('modal-create-shop');
         }
+        const permsGrid = document.getElementById('newStaffPermsGrid');
+        if (permsGrid) { permsGrid.dataset.rendered = ''; permsGrid.innerHTML = ''; }
         window.handleNewAccountRoleChange();
         if (m) m.style.display = 'flex';
     };
@@ -1085,6 +1493,11 @@
         const role = document.getElementById('newShopRole').value;
         const btn = document.getElementById('submitNewShopBtn');
         const isStaff = role === 'Staff';
+        const permissions = isStaff
+            ? Array.from(document.querySelectorAll('#newStaffPermsGrid .new-perm-cb'))
+                .filter(cb => cb.checked)
+                .map(cb => cb.getAttribute('data-page-key'))
+            : null;
 
         if (!ownerName || !username || !password || (!isStaff && !shopName)) {
             alert(isStaff ? 'Staff Name, Username, aur Password zaroori hain!' : 'Shop Name, Owner Name, Username, aur Password zaroori hain!');
@@ -1107,7 +1520,8 @@
                     username,
                     password,
                     role,
-                    parentUserId: isStaff ? ((window.currentUser && window.currentUser.UserID) || 1) : null
+                    parentUserId: isStaff ? ((window.currentUser && window.currentUser.UserID) || 1) : null,
+                    permissions
                 })
             });
             const data = await res.json();
@@ -1140,45 +1554,60 @@
         `;
 
         m.innerHTML = `
-            <div style="background: var(--bg-card, #ffffff); color: var(--text-primary, #0f172a); border: 1.5px solid var(--border, #cbd5e1); border-radius: 14px; width: 100%; max-width: 480px; box-shadow: 0 20px 50px rgba(0,0,0,0.3); overflow: hidden;">
-                <div style="padding: 18px 24px; border-bottom: 1.5px solid var(--border, #e2e8f0); display: flex; justify-content: space-between; align-items: center; background: var(--bg-secondary, #f8fafc);">
+            <div style="background: var(--bg-card, #ffffff); color: var(--text-primary, #0f172a); border: 1.5px solid var(--border, #cbd5e1); border-radius: 14px; width: min(96vw, 1000px); max-height: 92vh; display: flex; flex-direction: column; box-shadow: 0 20px 50px rgba(0,0,0,0.3); overflow: hidden;">
+                <div style="padding: 16px 24px; border-bottom: 1.5px solid var(--border, #e2e8f0); display: flex; justify-content: space-between; align-items: center; background: var(--bg-secondary, #f8fafc); flex-shrink: 0;">
                     <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: var(--text-primary, #0f172a);">🏪 Naya Staff / Dukaan Jodein</h3>
                     <button type="button" onclick="closeCreateShopModal()" style="background: none; border: none; color: var(--text-muted, #64748b); font-size: 24px; cursor: pointer; line-height: 1;">&times;</button>
                 </div>
-                <form onsubmit="submitCreateShopForm(event)" style="padding: 20px 24px;">
-                    <div style="margin-bottom: 14px;">
-                        <label style="display: block; font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #334155); margin-bottom: 5px;">Account Type / Role</label>
-                        <select id="newShopRole" onchange="handleNewAccountRoleChange()" style="width: 100%; box-sizing: border-box; background: var(--bg-input, #ffffff); border: 1.5px solid var(--border, #cbd5e1); border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; color: var(--text-primary, #0f172a); outline: none;">
-                            <option value="Staff">Staff / Agent (Apni Dukaan — Shared Data)</option>
-                            <option value="ShopOwner">Separate Shop Owner (Alag Dukaan — Isolated Data)</option>
-                        </select>
-                        <div id="newStaffRoleHint" style="margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); color: #059669; font-size: 11.5px; font-weight: 600;">
-                            ✅ Staff aapki dukaan ke ek hi Cash Galla, Customers, CSC aur BC data me save karega (Delete & Settings lock rahenge).
+                <form onsubmit="submitCreateShopForm(event)" style="display: flex; flex-direction: column; min-height: 0; flex: 1;">
+                    <div style="padding: 18px 24px; overflow-y: auto; flex: 1; min-height: 0;">
+                        <div id="newShopFormGrid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; align-items: start;">
+                            <div>
+                                <div style="margin-bottom: 14px;">
+                                    <label style="display: block; font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #334155); margin-bottom: 5px;">Account Type / Role</label>
+                                    <select id="newShopRole" onchange="handleNewAccountRoleChange()" style="width: 100%; box-sizing: border-box; background: var(--bg-input, #ffffff); border: 1.5px solid var(--border, #cbd5e1); border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; color: var(--text-primary, #0f172a); outline: none;">
+                                        <option value="Staff">Staff / Agent (Apni Dukaan — Shared Data)</option>
+                                        <option value="ShopOwner">Separate Shop Owner (Alag Dukaan — Isolated Data)</option>
+                                    </select>
+                                    <div id="newStaffRoleHint" style="margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); color: #059669; font-size: 11.5px; font-weight: 600;">
+                                        ✅ Staff aapki dukaan ke ek hi Cash Galla, Customers, CSC aur BC data me save karega. Delete lock rahega; side ke Permissions box me tick karein.
+                                    </div>
+                                </div>
+                                <div id="newShopNameGroup" style="margin-bottom: 14px;">
+                                    <label style="display: block; font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #334155); margin-bottom: 5px;">Dukaan / Center Ka Naam *</label>
+                                    <input type="text" id="newShopName" placeholder="e.g. Radhey Online Center" required style="width: 100%; box-sizing: border-box; background: var(--bg-input, #ffffff); border: 1.5px solid var(--border, #cbd5e1); border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; color: var(--text-primary, #0f172a); outline: none;">
+                                </div>
+                                <div style="margin-bottom: 14px;">
+                                    <label id="newOwnerNameLabel" style="display: block; font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #334155); margin-bottom: 5px;">Staff / Agent Ka Naam *</label>
+                                    <input type="text" id="newOwnerName" placeholder="e.g. Rahul Kumar" required style="width: 100%; box-sizing: border-box; background: var(--bg-input, #ffffff); border: 1.5px solid var(--border, #cbd5e1); border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; color: var(--text-primary, #0f172a); outline: none;">
+                                </div>
+                                <div style="margin-bottom: 14px;">
+                                    <label style="display: block; font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #334155); margin-bottom: 5px;">Mobile Number</label>
+                                    <input type="text" id="newShopMobile" placeholder="e.g. 9876543210" style="width: 100%; box-sizing: border-box; background: var(--bg-input, #ffffff); border: 1.5px solid var(--border, #cbd5e1); border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; color: var(--text-primary, #0f172a); outline: none;">
+                                </div>
+                                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                                    <div>
+                                        <label style="display: block; font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #334155); margin-bottom: 5px;">Username *</label>
+                                        <input type="text" id="newShopUsername" placeholder="e.g. rahul" required style="width: 100%; box-sizing: border-box; background: var(--bg-input, #ffffff); border: 1.5px solid var(--border, #cbd5e1); border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; color: var(--text-primary, #0f172a); outline: none;">
+                                    </div>
+                                    <div>
+                                        <label style="display: block; font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #334155); margin-bottom: 5px;">Password *</label>
+                                        <input type="password" id="newShopPassword" placeholder="••••••••" required style="width: 100%; box-sizing: border-box; background: var(--bg-input, #ffffff); border: 1.5px solid var(--border, #cbd5e1); border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; color: var(--text-primary, #0f172a); outline: none;">
+                                    </div>
+                                </div>
+                            </div>
+                            <div id="newStaffPermissionsGroup" style="display: none; background: var(--bg-secondary, #f8fafc); border: 1.5px solid var(--border, #e2e8f0); border-radius: 10px; padding: 10px;">
+                                <label style="display: block; font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #334155); margin-bottom: 3px;">🔐 Staff Permissions (kaun-kaunse section khulenge)</label>
+                                <div style="font-size: 11px; color: var(--text-muted, #64748b); font-weight: 600; margin-bottom: 8px;">Default: Dashboard + daily entry. Jo tick karenge wahi khulega, baaki lock rahega.</div>
+                                <div id="newStaffPermsGrid" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px;"></div>
+                                <div style="display: flex; gap: 8px; margin-top: 8px;">
+                                    <button type="button" onclick="newStaffPermsSelectAll(true)" style="background:#ecfdf5;color:#047857;border:1.5px solid #a7f3d0;border-radius:7px;padding:6px 10px;font-size:11px;font-weight:800;cursor:pointer;">✅ Select All</button>
+                                    <button type="button" onclick="newStaffPermsSelectAll(false)" style="background:#fef2f2;color:#b91c1c;border:1.5px solid #fecaca;border-radius:7px;padding:6px 10px;font-size:11px;font-weight:800;cursor:pointer;">⬜ Clear All</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
-                    <div id="newShopNameGroup" style="margin-bottom: 14px;">
-                        <label style="display: block; font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #334155); margin-bottom: 5px;">Dukaan / Center Ka Naam *</label>
-                        <input type="text" id="newShopName" placeholder="e.g. Radhey Online Center" required style="width: 100%; box-sizing: border-box; background: var(--bg-input, #ffffff); border: 1.5px solid var(--border, #cbd5e1); border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; color: var(--text-primary, #0f172a); outline: none;">
-                    </div>
-                    <div style="margin-bottom: 14px;">
-                        <label id="newOwnerNameLabel" style="display: block; font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #334155); margin-bottom: 5px;">Staff / Agent Ka Naam *</label>
-                        <input type="text" id="newOwnerName" placeholder="e.g. Rahul Kumar" required style="width: 100%; box-sizing: border-box; background: var(--bg-input, #ffffff); border: 1.5px solid var(--border, #cbd5e1); border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; color: var(--text-primary, #0f172a); outline: none;">
-                    </div>
-                    <div style="margin-bottom: 14px;">
-                        <label style="display: block; font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #334155); margin-bottom: 5px;">Mobile Number</label>
-                        <input type="text" id="newShopMobile" placeholder="e.g. 9876543210" style="width: 100%; box-sizing: border-box; background: var(--bg-input, #ffffff); border: 1.5px solid var(--border, #cbd5e1); border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; color: var(--text-primary, #0f172a); outline: none;">
-                    </div>
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 20px;">
-                        <div>
-                            <label style="display: block; font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #334155); margin-bottom: 5px;">Username *</label>
-                            <input type="text" id="newShopUsername" placeholder="e.g. rahul" required style="width: 100%; box-sizing: border-box; background: var(--bg-input, #ffffff); border: 1.5px solid var(--border, #cbd5e1); border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; color: var(--text-primary, #0f172a); outline: none;">
-                        </div>
-                        <div>
-                            <label style="display: block; font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #334155); margin-bottom: 5px;">Password *</label>
-                            <input type="password" id="newShopPassword" placeholder="••••••••" required style="width: 100%; box-sizing: border-box; background: var(--bg-input, #ffffff); border: 1.5px solid var(--border, #cbd5e1); border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; color: var(--text-primary, #0f172a); outline: none;">
-                        </div>
-                    </div>
-                    <div style="display: flex; gap: 10px; justify-content: flex-end; border-top: 1.5px solid var(--border, #e2e8f0); padding-top: 16px;">
+                    <div style="display: flex; gap: 10px; justify-content: flex-end; border-top: 1.5px solid var(--border, #e2e8f0); padding: 14px 24px; background: var(--bg-card, #ffffff); flex-shrink: 0;">
                         <button type="button" onclick="closeCreateShopModal()" style="background: var(--bg-secondary, #e2e8f0); color: var(--text-primary, #334155); border: 1px solid var(--border, #cbd5e1); border-radius: 8px; padding: 10px 16px; font-weight: 700; cursor: pointer;">Cancel</button>
                         <button type="submit" id="submitNewShopBtn" style="background: #10b981; color: white; border: none; border-radius: 8px; padding: 10px 20px; font-weight: 800; cursor: pointer; box-shadow: 0 2px 6px rgba(16,185,129,0.3);">+ Staff Agent Banayein</button>
                     </div>

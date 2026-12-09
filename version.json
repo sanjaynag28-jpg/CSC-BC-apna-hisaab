@@ -1,8 +1,8 @@
 {
-  "version": "1.0.148",
+  "version": "1.0.149",
   "critical": false,
   "releasedAt": "2026-12-09",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Stop 1-minute PowerShell watchdog flash when WSH is disabled and skip watchdog during 503 boot"
+  "notes": "Per-agent sidebar permissions + SuperAdmin logout with Own PC / Shared Network / Agent Login chooser"
 }

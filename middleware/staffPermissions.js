@@ -1,11 +1,25 @@
 /**
  * Staff / Agent Permission Guard (Model A: Shared Shop Data, Locked Admin Actions)
- * - Allows Staff to view shop data and create/update daily customer, CSC, BC,
- *   billing, khatabook, bill-payment, UCL, PAC, document, and cashbook entries.
- * - Blocks Staff from deleting records, changing master accounts/services/settings,
- *   bulk Excel imports/exports, recycle bin, audit history, database explorer,
- *   or admin/system operations.
+ *
+ * Per-agent page permissions:
+ *  - SuperAdmin sets a Staff account's allowed sidebar pages from
+ *    Settings -> Dukaan & Mitra (Users.PermissionsJson).
+ *  - UI sidebar + showPage() enforce page access on the client.
+ *  - This middleware enforces the same rule on the API:
+ *      * Normal module not allowed  -> writes (POST/PUT/PATCH) blocked,
+ *        reads allowed so shared dropdowns / dashboard keep working.
+ *      * Private admin module not allowed (History / Recycle Bin) -> all blocked.
+ *      * Hard safety rules (DELETE, admin, database, import/export, logs)
+ *        always stay blocked even if a page is granted.
  */
+
+const { query } = require('../database/db');
+const {
+    resolveStaffPermissions,
+    pageForApiPath,
+    normalizeApiPath,
+    PRIVATE_FULL_BLOCK_PAGES
+} = require('../utils/pagePermissions');
 
 const ALWAYS_DENIED_PREFIXES = [
     '/admin',
@@ -39,17 +53,21 @@ const EXACT_OR_PREFIX_DENIED = [
     '/settings/csc/export'
 ];
 
-function normalizeApiPath(rawPath) {
-    let clean = String(rawPath || '').split('?')[0].replace(/\/+/g, '/').replace(/\/+$/, '').toLowerCase();
-    if (clean === '/api') clean = '/';
-    else if (clean.startsWith('/api/')) clean = clean.slice(4);
-    return clean || '/';
-}
+// Hard safety blocks — per-agent permission inhe override nahi kar sakti.
+const HARD_BLOCK_PREFIXES = ['/admin', '/database'];
+const HARD_BLOCK_EXACT_OR_PREFIX = [
+    ...EXACT_OR_PREFIX_DENIED,
+    '/settings/reset-test-data'
+];
 
 function matchesPrefix(p, prefix) {
     return p === prefix || p.startsWith(prefix + '/');
 }
 
+/**
+ * Legacy synchronous matrix (kept for unit tests / diagnostics).
+ * Live API enforcement happens in enforceStaffPermissions() below.
+ */
 function isStaffBlockedRequest(method, rawPath) {
     const m = String(method || 'GET').toUpperCase();
     const p = normalizeApiPath(rawPath);
@@ -98,18 +116,91 @@ function isStaffBlockedRequest(method, rawPath) {
     return { blocked: false };
 }
 
-function enforceStaffPermissions(req, res, next) {
+// ---------------------------------------------------------------------------
+// Per-agent permission cache (10s) so every API call doesn't hit SQLite.
+// ---------------------------------------------------------------------------
+const permissionCache = new Map();
+const PERMISSION_CACHE_TTL_MS = 10 * 1000;
+
+function clearStaffPermissionCache(userId) {
+    if (userId === null || userId === undefined) {
+        permissionCache.clear();
+        return;
+    }
+    permissionCache.delete(Number(userId));
+}
+
+async function getStaffPermissions(user) {
+    const uid = Number(user && (user.ActualUserID || user.UserID));
+    if (!uid) return [];
+
+    const now = Date.now();
+    const cached = permissionCache.get(uid);
+    if (cached && cached.expiresAt > now) return cached.permissions;
+
+    try {
+        const res = await query('SELECT PermissionsJson FROM Users WHERE UserID = @id', { id: uid });
+        const raw = (res && res.recordset && res.recordset[0]) ? res.recordset[0].PermissionsJson : null;
+        const permissions = resolveStaffPermissions(raw);
+        permissionCache.set(uid, { permissions, expiresAt: now + PERMISSION_CACHE_TTL_MS });
+        return permissions;
+    } catch (_) {
+        // Column missing / transient DB issue: fail safe with default staff pages.
+        const fallback = resolveStaffPermissions(null);
+        permissionCache.set(uid, { permissions: fallback, expiresAt: now + PERMISSION_CACHE_TTL_MS });
+        return fallback;
+    }
+}
+
+function deny(res, reason) {
+    return res.status(403).json({
+        success: false,
+        code: 'STAFF_PERMISSION_DENIED',
+        error: reason
+    });
+}
+
+async function enforceStaffPermissions(req, res, next) {
     if (!req.user || req.user.Role !== 'Staff') {
         return next();
     }
 
-    const check = isStaffBlockedRequest(req.method, req.path || req.originalUrl);
-    if (check.blocked) {
-        return res.status(403).json({
-            success: false,
-            code: 'STAFF_PERMISSION_DENIED',
-            error: check.reason
-        });
+    const m = String(req.method || 'GET').toUpperCase();
+    const p = normalizeApiPath(req.path || req.originalUrl || req.url);
+
+    // 1) Hard safety blocks — never overridable by a page permission.
+    if (m === 'DELETE') {
+        return deny(res, 'Suraksha Lock: Staff account se koi record DELETE nahi kiya ja sakta. Kripya Admin (Owner) se kahein.');
+    }
+    if (HARD_BLOCK_PREFIXES.some(pref => matchesPrefix(p, pref))) {
+        return deny(res, 'Suraksha Lock: Yeh Admin-only section hai — Staff account par band hai.');
+    }
+    if (HARD_BLOCK_EXACT_OR_PREFIX.some(pref => matchesPrefix(p, pref))) {
+        return deny(res, 'Suraksha Lock: Bulk import/export aur system controls sirf Admin ke liye hain.');
+    }
+    if (matchesPrefix(p, '/logs') && !(m === 'POST' && p === '/logs/client-error')) {
+        return deny(res, 'Suraksha Lock: System Error Logs sirf Admin ke liye hain.');
+    }
+
+    // 2) Agent PCs need top-bar sync badge and manual Sync Now.
+    if ((m === 'GET' && p === '/sync/status') || (m === 'POST' && p === '/sync/now')) {
+        return next();
+    }
+
+    // 3) Per-agent page permission.
+    const page = pageForApiPath(p);
+    if (page) {
+        const permissions = await getStaffPermissions(req.user);
+        const allowed = permissions.includes(page);
+        if (!allowed) {
+            const isWrite = m === 'POST' || m === 'PUT' || m === 'PATCH' || m === 'DELETE';
+            if (PRIVATE_FULL_BLOCK_PAGES.has(page) || isWrite) {
+                return deny(
+                    res,
+                    `Suraksha Lock: is Staff account ko "${page}" section ki permission nahi hai. Kripya Admin (Shop Owner) se sampark karein.`
+                );
+            }
+        }
     }
 
     return next();
@@ -117,5 +208,6 @@ function enforceStaffPermissions(req, res, next) {
 
 module.exports = {
     enforceStaffPermissions,
-    isStaffBlockedRequest
+    isStaffBlockedRequest,
+    clearStaffPermissionCache
 };

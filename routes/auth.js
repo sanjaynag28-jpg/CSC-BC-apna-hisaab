@@ -7,6 +7,7 @@ const { query } = require('../database/db');
 const { getJwtSecret, isLoopback, clearAuthTokenCache } = require('../middleware/auth');
 const { setSession, clearSession } = require('../utils/sessionStore');
 const { resolveShopScope } = require('../utils/requestContext');
+const { resolveStaffPermissions } = require('../utils/pagePermissions');
 
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
@@ -143,6 +144,7 @@ router.post('/login', async (req, res) => {
                 Role: scoped.Role,
                 IsStaff: scoped.IsStaff,
                 ApiToken: user.ApiToken,
+                Permissions: user.Role === 'Staff' ? resolveStaffPermissions(user.PermissionsJson) : null,
                 Settings: settings
             }
         });
@@ -161,7 +163,7 @@ router.get('/me', async (req, res) => {
 
         const actorId = Number(req.user.ActualUserID || req.user.UserID);
         const userRes = await query(
-            'SELECT UserID, Username, ShopName, OwnerName, MobileNumber, Role, ParentUserID, IsActive, ApiToken, SettingsJson FROM Users WHERE UserID = @id',
+            'SELECT UserID, Username, ShopName, OwnerName, MobileNumber, Role, ParentUserID, IsActive, ApiToken, SettingsJson, PermissionsJson FROM Users WHERE UserID = @id',
             { id: actorId }
         );
 
@@ -216,6 +218,7 @@ router.get('/me', async (req, res) => {
                 Role: scoped.Role,
                 IsStaff: scoped.IsStaff,
                 ApiToken: user.ApiToken,
+                Permissions: user.Role === 'Staff' ? resolveStaffPermissions(user.PermissionsJson) : null,
                 Settings: settings
             }
         });
@@ -224,7 +227,6 @@ router.get('/me', async (req, res) => {
     }
 });
 
-// POST /api/auth/change-password
 router.post('/change-password', async (req, res) => {
     try {
         if (!req.user || !req.user.UserID) {

@@ -5,6 +5,8 @@ const crypto = require('crypto');
 const { query, withTransaction } = require('../database/db');
 const { requireSuperAdmin, clearAuthTokenCache } = require('../middleware/auth');
 const { clearSession } = require('../utils/sessionStore');
+const { DEFAULT_STAFF_PERMISSIONS, normalizePermissions } = require('../utils/pagePermissions');
+const { clearStaffPermissionCache } = require('../middleware/staffPermissions');
 
 // All endpoints in this file require Super Admin role
 router.use(requireSuperAdmin);
@@ -15,7 +17,7 @@ router.get('/users', async (req, res) => {
         const sql = `
             SELECT 
                 u.UserID, u.Username, u.ShopName, u.OwnerName, u.MobileNumber, 
-                u.Role, u.ParentUserID, u.IsActive, u.ApiToken, u.CreatedAt, u.UpdatedAt,
+                u.Role, u.ParentUserID, u.IsActive, u.ApiToken, u.PermissionsJson, u.CreatedAt, u.UpdatedAt,
                 (SELECT COUNT(*) FROM Customers WHERE UserID = u.UserID) AS CustomerCount,
                 (SELECT COUNT(*) FROM BCTransactions WHERE UserID = u.UserID) AS BCTransactionCount,
                 (SELECT COUNT(*) FROM CSCApplications WHERE UserID = u.UserID) AS CSCCount,
@@ -35,10 +37,16 @@ router.get('/users', async (req, res) => {
 // POST /api/admin/users - Create new shop OR shared-shop Staff/Agent account
 router.post('/users', async (req, res) => {
     try {
-        const { username, password, shopName, ownerName, mobileNumber, role, parentUserId } = req.body;
+        const { username, password, shopName, ownerName, mobileNumber, role, parentUserId, permissions } = req.body;
         const targetRole = String(role || 'ShopAdmin').trim() || 'ShopAdmin';
         const isStaffAccount = targetRole === 'Staff';
         const resolvedParentId = isStaffAccount ? (parseInt(parentUserId, 10) || Number(req.user?.UserID) || 1) : null;
+
+        // Staff permissions: array provided -> use it; not provided -> safe defaults.
+        const normalizedPermissions = normalizePermissions(permissions);
+        const permissionsJson = isStaffAccount
+            ? JSON.stringify(normalizedPermissions === null ? DEFAULT_STAFF_PERMISSIONS : normalizedPermissions)
+            : null;
 
         let cleanShopName = shopName ? String(shopName).trim() : '';
         if (isStaffAccount && !cleanShopName) {
@@ -75,9 +83,9 @@ router.post('/users', async (req, res) => {
         const newUserId = await withTransaction(async (transQuery) => {
             // 1. Insert User (Staff links to ParentUserID; ShopOwner gets isolated Shop UserID)
             const insertUser = await transQuery(`
-                INSERT INTO Users (Username, PasswordHash, ShopName, OwnerName, MobileNumber, Role, ParentUserID, IsActive, ApiToken, SettingsJson)
+                INSERT INTO Users (Username, PasswordHash, ShopName, OwnerName, MobileNumber, Role, ParentUserID, IsActive, ApiToken, SettingsJson, PermissionsJson)
                 OUTPUT INSERTED.UserID
-                VALUES (@username, @passwordHash, @shopName, @ownerName, @mobileNumber, @role, @parentUserId, 1, @apiToken, @settings)
+                VALUES (@username, @passwordHash, @shopName, @ownerName, @mobileNumber, @role, @parentUserId, 1, @apiToken, @settings, @permissionsJson)
             `, {
                 username: cleanUsername,
                 passwordHash,
@@ -87,7 +95,8 @@ router.post('/users', async (req, res) => {
                 role: targetRole,
                 parentUserId: resolvedParentId,
                 apiToken,
-                settings: defaultSettings
+                settings: defaultSettings,
+                permissionsJson
             });
 
             const uid = insertUser.recordset[0].UserID;
@@ -193,11 +202,48 @@ router.put('/users/:id/reset-password', async (req, res) => {
     }
 });
 
+// PUT /api/admin/users/:id/permissions - Set which sidebar sections a Staff/Agent can use
+router.put('/users/:id/permissions', async (req, res) => {
+    try {
+        const targetId = parseInt(req.params.id, 10);
+        const { permissions } = req.body || {};
+
+        if (!Array.isArray(permissions)) {
+            return res.status(400).json({ success: false, error: 'Permissions ek array honi chahiye.' });
+        }
+
+        const userRes = await query('SELECT UserID, Role FROM Users WHERE UserID = @id', { id: targetId });
+        if (!userRes.recordset.length) {
+            return res.status(404).json({ success: false, error: 'Staff account nahi mila.' });
+        }
+        if (String(userRes.recordset[0].Role || '') !== 'Staff') {
+            return res.status(400).json({ success: false, error: 'Permissions sirf Staff / Agent accounts ke liye set ki ja sakti hain.' });
+        }
+
+        const cleanPermissions = normalizePermissions(permissions) || [];
+        await query(
+            'UPDATE Users SET PermissionsJson = @perm, UpdatedAt = GETDATE() WHERE UserID = @id',
+            { perm: JSON.stringify(cleanPermissions), id: targetId }
+        );
+
+        clearStaffPermissionCache(targetId);
+        clearAuthTokenCache();
+
+        res.json({
+            success: true,
+            message: 'Staff permissions safalta se update ho gayi! Agent ke next reload/login par lagu hogi.',
+            permissions: cleanPermissions
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 // PUT /api/admin/users/:id - Update shop profile details (ShopName, OwnerName, MobileNumber, Role)
 router.put('/users/:id', async (req, res) => {
     try {
         const targetId = parseInt(req.params.id, 10);
-        const { shopName, ownerName, mobileNumber, role, parentUserId } = req.body;
+        const { shopName, ownerName, mobileNumber, role, parentUserId, permissions } = req.body;
 
         if (!shopName || !ownerName) {
             return res.status(400).json({ success: false, error: 'Dukaan ka naam aur malik/staff ka naam zaroori hain.' });
@@ -209,6 +255,12 @@ router.put('/users/:id', async (req, res) => {
         const resolvedParentId = (role === 'Staff')
             ? (parseInt(parentUserId, 10) || Number(req.user?.UserID) || 1)
             : (role ? null : undefined);
+
+        // Permissions sirf tab badalti hain jab request me array bheja gaya ho.
+        const hasPermissionsUpdate = permissions !== undefined && permissions !== null;
+        const permissionsJson = hasPermissionsUpdate
+            ? JSON.stringify(normalizePermissions(permissions) || [])
+            : null;
 
         // Keep SettingsJson in sync with updated ShopName / ShopPhone
         let nextSettingsJson = null;
@@ -229,6 +281,11 @@ router.put('/users/:id', async (req, res) => {
                 MobileNumber = @mobileNumber,
                 Role = ISNULL(@role, Role),
                 ParentUserID = CASE WHEN @role = 'Staff' THEN @parentUserId WHEN @role IS NOT NULL THEN NULL ELSE ParentUserID END,
+                PermissionsJson = CASE
+                    WHEN @role = 'Staff' THEN COALESCE(@permissionsJson, PermissionsJson)
+                    WHEN @role IS NOT NULL THEN NULL
+                    ELSE PermissionsJson
+                END,
                 SettingsJson = COALESCE(@settingsJson, SettingsJson),
                 UpdatedAt = GETDATE()
             WHERE UserID = @id
@@ -239,9 +296,11 @@ router.put('/users/:id', async (req, res) => {
             mobileNumber: cleanMobile,
             role: role || null,
             parentUserId: resolvedParentId || 1,
+            permissionsJson,
             settingsJson: nextSettingsJson
         });
         clearAuthTokenCache();
+        clearStaffPermissionCache(targetId);
 
         // If SuperAdmin (UserID 1), keep SystemSettings in sync as well
         if (targetId === 1) {
