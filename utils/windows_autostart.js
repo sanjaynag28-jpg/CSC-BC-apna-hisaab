@@ -123,7 +123,7 @@ function isWshEnabled() {
 function runHiddenPs(psLines, timeoutMs = 45000) {
     const encoded = Buffer.from(psLines.join('\r\n'), 'utf16le').toString('base64');
     return execFileSync('powershell.exe', [
-        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+        '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
         '-EncodedCommand', encoded
     ], { windowsHide: true, timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
 }
@@ -206,6 +206,7 @@ function ensureShortcuts() {
         execFileSync('powershell.exe', [
             '-NoProfile',
             '-NonInteractive',
+            '-WindowStyle', 'Hidden',
             '-ExecutionPolicy', 'Bypass',
             '-File', ps1,
             '-ProjectDir', ROOT_DIR

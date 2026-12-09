@@ -4,7 +4,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const { query } = require('../database/db');
-const { JWT_SECRET, isLoopback, clearAuthTokenCache } = require('../middleware/auth');
+const { getJwtSecret, isLoopback, clearAuthTokenCache } = require('../middleware/auth');
 const { setSession, clearSession } = require('../utils/sessionStore');
 const { resolveShopScope } = require('../utils/requestContext');
 
@@ -112,7 +112,7 @@ router.post('/login', async (req, res) => {
         };
 
         // Persistent session until user explicitly logs out (10-year token validity)
-        const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: '3650d' });
+        const token = jwt.sign(tokenPayload, getJwtSecret(), { expiresIn: '3650d' });
 
         // Parse SettingsJson if present
         let settings = {};

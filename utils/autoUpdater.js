@@ -993,6 +993,8 @@ async function applyCodeUpdateViaZip(expectedVersion, options = {}) {
                     fs.mkdirSync(extractDir, { recursive: true });
                     execFileSync('powershell', [
                         '-NoProfile',
+                        '-NonInteractive',
+                        '-WindowStyle', 'Hidden',
                         '-ExecutionPolicy', 'Bypass',
                         '-Command',
                         `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force; try { Get-ChildItem -LiteralPath '${extractDir.replace(/'/g, "''")}' -Recurse -File | Unblock-File -ErrorAction SilentlyContinue } catch {}`

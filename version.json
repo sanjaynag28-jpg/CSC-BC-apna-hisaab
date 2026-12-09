@@ -1,8 +1,8 @@
 {
-  "version": "1.0.146",
+  "version": "1.0.147",
   "critical": false,
   "releasedAt": "2026-12-09",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Zero-flash background launch, instant 2-minute auto-update, stuck CMD window auto-cleanup, and update banner auto-reload"
+  "notes": "Zero-flash watchdog VBS tracked for all PCs, hidden PS/CMD flags, PAC latest-first sort, runtime JWT_SECRET & weak sync PIN block"
 }

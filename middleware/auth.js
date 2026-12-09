@@ -3,9 +3,13 @@ const { query, readSyncMode, resolveUserDbPath, getActiveDbPath, runWithDbPath, 
 const { getActiveSession } = require('../utils/sessionStore');
 const { resolveShopScope } = require('../utils/requestContext');
 
-const JWT_SECRET = process.env.JWT_SECRET;
-if (!process.env.JWT_SECRET) {
-    console.warn('⚠️ [Auth] JWT_SECRET env var set nahi hai — token signing fail hoga. JWT_SECRET set karein.');
+// JWT_SECRET getter - reads from process.env at runtime to avoid race condition with server.js auto-generation
+function getJwtSecret() {
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+        console.warn('⚠️ [Auth] JWT_SECRET env var set nahi hai — token signing fail hoga. JWT_SECRET set karein.');
+    }
+    return secret;
 }
 
 // Local (loopback) auto-login ko env se band kiya ja sakta hai:
@@ -138,7 +142,7 @@ async function authenticateUser(req, res, next) {
         // If token was passed to public endpoint (e.g. client error logger), decode it silently
         if (token) {
             try {
-                const decoded = jwt.verify(token, JWT_SECRET);
+                const decoded = jwt.verify(token, getJwtSecret());
                 req.user = decoded;
             } catch (e) { }
         }
@@ -174,7 +178,7 @@ async function authenticateUser(req, res, next) {
     // 3. Check JWT token
     if (token) {
         try {
-            const decoded = jwt.verify(token, JWT_SECRET);
+            const decoded = jwt.verify(token, getJwtSecret());
             const actorId = Number(decoded.ActualUserID || decoded.UserID);
 
             // Verify user account is still active (disabled accounts must lose JWT access immediately)
@@ -307,6 +311,9 @@ module.exports = {
     requireSuperAdmin,
     clearAuthTokenCache,
     isLoopback,
-    JWT_SECRET
+    getJwtSecret,
+    get JWT_SECRET() {
+        return getJwtSecret();
+    }
 };
 

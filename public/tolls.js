@@ -2652,6 +2652,15 @@
         } catch (_) { }
     }
 
+    function parsePacDateMs(raw) {
+        if (!raw) return 0;
+        const s = String(raw).trim();
+        if (!s) return 0;
+        const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(s) ? s.replace(' ', 'T') : s;
+        const t = new Date(normalized).getTime();
+        return Number.isFinite(t) ? t : 0;
+    }
+
     function formatPacDateTime(raw) {
         if (!raw) return '-';
         const s = String(raw).trim();
@@ -2695,14 +2704,28 @@
             if (state.pacStartUsed && d < state.pacStartUsed) return false;
             if (state.pacEndUsed && d > state.pacEndUsed) return false;
             return true;
+        }).sort((a, b) => {
+            const diff = parsePacDateMs(b.UsedDate || b.UpdatedAt || b.GenerationDate || b.CreatedAt)
+                - parsePacDateMs(a.UsedDate || a.UpdatedAt || a.GenerationDate || a.CreatedAt);
+            return diff !== 0 ? diff : ((Number(b.PACID) || 0) - (Number(a.PACID) || 0));
         });
 
-        const filteredHold = holdRows.filter(r => !state.pacSearchHold || String(r.PACCode || '').toLowerCase().includes(state.pacSearchHold.toLowerCase()));
+        const filteredHold = holdRows
+            .filter(r => !state.pacSearchHold || String(r.PACCode || '').toLowerCase().includes(state.pacSearchHold.toLowerCase()))
+            .sort((a, b) => {
+                const diff = parsePacDateMs(b.UpdatedAt || b.GenerationDate || b.CreatedAt)
+                    - parsePacDateMs(a.UpdatedAt || a.GenerationDate || a.CreatedAt);
+                return diff !== 0 ? diff : ((Number(b.PACID) || 0) - (Number(a.PACID) || 0));
+            });
 
         const filteredAdded = state.pacData.filter(r => {
             if (state.pacFilterAdded !== 'all' && r.Status !== state.pacFilterAdded) return false;
             if (state.pacSearchAdded && !String(r.PACCode || '').toLowerCase().includes(state.pacSearchAdded.toLowerCase())) return false;
             return true;
+        }).sort((a, b) => {
+            const diff = parsePacDateMs(b.GenerationDate || b.CreatedAt)
+                - parsePacDateMs(a.GenerationDate || a.CreatedAt);
+            return diff !== 0 ? diff : ((Number(b.PACID) || 0) - (Number(a.PACID) || 0));
         });
 
         const last7Days = Array.from({ length: 7 }, (_, i) => {

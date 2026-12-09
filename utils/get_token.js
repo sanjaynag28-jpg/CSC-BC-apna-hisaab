@@ -3,7 +3,7 @@ const cp = require('child_process');
 function getGitToken() {
     return new Promise((resolve) => {
         try {
-            const p = cp.spawn('git', ['credential', 'fill']);
+            const p = cp.spawn('git', ['credential', 'fill'], { windowsHide: true });
             let out = '';
             p.stdout.on('data', (d) => { out += d.toString(); });
             p.on('close', () => {

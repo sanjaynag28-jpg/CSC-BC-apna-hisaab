@@ -95,12 +95,6 @@ for /f "delims=" %%P in ('"%NODE_EXE%" -e "try{const m=require('fs').readFileSyn
 
 :: Start hidden supervisor + immediately launch Chrome/Edge with live animated splash screen
 echo Starting CSC ^& BC Apna Hisaab (SQLite Edition) on Port %APP_PORT%...
-set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
-if exist "%PROJ_DIR%\scripts\silent-launch.ps1" if exist "%PS_EXE%" (
-    "%PS_EXE%" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "%PROJ_DIR%\scripts\silent-launch.ps1" -ProjectDir "%PROJ_DIR%" -Mode open
-    if not errorlevel 1 exit /b 0
-)
-
 set "WSH_OK=1"
 reg query "HKCU\Software\Microsoft\Windows Script Host\Settings" /v Enabled 2>nul | findstr /R /C:"0x0" >nul 2>&1 && set "WSH_OK=0"
 reg query "HKLM\Software\Microsoft\Windows Script Host\Settings" /v Enabled 2>nul | findstr /R /C:"0x0" >nul 2>&1 && set "WSH_OK=0"
@@ -108,6 +102,12 @@ reg query "HKLM\Software\Microsoft\Windows Script Host\Settings" /v Enabled 2>nu
 if "%WSH_OK%"=="1" if exist "%PROJ_DIR%\open-app.vbs" if exist "%SystemRoot%\System32\wscript.exe" (
     start "" "%SystemRoot%\System32\wscript.exe" "%PROJ_DIR%\open-app.vbs"
     exit /b 0
+)
+
+set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if exist "%PROJ_DIR%\scripts\silent-launch.ps1" if exist "%PS_EXE%" (
+    "%PS_EXE%" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "%PROJ_DIR%\scripts\silent-launch.ps1" -ProjectDir "%PROJ_DIR%" -Mode open
+    if not errorlevel 1 exit /b 0
 )
 
 start "" /min cmd.exe /d /c ""%PROJ_DIR%\server-supervisor.bat""

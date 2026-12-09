@@ -17,7 +17,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { getDb, closePool, getReplicaDbPath, readSyncMode, switchActiveDb } = require('../database/db');
-const { JWT_SECRET, isLoopback } = require('../middleware/auth');
+const { getJwtSecret, isLoopback } = require('../middleware/auth');
 const { ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
 const { processMasterExchange, runAgentSyncCycle, getPendingSyncCount, discoverMasterOnLan, discoverMastersOnLan, readMasterShopProfile, applyMasterShopProfileOnAgent } = require('../utils/lanSync');
 
@@ -75,6 +75,13 @@ const PIN_WINDOW_MS = 10 * 60 * 1000;
 const PIN_MAX_FAILS = 10;
 const PIN_BLOCK_MS = 15 * 60 * 1000;
 const pinAttemptBuckets = new Map();
+
+// Weak PIN list - applies to ALL sync endpoints that accept PINs
+const WEAK_SYNC_PINS = new Set(['000000', '111111', '222222', '333333', '444444', '555555', '666666', '777777', '888888', '999999', '123456', '654321', '123123']);
+
+function isWeakPin(pin) {
+    return WEAK_SYNC_PINS.has(String(pin || '').trim());
+}
 
 function clientIp(req) {
     return String(req.ip || req.connection?.remoteAddress || '').replace(/^::ffff:/, '') || 'unknown';
@@ -458,6 +465,9 @@ router.post('/auto-connect', async (req, res) => {
         if (!/^\d{6}$/.test(pin)) {
             return res.status(400).json({ success: false, error: '6-digit numeric PIN daalein (jaise 123456)' });
         }
+        if (isWeakPin(pin)) {
+            return res.status(400).json({ success: false, error: '123456 ya 111111 jaise aasan PIN surakshit nahi hain — koi majboot 6-digit PIN daalein.' });
+        }
 
         if (!masterUrl) {
             const port = Number(process.env.PORT || 4000);
@@ -545,6 +555,9 @@ router.post('/verify-agent', async (req, res) => {
         if (!cfg.syncKey || pin !== cfg.syncKey) {
             recordPinFailure(req);
             return res.status(401).json({ success: false, error: 'Galat 6-digit Connect PIN!' });
+        }
+        if (isWeakPin(pin)) {
+            return res.status(400).json({ success: false, error: '123456 ya 111111 jaise aasan PIN surakshit nahi hain — koi majboot 6-digit PIN daalein.' });
         }
         const username = String(req.body?.username || '').trim();
         const password = String(req.body?.password || '');
@@ -787,7 +800,7 @@ router.post('/agent-login', async (req, res) => {
             // par switch hote hi middleware ise reject karke local identity deta hai.
             dataMode: 'SHARED_MASTER'
         };
-        const token = jwt.sign(userPayload, JWT_SECRET, { expiresIn: '30d' });
+        const token = jwt.sign(userPayload, getJwtSecret(), { expiresIn: '30d' });
 
         res.json({
             success: true,
