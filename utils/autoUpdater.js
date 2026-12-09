@@ -739,7 +739,8 @@ async function runSafeBackupBeforeUpdate() {
         execFileSync(process.execPath, [backupScript], {
             cwd: ROOT_DIR,
             stdio: 'ignore',
-            timeout: 45000
+            timeout: 45000,
+            windowsHide: true
         });
         logUpdate('Pre-update database backup completed.');
     } catch (err) {
@@ -768,7 +769,8 @@ async function applyCodeUpdateViaGit(gitBin, force = false) {
         cwd: ROOT_DIR,
         stdio: 'ignore',
         timeout: 30000,
-        env: gitEnv
+        env: gitEnv,
+        windowsHide: true
     });
 
     if (!force) {
@@ -776,7 +778,8 @@ async function applyCodeUpdateViaGit(gitBin, force = false) {
             cwd: ROOT_DIR,
             encoding: 'utf8',
             timeout: 10000,
-            env: gitEnv
+            env: gitEnv,
+            windowsHide: true
         }).trim(), 10) || 0;
         if (ahead > 0) {
             throw new Error('LOCAL_COMMITS_PRESENT');
@@ -786,7 +789,8 @@ async function applyCodeUpdateViaGit(gitBin, force = false) {
             cwd: ROOT_DIR,
             encoding: 'utf8',
             timeout: 10000,
-            env: gitEnv
+            env: gitEnv,
+            windowsHide: true
         });
         const changedPaths = statusOut
             .split(/\r?\n/)
@@ -805,7 +809,8 @@ async function applyCodeUpdateViaGit(gitBin, force = false) {
                     cwd: ROOT_DIR,
                     encoding: 'utf8',
                     timeout: 10000,
-                    env: gitEnv
+                    env: gitEnv,
+                    windowsHide: true
                 }).trim();
             } catch (_) {
                 diffVsRemote = 'unknown';
@@ -840,7 +845,8 @@ async function applyCodeUpdateViaGit(gitBin, force = false) {
             cwd: ROOT_DIR,
             encoding: 'utf8',
             timeout: 5000,
-            env: gitEnv
+            env: gitEnv,
+            windowsHide: true
         }).trim();
     } catch (_) { }
 
@@ -849,7 +855,8 @@ async function applyCodeUpdateViaGit(gitBin, force = false) {
             cwd: ROOT_DIR,
             stdio: 'ignore',
             timeout: 30000,
-            env: gitEnv
+            env: gitEnv,
+            windowsHide: true
         });
         syncGoldenAppBackup();
     } catch (resetErr) {
@@ -859,7 +866,8 @@ async function applyCodeUpdateViaGit(gitBin, force = false) {
                     cwd: ROOT_DIR,
                     stdio: 'ignore',
                     timeout: 20000,
-                    env: gitEnv
+                    env: gitEnv,
+                    windowsHide: true
                 });
             } catch (_) { }
         }
@@ -988,7 +996,7 @@ async function applyCodeUpdateViaZip(expectedVersion, options = {}) {
                         '-ExecutionPolicy', 'Bypass',
                         '-Command',
                         `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force; try { Get-ChildItem -LiteralPath '${extractDir.replace(/'/g, "''")}' -Recurse -File | Unblock-File -ErrorAction SilentlyContinue } catch {}`
-                    ], { stdio: 'ignore', timeout: 120000 });
+                    ], { stdio: 'ignore', timeout: 120000, windowsHide: true });
                     extracted = true;
                 } catch (extractErr) {
                     logUpdate(`ZIP extract attempt ${i}/2 failed: ${extractErr.message}`);
@@ -1553,7 +1561,8 @@ async function runSilentAutoUpdate(options = {}) {
                     execFileSync(process.execPath, [setupDbScript], {
                         cwd: ROOT_DIR,
                         stdio: 'ignore',
-                        timeout: 60000
+                        timeout: 60000,
+                        windowsHide: true
                     });
                 } catch (migErr) {
                     logUpdate(`DB migration warning (non-fatal): ${migErr.message}`);
@@ -1621,13 +1630,14 @@ async function runSilentAutoUpdate(options = {}) {
 }
 
 /**
- * Background mein har X ghante mein update check karein (silent).
+ * Background mein har X minute mein update check karein (silent).
  * Server chalu rehne par naya version turant pakad liya jata hai,
  * raat 2:30 AM tak wait nahi karni padti.
  * @param {number} intervalMs - Check interval in milliseconds (default 4 hours)
  * @param {Function} [isIdle] - Optional function returning true if app is idle
+ * @param {Function} [onCheck] - Optional callback(checkResult) for UI notification (SSE)
  */
-function startPeriodicCheck(intervalMs = 4 * 60 * 60 * 1000, isIdle = null) {
+function startPeriodicCheck(intervalMs = 4 * 60 * 60 * 1000, isIdle = null, onCheck = null) {
     if (state.periodicTimer) {
         clearInterval(state.periodicTimer);
     }
@@ -1636,6 +1646,11 @@ function startPeriodicCheck(intervalMs = 4 * 60 * 60 * 1000, isIdle = null) {
     state.periodicTimer = setInterval(async () => {
         try {
             logUpdate('Periodic auto-update check chal raha hai...');
+            const check = await checkForUpdate();
+            if (typeof onCheck === 'function') {
+                try { onCheck(check); } catch (_) { }
+            }
+            if (!check || !check.hasUpdate) return;
             await runSilentAutoUpdate({
                 restartOnUpdate: true,
                 requireIdle: true,

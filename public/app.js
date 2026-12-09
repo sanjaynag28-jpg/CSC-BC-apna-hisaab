@@ -871,6 +871,10 @@ function handleLiveEventMessage(event) {
             const updateSignature = `${data.latestVersion || ''}|${data.currentVersion || ''}|${data.releasedAt || ''}|${data.critical ? 1 : 0}`;
             if (window.__cmLastUpdateSignature === updateSignature) return;
             window.__cmLastUpdateSignature = updateSignature;
+            // Tab naye version par hai ya nahi, ye server se confirm karo (auto reload banner)
+            try {
+                if (typeof window.__cmCheckForProjectUpdates === 'function') window.__cmCheckForProjectUpdates();
+            } catch (_) { }
             if (typeof renderUpdateBanner === 'function') {
                 renderUpdateBanner(data);
             }
@@ -937,6 +941,10 @@ function initLiveEventStream() {
         es.onopen = () => {
             if (sseConnection !== es) return;
             setLiveStreamIndicator('connected', 'Event stream connected; database status is checked separately.');
+            // Server restart / auto-update ke baad turant version check (naya build = banner + reload)
+            try {
+                if (typeof window.__cmCheckForProjectUpdates === 'function') window.__cmCheckForProjectUpdates();
+            } catch (_) { }
             if (sseStableTimer) clearTimeout(sseStableTimer);
             sseStableTimer = setTimeout(() => {
                 if (sseConnection === es) sseReconnectAttempts = 0;

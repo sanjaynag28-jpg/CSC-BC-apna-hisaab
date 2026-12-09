@@ -175,9 +175,27 @@ app.use((req, res, next) => {
 // Active request tracking — auto-update sirf tab chalega jab koi request in-flight na ho.
 // SSE (/api/live-events) ko count nahi karte warna stream hamesha "busy" rahega.
 let activeRequests = 0;
+// Sirf asli user activity (data save) auto-update ko rok sakti hai.
+// Background housekeeping (sync heartbeat, telemetry, version report, health) ignore hoti hai.
+const UPDATE_HOUSEKEEPING_PREFIXES = [
+    '/api/sync',
+    '/api/logs',
+    '/api/system',
+    '/api/telemetry',
+    '/api/health',
+    '/api/auth',
+    '/api/license'
+];
+let lastUserActivityAt = 0;
 app.use((req, res, next) => {
     if (req.path === '/api/live-events') return next();
     activeRequests++;
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+        const p = req.path || '';
+        if (!UPDATE_HOUSEKEEPING_PREFIXES.some(prefix => p.startsWith(prefix))) {
+            lastUserActivityAt = Date.now();
+        }
+    }
     let done = false;
     const dec = () => { if (!done) { done = true; activeRequests = Math.max(0, activeRequests - 1); } };
     res.on('finish', dec);
@@ -1467,14 +1485,34 @@ function startServer() {
 
 // Smart Proactive Auto-Update Engine (Immediate Zero-Touch Delivery):
 // 1. Boot ke 8s baad pehla check, agar app busy ho to har 15s me retry karega (max 8 attempts).
-// 2. Har 20 minute me automatic background check.
+// 2. Har 2 minute me fast background check (purana version turant update ho jaye).
 // 3. Raat 2:30 AM scheduler.
-// Auto-update must not restart the server while someone is using the app.
-// An open screen (SSE client) means active work: skip and let the user update
-// manually (Check Update) or let the nightly window handle it when closed.
+// Auto-update must not restart the server while someone is actively working.
+// Ek khuli screen (SSE) "kaam" nahi hai — sirf last 60s me koi data-save (write)
+// hua ho to update ko rokte hain. Isse purana version bina rukavat update hota hai.
+const UPDATE_IDLE_GRACE_MS = 60 * 1000;
 const isServerIdleForUpdate = () => activeRequests === 0
     && getActiveTransactions() === 0
-    && sseClients.size === 0;
+    && (Date.now() - lastUserActivityAt) >= UPDATE_IDLE_GRACE_MS;
+
+// Naya version milte hi sabhi khuli screens ko turant batao (reload banner ke liye)
+let lastBroadcastUpdateVersion = '';
+function broadcastUpdateAvailable(check) {
+    try {
+        if (!check || !check.hasUpdate || !check.latestVersion) return;
+        if (check.latestVersion === lastBroadcastUpdateVersion) return;
+        lastBroadcastUpdateVersion = check.latestVersion;
+        broadcastDataChange({
+            type: 'UPDATE_AVAILABLE',
+            module: 'SYSTEM_UPDATE',
+            latestVersion: check.latestVersion,
+            currentVersion: check.currentVersion,
+            notes: check.notes || '',
+            releasedAt: check.releasedAt || null,
+            critical: Boolean(check.critical)
+        });
+    } catch (_) { }
+}
 autoUpdater.setBeforeRestartHandler(() => gracefulShutdown('AUTO_UPDATE_RESTART', { exitProcess: false }));
 
 function scheduleBootAutoUpdate() {
@@ -1502,8 +1540,8 @@ function scheduleBootAutoUpdate() {
 }
 scheduleBootAutoUpdate();
 
-// Har 20 minute me automatic background check (Sanjay ji ke push karte hi sabhi PC par bina restart update)
-autoUpdater.startPeriodicCheck(20 * 60 * 1000, isServerIdleForUpdate);
+// Har 2 minute me fast background check (Sanjay ji ke push karte hi sabhi PC par bina restart update)
+autoUpdater.startPeriodicCheck(2 * 60 * 1000, isServerIdleForUpdate, broadcastUpdateAvailable);
 
 scheduleNightlyUpdate();
         });

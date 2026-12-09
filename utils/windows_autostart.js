@@ -182,29 +182,14 @@ function ensureStartupEntry() {
         }
     }
 
-    // Space-safe CMD fallback when Windows Script Host is disabled
-    const psExe = getSilentPsExe();
-    const cmdContent = fs.existsSync(silentPs)
-        ? [
-            '@echo off',
-            `start "" /min "${psExe}" ${buildSilentLaunchArgs('logon')}`,
-            'exit /b 0',
-            ''
-        ].join('\r\n')
-        : [
-            '@echo off',
-            `cmd.exe /d /c "${supBat}"`,
-            'exit /b 0',
-            ''
-        ].join('\r\n');
+    // Windows Script Host disabled (policy) — Startup folder me .cmd rakhna har logon par
+    // ek visible CMD window flash karta hai. Isliye yahan kuch nahi rakhte:
+    // hidden Logon Scheduled Task + HKCU Run entry (neeche ensureRunKey) auto-start sambhalti hai.
     try {
         try { if (fs.existsSync(vbsPath)) fs.unlinkSync(vbsPath); } catch (_) { }
-        if (fs.existsSync(cmdPath) && fs.readFileSync(cmdPath, 'utf8') === cmdContent) {
-            return 'unchanged-cmd-fallback';
-        }
-        fs.writeFileSync(cmdPath, cmdContent, 'utf8');
-        log('Startup CMD fallback ready (WSH disabled PC).');
-        return 'created-cmd-fallback';
+        try { if (fs.existsSync(cmdPath)) fs.unlinkSync(cmdPath); } catch (_) { }
+        log('Startup CMD fallback skipped (WSH disabled) — hidden Scheduled Task handles auto-start.');
+        return 'skipped-wsh-disabled';
     } catch (e) {
         return 'error:' + e.message;
     }

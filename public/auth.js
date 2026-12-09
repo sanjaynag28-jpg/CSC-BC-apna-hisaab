@@ -1195,6 +1195,7 @@
     // cleanly to run the latest version.
     // ------------------------------------------------------------------------
     let isUpdatingApp = false;
+    let updateReloadTimer = null;
     let tabLoadedVersion = (typeof window !== 'undefined' && window.__APP_VERSION__) ? String(window.__APP_VERSION__) : '';
 
     async function checkForProjectUpdates() {
@@ -1237,6 +1238,7 @@
         try {
             const existing = document.getElementById('cm-update-banner');
             if (existing) existing.remove();
+            if (updateReloadTimer) { clearInterval(updateReloadTimer); updateReloadTimer = null; }
 
             const banner = document.createElement('div');
             banner.id = 'cm-update-banner';
@@ -1249,7 +1251,11 @@
                 border: 1.5px solid rgba(255,255,255,0.4); animation: slideDown 0.3s ease;
             `;
             const verLabel = document.createElement('span');
-            verLabel.textContent = serverVersion ? `🚀 Naya version v${serverVersion} upalabdh hai!` : '🚀 Naya version upalabdh hai!';
+            verLabel.textContent = serverVersion ? `🚀 Naya version v${serverVersion} update ho gaya!` : '🚀 Naya version update ho gaya!';
+            const countLabel = document.createElement('span');
+            countLabel.style.cssText = 'opacity:0.9;font-weight:700;font-size:12px;';
+            let secondsLeft = 10;
+            countLabel.textContent = `${secondsLeft}s me auto reload...`;
             const reloadBtn = document.createElement('button');
             reloadBtn.textContent = '⚡ Abhi Reload Karein';
             reloadBtn.style.cssText = 'background: white; color: #0284c7; border: none; padding: 4px 12px; border-radius: 20px; font-weight: 800; cursor: pointer; font-size: 12px;';
@@ -1259,16 +1265,35 @@
             };
             const closeBtn = document.createElement('button');
             closeBtn.textContent = '✕';
+            closeBtn.title = 'Auto reload rok do';
             closeBtn.style.cssText = 'background: transparent; border: none; color: white; cursor: pointer; font-size: 14px; margin-left: 4px;';
-            closeBtn.onclick = () => banner.remove();
-            banner.append(verLabel, reloadBtn, closeBtn);
+            closeBtn.onclick = () => {
+                if (updateReloadTimer) { clearInterval(updateReloadTimer); updateReloadTimer = null; }
+                banner.remove();
+            };
+            banner.append(verLabel, countLabel, reloadBtn, closeBtn);
             document.body.appendChild(banner);
+
+            updateReloadTimer = setInterval(() => {
+                secondsLeft--;
+                if (secondsLeft <= 0) {
+                    if (updateReloadTimer) { clearInterval(updateReloadTimer); updateReloadTimer = null; }
+                    try { if (serverVersion) sessionStorage.setItem('cm_tab_app_version', serverVersion); } catch (_) { }
+                    window.location.reload();
+                    return;
+                }
+                countLabel.textContent = `${secondsLeft}s me auto reload...`;
+            }, 1000);
         } catch (e) { }
     }
 
-    window.addEventListener('load', () => setTimeout(checkForProjectUpdates, 5000));
+    // SSE reconnect ke baad turant check karo (server restart = naya version)
+    try { window.__cmCheckForProjectUpdates = checkForProjectUpdates; } catch (_) { }
+
+    window.addEventListener('load', () => setTimeout(checkForProjectUpdates, 3000));
     window.addEventListener('online', () => setTimeout(checkForProjectUpdates, 2000));
-    setInterval(checkForProjectUpdates, 10 * 60 * 1000);
+    // Har 60 second light check — purana tab naye version ko turant pakad le
+    setInterval(checkForProjectUpdates, 60 * 1000);
 
     // ------------------------------------------------------------------------
     // 7. SUPERADMIN CLIENT ERROR LOGS VIEWER

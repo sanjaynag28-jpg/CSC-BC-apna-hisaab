@@ -10,7 +10,7 @@ if ([string]::IsNullOrWhiteSpace($ProjectDir)) {
         $ProjectDir = Split-Path -Parent $PSScriptRoot
     }
 }
-const resolved = Resolve-Path -LiteralPath $ProjectDir -ErrorAction SilentlyContinue
+$resolved = Resolve-Path -LiteralPath $ProjectDir -ErrorAction SilentlyContinue
 if ($resolved) { $ProjectDir = $resolved.Path }
 $ProjectDir = $ProjectDir.Trim('"', "'", ' ').TrimEnd('\', '/')
 if (-not $ProjectDir -or -not (Test-Path -LiteralPath $ProjectDir)) { exit 1 }
@@ -22,6 +22,105 @@ if (-not (Test-Path -LiteralPath $logsDir)) { New-Item -ItemType Directory -Forc
 if (-not (Test-Path -LiteralPath $cfgDir)) { New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null }
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+# ---------------------------------------------------------------------------
+# Zero-flash process launcher.
+# `Start-Process -WindowStyle Hidden` par Windows kabhi-kabhi console window
+# ek pal ke liye dikha deta hai. Ye .NET route (UseShellExecute=false +
+# CreateNoWindow=true + Hidden) 100% invisible child deta hai — koi CMD /
+# PowerShell flash nahi.
+# ---------------------------------------------------------------------------
+function Start-HiddenProcess {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [string]$ArgumentLine = '',
+        [string]$WorkDir = ''
+    )
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $FilePath
+        if ($ArgumentLine) { $psi.Arguments = $ArgumentLine }
+        if ($WorkDir) { $psi.WorkingDirectory = $WorkDir }
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+        return [System.Diagnostics.Process]::Start($psi)
+    } catch { return $null }
+}
+
+function Format-ArgumentLine {
+    param([string[]]$Items)
+    $parts = @()
+    foreach ($it in $Items) {
+        if ($null -eq $it) { continue }
+        $s = [string]$it
+        if ($s -match '[\s"]') { $parts += ('"' + ($s -replace '"', '\"') + '"') } else { $parts += $s }
+    }
+    return ($parts -join ' ')
+}
+
+# ---------------------------------------------------------------------------
+# Stuck (atki hui) CMD / PowerShell window self-heal.
+# Sirf is project se related processes ko touch karta hai:
+#   - duplicate server-supervisor.bat CMD -> live node child wala rakhta hai
+#   - healthy server ke saath orphan supervisor (koi node child nahi) -> hatao
+#   - 10 min se purane silent-launch helpers -> hatao
+# ---------------------------------------------------------------------------
+function Clear-StuckProjectConsoles {
+    try {
+        $projLower = $ProjectDir.ToLowerInvariant()
+        $allProcs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue
+        $nodeChildOf = @{}
+        foreach ($np in $allProcs) {
+            if ($np.Name -ieq 'node.exe' -and $np.ParentProcessId) {
+                $nodeChildOf[[int]$np.ParentProcessId] = $true
+            }
+        }
+        $sups = @()
+        foreach ($p in $allProcs) {
+            $cl = [string]$p.CommandLine
+            if (-not $cl) { continue }
+            $clLower = $cl.ToLowerInvariant()
+            if ($p.Name -ieq 'cmd.exe' -and $clLower -like '*server-supervisor.bat*' -and $clLower -like "*$projLower*") {
+                $sups += $p
+            } elseif ($p.Name -ieq 'powershell.exe' -and $clLower -like '*silent-launch.ps1*' -and $clLower -like "*$projLower*" -and [int]$p.ProcessId -ne $PID) {
+                $ageMin = 0
+                try { $ageMin = ((Get-Date) - $p.CreationDate).TotalMinutes } catch { }
+                if ($ageMin -gt 10) {
+                    Stop-Process -Id ([int]$p.ProcessId) -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+        if ($sups.Count -eq 0) { return }
+
+        $health = Test-ServerHealth -CheckPort $port
+        $keep = $null
+        foreach ($s in $sups) {
+            if ($nodeChildOf.ContainsKey([int]$s.ProcessId)) { $keep = $s; break }
+        }
+        if (-not $keep -and $health.Ready) {
+            # Server healthy hai par kisi supervisor ke paas node child nahi:
+            # ye atka/orphan supervisor hai — port ke liye ladta hai, isliye hatao.
+            foreach ($s in $sups) {
+                if ($nodeChildOf.ContainsKey([int]$s.ProcessId)) { continue }
+                Stop-Process -Id ([int]$s.ProcessId) -Force -ErrorAction SilentlyContinue
+            }
+            return
+        }
+        if (-not $keep) {
+            $keep = ($sups | Sort-Object CreationDate -Descending | Select-Object -First 1)
+        }
+        foreach ($s in $sups) {
+            if ([int]$s.ProcessId -eq [int]$keep.ProcessId) { continue }
+            if ($nodeChildOf.ContainsKey([int]$s.ProcessId)) { continue }
+            try {
+                Stop-Process -Id ([int]$s.ProcessId) -Force -ErrorAction SilentlyContinue
+                $logLine = "[" + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') + "] [self-heal] Stuck duplicate supervisor CMD cleaned (PID " + $s.ProcessId + ")"
+                Add-Content -LiteralPath (Join-Path $logsDir 'auto-update.log') -Value $logLine -ErrorAction SilentlyContinue
+            } catch { }
+        }
+    } catch { }
+}
 
 function Read-ConfiguredPort {
     $envPath = Join-Path $ProjectDir '.env'
@@ -126,7 +225,7 @@ if ($Mode -eq 'logon' -or $Mode -eq 'open') {
     if (Test-Path -LiteralPath $openPs) {
         $bArgs = @('-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $openPs, '-ProjectDir', $ProjectDir, '-Port', "$port")
         if ($Mode -eq 'logon') { $bArgs += '-LogonOnce' }
-        Start-Process -FilePath "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList $bArgs -WorkingDirectory $ProjectDir -WindowStyle Hidden
+        $null = Start-HiddenProcess -FilePath "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentLine (Format-ArgumentLine $bArgs) -WorkDir $ProjectDir
     }
 }
 
@@ -197,6 +296,11 @@ try {
         } else {
             exit 0
         }
+    }
+
+    # Stuck / duplicate CMD windows ko safely clean karo (sirf is project ke)
+    if ($Mode -eq 'supervisor' -or $Mode -eq 'repair') {
+        Clear-StuckProjectConsoles
     }
 
     # Re-check health after acquiring mutex; if OUR server is already listening and healthy
@@ -317,7 +421,8 @@ try {
                     $foundNpm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
                     if ($foundNpm) { $npmCmd = $foundNpm } else { $npmCmd = 'npm.cmd' }
                 }
-                $pRepair = Start-Process -FilePath "$env:ComSpec" -ArgumentList @('/c', "`"`"$npmCmd`" install --omit=dev --no-audit --no-fund`"") -WorkingDirectory $ProjectDir -WindowStyle Hidden -PassThru
+                $npmArgLine = '/d /s /c ""' + $npmCmd + '" install --omit=dev --no-audit --no-fund"'
+                $pRepair = Start-HiddenProcess -FilePath "$env:ComSpec" -ArgumentLine $npmArgLine -WorkDir $ProjectDir
                 if ($pRepair) { $pRepair.WaitForExit(120000) | Out-Null }
             } catch { }
         }
@@ -442,9 +547,9 @@ try {
         if (Test-Path -LiteralPath $supBat) {
             # Safe argument list handles spaces & '&' in ProjectDir cleanly
             $argLine = '/d /s /c "' + "`"$supBat`"" + '"'
-            Start-Process -FilePath "$env:ComSpec" -ArgumentList $argLine -WorkingDirectory $ProjectDir -WindowStyle Hidden
+            $null = Start-HiddenProcess -FilePath "$env:ComSpec" -ArgumentLine $argLine -WorkDir $ProjectDir
         } else {
-            Start-Process -FilePath $resolvedNode -ArgumentList @('server.js') -WorkingDirectory $ProjectDir -WindowStyle Hidden
+            $null = Start-HiddenProcess -FilePath $resolvedNode -ArgumentLine 'server.js' -WorkDir $ProjectDir
         }
     }
 } finally {
