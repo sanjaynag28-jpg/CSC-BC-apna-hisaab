@@ -1453,10 +1453,12 @@ function triggerAgentSyncSoon(delayMs = 400) {
 /**
  * Fast inline sync called right after an Agent transaction commits so the
  * HTTP response (and immediate Customer Slip) gets the Master's official SNCode
- * instead of PENDING-*, falling back cleanly within timeoutMs if Master is offline.
+ * instead of PENDING-*. If a background exchange is already running, wait for
+ * it to finish before starting a fresh exchange that includes this new row.
  */
 async function syncAgentNowForSn(options = {}) {
     const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 1500;
+    const inFlightWaitMs = Number(options.inFlightWaitMs) > 0 ? Number(options.inFlightWaitMs) : 5000;
     try {
         const db = getDb();
         const cfg = getSyncConfigSync(db);
@@ -1467,13 +1469,12 @@ async function syncAgentNowForSn(options = {}) {
             clearTimeout(syncSoonTimer);
             syncSoonTimer = null;
         }
-        const deadline = Date.now() + timeoutMs;
-        while (syncInFlight && Date.now() < deadline) {
+        const waitDeadline = Date.now() + inFlightWaitMs;
+        while (syncInFlight && Date.now() < waitDeadline) {
             await new Promise(r => setTimeout(r, 40));
         }
         if (syncInFlight) return { ok: false, skipped: true, reason: 'in_flight_timeout' };
-        const remaining = Math.max(400, deadline - Date.now());
-        return await runAgentSyncCycle({ timeoutMs: remaining });
+        return await runAgentSyncCycle({ timeoutMs });
     } catch (err) {
         return { ok: false, offline: true, error: String(err?.message || err) };
     }

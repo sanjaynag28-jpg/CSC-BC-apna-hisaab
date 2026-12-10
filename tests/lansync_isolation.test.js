@@ -249,6 +249,93 @@ test('syncAndRefreshSn confirms official SN immediately when Master is online an
     assert.equal(offlineRow.SNCode, 'PENDING-SANJAY-2');
 });
 
+test('syncAndRefreshSn retries after an in-flight exchange so a new record gets an immediate official SN', async (t) => {
+    const origFetch = global.fetch;
+    t.after(async () => {
+        global.fetch = origFetch;
+        await closePool();
+    });
+
+    await initDatabase();
+    const db = getDb();
+    ensureSync(db);
+    db.prepare(`
+        UPDATE LanSyncConfig
+        SET SyncEnabled = 1, SyncRole = 'AGENT', MasterUrl = 'http://127.0.0.1:49999',
+            SyncKey = '1234', AgentCode = 'SANJAY', SyncUserID = 1, LastSyncAt = '2026-12-06 16:00:00'
+        WHERE ConfigID = 1
+    `).run();
+    invalidateSyncConfigCache();
+
+    let firstRequestStarted;
+    const firstStarted = new Promise(resolve => { firstRequestStarted = resolve; });
+    let requestCount = 0;
+    global.fetch = async (_url, init) => {
+        requestCount++;
+        const body = JSON.parse(init.body);
+        if (requestCount === 1) {
+            firstRequestStarted();
+            await new Promise(resolve => setTimeout(resolve, 1800));
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({ success: true, confirmedNumbers: [], serverRows: {}, tombstones: [], serverNow: '2026-12-06 16:45:00' })
+            };
+        }
+
+        assert.ok(body.rows.BCTransactions?.some(row => row.SyncUUID === 'uuid-after-inflight'));
+        return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+                success: true,
+                confirmedNumbers: [{
+                    table: 'BCTransactions',
+                    syncUUID: 'uuid-after-inflight',
+                    globalSerialNo: 5002,
+                    snCode: 'SN-5002',
+                    moduleCode: 'BC-502'
+                }],
+                serverRows: {},
+                tombstones: [],
+                serverNow: '2026-12-06 16:45:01'
+            })
+        };
+    };
+
+    const backgroundSync = runAgentSyncCycle();
+    await firstStarted;
+    const inserted = db.prepare(`
+        INSERT INTO BCTransactions (
+            UserID, ServiceType, CustomerName, Amount, GlobalSerialNo, SNCode,
+            ModuleCode, SyncStatus, SyncDirty, SyncUUID, Status
+        ) VALUES (1, 'Balance Enquiry', 'New CSC-adjacent record', 0, 3,
+            'PENDING-SANJAY-3', 'PENDING-BC-SANJAY-3', 'PENDING_SN', 1,
+            'uuid-after-inflight', 'Success')
+    `).run();
+    db.prepare(`
+        INSERT INTO UniversalTxnRegistry
+            (SourceModule, RecordID, ModuleSerialNo, ModuleCode, SNCode, SyncStatus, AgentCode, UserID)
+        VALUES ('BC', ?, 3, 'PENDING-BC-SANJAY-3', 'PENDING-SANJAY-3', 'PENDING_SN', 'SANJAY', 1)
+    `).run(inserted.lastInsertRowid);
+
+    const row = {
+        BCID: inserted.lastInsertRowid,
+        GlobalSerialNo: 3,
+        SNCode: 'PENDING-SANJAY-3',
+        ModuleCode: 'PENDING-BC-SANJAY-3',
+        SyncStatus: 'PENDING_SN'
+    };
+    const result = await syncAndRefreshSn('BCTransactions', 'BCID', row.BCID, row);
+    await backgroundSync;
+
+    assert.equal(result.ok, true);
+    assert.equal(requestCount, 2);
+    assert.equal(row.SNCode, 'SN-5002');
+    assert.equal(row.ModuleCode, 'BC-502');
+    assert.equal(row.SyncStatus, 'SYNCED');
+});
+
 test('Actor tracking stamps UpdatedByName on updates/deletes and LanUpdateEnabled toggles cleanly', async (t) => {
     t.after(async () => {
         await closePool();
