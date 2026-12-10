@@ -1,10 +1,10 @@
 {
-  "version": "1.0.159",
+  "version": "1.0.160",
   "critical": false,
   "releasedAt": "2026-12-10",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Update safety: poora download/verify ke baad hi apply; crash/supervisor restart par apply nahi, sirf Abhi Update ya PC restart par; Baad Me defer support; LAN agents update sirf Master PC se.",
+  "notes": "Cash Deposit me Aadhaar field Cash Withdrawal jaisa (12-digit format, auto-fill, customer linking); update safety aur LAN-only agent updates 1.0.159 se included.",
   "checksums": {
     "server.js": "0034b29f59969a94221fc9e3d1d80fe0f1a0e99b2cea56b6346028ac3e409f06",
     "package.json": "c21c92768276a2a0bbd45f09260987f16f7392bb092ea2e81928c29de604da18",

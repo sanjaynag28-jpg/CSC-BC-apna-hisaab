@@ -8119,7 +8119,9 @@ function setBCServiceType(serviceType, btnEl) {
         if (portalLabel) portalLabel.innerHTML = '🏦 CSP / Portal Account (Bank se Paisa Aaya 🔺) <span class="req">*</span>';
     } else if (serviceType === 'Cash Deposit') {
         document.getElementById('bcModalTitle').textContent = '📥 Cash Deposit (Khate me Jama)';
-        if (groupAadhaar) groupAadhaar.style.display = 'none';
+        // Cash Withdrawal ki tarah deposit me bhi Aadhaar field dikhe (auto-fill,
+        // 12-digit format aur customer linking sab same tarah kaam kare).
+        if (groupAadhaar) groupAadhaar.style.display = 'block';
         if (groupBank) groupBank.style.display = 'block';
         if (groupAccount) groupAccount.style.display = 'block';
         if (groupAccountBalance) groupAccountBalance.style.display = 'block';
