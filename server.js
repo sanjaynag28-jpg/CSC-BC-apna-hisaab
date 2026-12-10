@@ -59,6 +59,16 @@
 
 process.env.CMBC_DEFER_DB_INIT = '1';
 
+const updaterBootstrap = require('./utils/autoUpdater');
+if (updaterBootstrap.applyPendingUpdateAtStartup()) {
+    if (process.env.CMBC_SUPERVISOR !== '1' && process.env.pm_id === undefined && !process.env.PM2_HOME) {
+        const relaunch = updaterBootstrap.buildStandaloneRelaunch();
+        const child = require('child_process').spawn(relaunch.command, relaunch.args, relaunch.options);
+        child.unref();
+    }
+    process.exit(0);
+}
+
 const express = require('express');
 const cors = require('cors');
 const compression = require('compression');
@@ -172,37 +182,6 @@ app.use((req, res, next) => {
     }
     next();
 });
-// Active request tracking — auto-update sirf tab chalega jab koi request in-flight na ho.
-// SSE (/api/live-events) ko count nahi karte warna stream hamesha "busy" rahega.
-let activeRequests = 0;
-// Sirf asli user activity (data save) auto-update ko rok sakti hai.
-// Background housekeeping (sync heartbeat, telemetry, version report, health) ignore hoti hai.
-const UPDATE_HOUSEKEEPING_PREFIXES = [
-    '/api/sync',
-    '/api/logs',
-    '/api/system',
-    '/api/telemetry',
-    '/api/health',
-    '/api/auth',
-    '/api/license'
-];
-let lastUserActivityAt = 0;
-app.use((req, res, next) => {
-    if (req.path === '/api/live-events') return next();
-    activeRequests++;
-    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
-        const p = req.path || '';
-        if (!UPDATE_HOUSEKEEPING_PREFIXES.some(prefix => p.startsWith(prefix))) {
-            lastUserActivityAt = Date.now();
-        }
-    }
-    let done = false;
-    const dec = () => { if (!done) { done = true; activeRequests = Math.max(0, activeRequests - 1); } };
-    res.on('finish', dec);
-    res.on('close', dec);
-    next();
-});
-
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use(express.text({ type: ['text/*', 'application/json'] }));
@@ -600,6 +579,7 @@ const SILENT_BROADCAST_PATHS = [
     '/system/version-report',
     '/system/health',
     '/system/status',
+    '/system/local-stage-progress',
     '/admin/fleet/ping'
 ];
 
@@ -697,6 +677,50 @@ if (autoUpdater && autoUpdater.state) {
         } catch (_) { }
     };
 }
+
+const LOCAL_STAGE_PROGRESS_STAGES = new Set([
+    'manifest', 'download', 'download-complete', 'packages', 'ready', 'error'
+]);
+app.post('/api/system/local-stage-progress', (req, res) => {
+    if (!isStrictLoopback(req)) {
+        return res.status(403).json({ success: false, error: 'Local update progress is restricted to this PC.' });
+    }
+
+    const body = req.body || {};
+    const latestVersion = String(body.latestVersion || '');
+    const currentVersion = String(body.currentVersion || '');
+    const stage = String(body.stage || '');
+    const percent = Number(body.percent);
+    const message = String(body.message || '').trim();
+    const versionPattern = /^\d+\.\d+\.\d+$/;
+    if (!versionPattern.test(latestVersion)
+        || !versionPattern.test(currentVersion)
+        || !LOCAL_STAGE_PROGRESS_STAGES.has(stage)
+        || !Number.isFinite(percent)
+        || percent < 0
+        || percent > 100
+        || !message
+        || message.length > 600) {
+        return res.status(400).json({ success: false, error: 'Invalid local update progress payload.' });
+    }
+    if (autoUpdater.compareVersions(currentVersion, autoUpdater.getLocalVersionInfo().version) !== 0
+        || autoUpdater.compareVersions(latestVersion, currentVersion) <= 0) {
+        return res.status(409).json({ success: false, error: 'Local update progress version does not match the active Master.' });
+    }
+
+    broadcastDataChange({
+        module: 'SYSTEM_UPDATE',
+        type: 'UPDATE_STAGE_PROGRESS',
+        source: 'LOCAL_DEV',
+        latestVersion,
+        currentVersion,
+        releaseNotes: String(body.releaseNotes || '').slice(0, 300),
+        stage,
+        percent,
+        message
+    });
+    return res.json({ success: true });
+});
 
 // Dynamic Application Version Tracking (reads version.json without blocking startup)
 let _autoUpdaterRef = null;
@@ -958,7 +982,26 @@ app.get('/api/extension/config', async (req, res) => {
 });
 
 app.get('/api/system/check-update', async (req, res) => {
-    const result = await autoUpdater.checkForUpdate();
+    let result = await autoUpdater.checkForUpdate();
+    const updateStatus = autoUpdater.getUpdateStatus();
+    const stagedUpdate = autoUpdater.readStagedUpdate();
+    const currentVersion = result.currentVersion || autoUpdater.getLocalVersionInfo().version;
+    if (stagedUpdate
+        && autoUpdater.compareVersions(stagedUpdate.version, currentVersion) > 0
+        && (!result.latestVersion || autoUpdater.compareVersions(stagedUpdate.version, result.latestVersion) >= 0)) {
+        result = {
+            success: true,
+            hasUpdate: true,
+            source: stagedUpdate.source || 'LOCAL_DEV',
+            critical: false,
+            currentVersion,
+            latestVersion: stagedUpdate.version,
+            notes: stagedUpdate.notes || 'Local development update',
+            releasedAt: null
+        };
+    }
+    const stagedForTarget = Boolean(result && result.latestVersion
+        && updateStatus.stagedVersion === result.latestVersion);
     if (result && result.hasUpdate) {
         broadcastDataChange({
             type: 'UPDATE_AVAILABLE',
@@ -969,8 +1012,21 @@ app.get('/api/system/check-update', async (req, res) => {
             releasedAt: result.releasedAt,
             critical: result.critical
         });
+        if (result.source !== 'LOCAL_DEV') {
+            autoUpdater.runSilentAutoUpdate({ stageOnly: true, restartOnUpdate: false })
+                .catch((error) => console.error('[Auto-Update Staging Error]:', error.message));
+        }
     }
-    res.json(result);
+    res.json({
+        ...result,
+        updateReady: stagedForTarget && updateStatus.updateReady,
+        progressPercent: stagedForTarget ? updateStatus.progressPercent : 0,
+        progressMessage: stagedForTarget
+            ? updateStatus.progressMessage
+            : 'Code aur npm packages ka download shuru hone wala hai.',
+        downloadedBytes: stagedForTarget ? updateStatus.downloadedBytes : 0,
+        totalBytes: stagedForTarget ? updateStatus.totalBytes : 0
+    });
 });
 
 app.post('/api/system/version-report', async (req, res) => {
@@ -1083,8 +1139,8 @@ async function mountDeferredRoutesAndFinalize() {
                 reason: 'Ek database transaction abhi chal raha hai — data suraksha ke liye 2 second me dubara try karein.'
             });
         }
-        const force = Boolean(req.body && req.body.force !== false);
-        const result = await autoUpdater.runSilentAutoUpdate({ force, restartOnUpdate: true });
+        const result = await autoUpdater.applyStagedUpdate();
+        if (!result.success) return res.status(result.skipped ? 409 : 400).json(result);
         res.json(result);
     });
 
@@ -1483,17 +1539,8 @@ function startServer() {
                 });
             } catch (_) { }
 
-// Smart Proactive Auto-Update Engine (Immediate Zero-Touch Delivery):
-// 1. Boot ke 8s baad pehla check, agar app busy ho to har 15s me retry karega (max 8 attempts).
-// 2. Har 2 minute me fast background check (purana version turant update ho jaye).
-// 3. Raat 2:30 AM scheduler.
-// Auto-update must not restart the server while someone is actively working.
-// Ek khuli screen (SSE) "kaam" nahi hai — sirf last 60s me koi data-save (write)
-// hua ho to update ko rokte hain. Isse purana version bina rukavat update hota hai.
-const UPDATE_IDLE_GRACE_MS = 60 * 1000;
-const isServerIdleForUpdate = () => activeRequests === 0
-    && getActiveTransactions() === 0
-    && (Date.now() - lastUserActivityAt) >= UPDATE_IDLE_GRACE_MS;
+// Background checks only stage and verify updates; applying requires a user choice
+// or a restart, where the bootstrap applies a fully staged update before app modules load.
 
 // Naya version milte hi sabhi khuli screens ko turant batao (reload banner ke liye)
 let lastBroadcastUpdateVersion = '';
@@ -1522,9 +1569,8 @@ function scheduleBootAutoUpdate() {
         attempts++;
         try {
             const res = await autoUpdater.runSilentAutoUpdate({
-                restartOnUpdate: true,
-                requireIdle: true,
-                isIdle: isServerIdleForUpdate
+                restartOnUpdate: false,
+                stageOnly: true
             });
             if (res && res.updated) return;
             if (res && res.skipped) {
@@ -1540,8 +1586,8 @@ function scheduleBootAutoUpdate() {
 }
 scheduleBootAutoUpdate();
 
-// Har 2 minute me fast background check (Sanjay ji ke push karte hi sabhi PC par bina restart update)
-autoUpdater.startPeriodicCheck(2 * 60 * 1000, isServerIdleForUpdate, broadcastUpdateAvailable);
+// Har 2 minute mein update check aur background staging; apply user/restart par hoga.
+autoUpdater.startPeriodicCheck(2 * 60 * 1000, broadcastUpdateAvailable);
 
 scheduleNightlyUpdate();
         });
@@ -1589,8 +1635,7 @@ async function runRecurring() {
     }
 }
 
-// Raat ka auto-update scheduler: roz 2:30 AM local time.
-// Boot ke baad bhi ek check hota hai, isliye purana install bhi turant update ho jata hai.
+// Raat 2:30 AM par check/stage karein; update restart ke baad hi apply hota hai.
 function scheduleNightlyUpdate() {
     const now = new Date();
     const next = new Date(now);
@@ -1599,20 +1644,16 @@ function scheduleNightlyUpdate() {
 
     console.log(`🕝 [Auto-Update] Next check: ${next.toLocaleString()}`);
     setTimeout(async () => {
-        let result = null;
         try {
-            result = await autoUpdater.runSilentAutoUpdate({
-                restartOnUpdate: true,
-                requireIdle: true,
-                isIdle: isServerIdleForUpdate
+            const result = await autoUpdater.runSilentAutoUpdate({
+                restartOnUpdate: false,
+                stageOnly: true
             });
-        } catch (_) { }
-
-        // Agar app busy tha to agle din ka wait na karo — 30 min baad dobara try karo.
-        if (result && result.skipped && /busy/i.test(String(result.reason || ''))) {
-            console.log('⏳ [Auto-Update] App busy tha — 30 minute baad dobara try hoga.');
-            setTimeout(() => scheduleNightlyUpdate(), 30 * 60 * 1000);
-            return;
+            if (result && !result.success && result.error) {
+                console.error('[Auto-Update Nightly Staging Error]:', result.error);
+            }
+        } catch (error) {
+            console.error('[Auto-Update Nightly Check Error]:', error.message);
         }
         scheduleNightlyUpdate();
     }, next.getTime() - now.getTime());

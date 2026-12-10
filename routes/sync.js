@@ -18,7 +18,9 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { getDb, closePool, getReplicaDbPath, readSyncMode, switchActiveDb } = require('../database/db');
 const { getJwtSecret, isLoopback } = require('../middleware/auth');
+const { clearStaffPermissionCache } = require('../middleware/staffPermissions');
 const { ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
+const { resolveStaffPermissions } = require('../utils/pagePermissions');
 const { processMasterExchange, runAgentSyncCycle, getPendingSyncCount, discoverMasterOnLan, discoverMastersOnLan, readMasterShopProfile, applyMasterShopProfileOnAgent } = require('../utils/lanSync');
 
 function localTsMs(value) {
@@ -588,11 +590,130 @@ router.post('/verify-agent', async (req, res) => {
                 ownerName: u.OwnerName || u.Username,
                 agentCode: cleanCode,
                 masterUserId,
+                role: u.Role,
+                parentUserId: u.ParentUserID || null,
+                permissions: u.Role === 'Staff' ? resolveStaffPermissions(u.PermissionsJson) : null,
                 shopProfile
             }
         });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// POST /api/sync/agent-profile - Master returns only the current Staff permission profile
+router.post('/agent-profile', (req, res) => {
+    try {
+        const db = getDb();
+        ensureSyncSchema(db);
+        const cfg = getSyncConfigSync(db);
+        const syncKey = String(req.headers['x-sync-key'] || '');
+        if (!cfg.syncEnabled || cfg.syncRole !== 'MASTER' || !cfg.syncKey || syncKey !== cfg.syncKey) {
+            return res.status(401).json({ success: false, error: 'Agent profile refresh authenticate nahi hua.' });
+        }
+
+        const username = String(req.body?.username || '').trim();
+        if (!username) {
+            return res.status(400).json({ success: false, error: 'Agent username zaroori hai.' });
+        }
+        const user = db.prepare(`
+            SELECT UserID, Username, ShopName, OwnerName, Role, ParentUserID, PermissionsJson
+            FROM "Users" WHERE LOWER("Username") = LOWER(?) AND "IsActive" = 1 LIMIT 1
+        `).get(username);
+        if (!user || user.Role !== 'Staff') {
+            return res.status(404).json({ success: false, error: 'Active Staff profile nahi mila.' });
+        }
+
+        res.json({
+            success: true,
+            user: {
+                username: user.Username,
+                shopName: user.ShopName,
+                ownerName: user.OwnerName || user.Username,
+                role: user.Role,
+                parentUserId: user.ParentUserID || null,
+                permissions: resolveStaffPermissions(user.PermissionsJson)
+            }
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// POST /api/sync/refresh-agent-profile - Agent refreshes saved permissions from its Master
+router.post('/refresh-agent-profile', async (req, res) => {
+    try {
+        const db = getDb();
+        ensureSyncSchema(db);
+        const cfg = getSyncConfigSync(db);
+        if (!cfg.syncEnabled || cfg.syncRole !== 'AGENT') {
+            return res.json({ success: true, refreshed: false });
+        }
+        if (!req.user || req.user.Role !== 'Staff') {
+            return res.status(403).json({ success: false, error: 'Agent Staff login zaroori hai.' });
+        }
+
+        const actorId = Number(req.user.ActualUserID || req.user.UserID);
+        const localUser = db.prepare(`
+            SELECT UserID, Username FROM "Users" WHERE UserID = ? AND IsActive = 1 LIMIT 1
+        `).get(actorId);
+        if (!localUser || Number(localUser.UserID) === 1) {
+            return res.status(404).json({ success: false, error: 'Local Agent Staff account nahi mila.' });
+        }
+        if (!cfg.masterUrl || !cfg.syncKey) {
+            return res.status(503).json({ success: false, error: 'Master connection settings available nahi hain.' });
+        }
+
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 4000);
+        let masterResponse;
+        try {
+            masterResponse = await fetch(`${cfg.masterUrl}/api/sync/agent-profile`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Sync-Key': cfg.syncKey
+                },
+                body: JSON.stringify({ username: localUser.Username }),
+                signal: ctrl.signal
+            });
+        } finally {
+            clearTimeout(timer);
+        }
+        const masterData = await masterResponse.json().catch(() => ({}));
+        if (!masterResponse.ok || !masterData.success || !masterData.user) {
+            return res.status(502).json({
+                success: false,
+                error: masterData.error || `Master profile refresh fail hua (HTTP ${masterResponse.status}).`
+            });
+        }
+        if (String(masterData.user.username || '').toLowerCase() !== String(localUser.Username || '').toLowerCase()
+            || masterData.user.role !== 'Staff' || !Array.isArray(masterData.user.permissions)) {
+            return res.status(502).json({ success: false, error: 'Master se aaya Staff profile match nahi hua.' });
+        }
+
+        const permissions = resolveStaffPermissions(masterData.user.permissions);
+        db.prepare(`
+            UPDATE "Users"
+            SET "Role" = 'Staff', "ParentUserID" = ?, "PermissionsJson" = ?, "ShopName" = ?, "OwnerName" = ?,
+                "UpdatedAt" = datetime('now', 'localtime')
+            WHERE "UserID" = ?
+        `).run(
+            masterData.user.parentUserId || null,
+            JSON.stringify(permissions),
+            masterData.user.shopName || '',
+            masterData.user.ownerName || localUser.Username,
+            localUser.UserID
+        );
+        clearStaffPermissionCache(localUser.UserID);
+
+        res.json({
+            success: true,
+            refreshed: true,
+            user: { Role: 'Staff', Permissions: permissions }
+        });
+    } catch (err) {
+        res.status(502).json({ success: false, error: err.message });
     }
 });
 
@@ -740,19 +861,57 @@ router.post('/agent-login', async (req, res) => {
 
             const hash = await bcrypt.hash(password, 10);
             agentUserRow = db.prepare('SELECT * FROM "Users" WHERE LOWER("Username") = LOWER(?) AND "IsActive" = 1 LIMIT 1').get(username);
-            if (agentUserRow && Number(agentUserRow.UserID) !== 1 && agentUserRow.Role !== 'SuperAdmin' && agentUserRow.Role !== 'Staff') {
+            if (agentUserRow && Number(agentUserRow.UserID) !== 1 && agentUserRow.Role !== 'SuperAdmin'
+                && (agentUserRow.Role === 'Staff' || verifiedProfile.role === 'Staff')) {
+                const role = verifiedProfile.role || agentUserRow.Role || 'User';
+                const permissionsJson = role === 'Staff'
+                    ? JSON.stringify(resolveStaffPermissions(
+                        Array.isArray(verifiedProfile.permissions)
+                            ? verifiedProfile.permissions
+                            : agentUserRow.PermissionsJson
+                    ))
+                    : null;
                 db.prepare(`
                     UPDATE "Users"
-                    SET "PasswordHash" = ?, "ShopName" = ?, "OwnerName" = ?, "IsActive" = 1, "UpdatedAt" = datetime('now', 'localtime')
+                    SET "PasswordHash" = ?, "ShopName" = ?, "OwnerName" = ?, "Role" = ?, "ParentUserID" = ?,
+                        "PermissionsJson" = ?, "IsActive" = 1, "UpdatedAt" = datetime('now', 'localtime')
+                    WHERE "UserID" = ?
+                `).run(
+                    hash,
+                    verifiedProfile.shopName,
+                    verifiedProfile.ownerName,
+                    role,
+                    verifiedProfile.parentUserId || null,
+                    permissionsJson,
+                    agentUserRow.UserID
+                );
+                agentUserRow = db.prepare('SELECT * FROM "Users" WHERE "UserID" = ?').get(agentUserRow.UserID);
+            } else if (agentUserRow && Number(agentUserRow.UserID) !== 1 && agentUserRow.Role !== 'SuperAdmin') {
+                db.prepare(`
+                    UPDATE "Users"
+                    SET "PasswordHash" = ?, "ShopName" = ?, "OwnerName" = ?, "IsActive" = 1,
+                        "UpdatedAt" = datetime('now', 'localtime')
                     WHERE "UserID" = ?
                 `).run(hash, verifiedProfile.shopName, verifiedProfile.ownerName, agentUserRow.UserID);
                 agentUserRow = db.prepare('SELECT * FROM "Users" WHERE "UserID" = ?').get(agentUserRow.UserID);
             } else if (!agentUserRow) {
                 const apiToken = crypto.randomBytes(24).toString('hex');
+                const role = verifiedProfile.role || 'User';
                 const ins = db.prepare(`
-                    INSERT INTO "Users" ("Username", "PasswordHash", "ShopName", "OwnerName", "Role", "IsActive", "ApiToken", "ParentUserID", "CreatedAt", "UpdatedAt")
-                    VALUES (?, ?, ?, ?, 'User', 1, ?, NULL, datetime('now', 'localtime'), datetime('now', 'localtime'))
-                `).run(verifiedProfile.username, hash, verifiedProfile.shopName, verifiedProfile.ownerName, apiToken);
+                    INSERT INTO "Users" ("Username", "PasswordHash", "ShopName", "OwnerName", "Role", "IsActive", "ApiToken", "ParentUserID", "PermissionsJson", "CreatedAt", "UpdatedAt")
+                    VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, datetime('now', 'localtime'), datetime('now', 'localtime'))
+                `).run(
+                    verifiedProfile.username,
+                    hash,
+                    verifiedProfile.shopName,
+                    verifiedProfile.ownerName,
+                    role,
+                    apiToken,
+                    verifiedProfile.parentUserId || null,
+                    role === 'Staff' && Array.isArray(verifiedProfile.permissions)
+                        ? JSON.stringify(resolveStaffPermissions(verifiedProfile.permissions))
+                        : null
+                );
                 agentUserRow = db.prepare('SELECT * FROM "Users" WHERE "UserID" = ?').get(ins.lastInsertRowid);
             }
 
@@ -795,7 +954,10 @@ router.post('/agent-login', async (req, res) => {
             OwnerName: agentUserRow.OwnerName || agentUserRow.Username,
             ActorName: agentUserRow.OwnerName || agentUserRow.Username,
             Role: agentUserRow.Role || 'User',
-            IsStaff: false,
+            IsStaff: agentUserRow.Role === 'Staff',
+            Permissions: agentUserRow.Role === 'Staff'
+                ? resolveStaffPermissions(agentUserRow.PermissionsJson)
+                : null,
             // Agent session sirf Shared Master replica DB par valid hai. OWN_PC
             // par switch hote hi middleware ise reject karke local identity deta hai.
             dataMode: 'SHARED_MASTER'
@@ -986,7 +1148,36 @@ router.post('/exchange', (req, res) => {
     }
 });
 
-let cachedLanBundle = { version: null, buf: null };
+const LAN_BUNDLE_SKIP_DIRS = new Set([
+    'database/data', 'logs', 'uploads', 'backups', 'temp_update_extract', 'scratch', 'dist', 'build', 'tmp'
+]);
+const LAN_BUNDLE_SKIP_EXTENSIONS = ['.db', '.db-wal', '.db-shm', '.db-journal', '.log', '.zip'];
+let cachedLanBundle = { version: null, fingerprint: null, buf: null, etag: null };
+
+function getLanBundleSourceFingerprint(rootDir) {
+    const hash = crypto.createHash('sha256');
+    const walk = (dir) => {
+        const entries = fs.readdirSync(dir, { withFileTypes: true })
+            .sort((a, b) => a.name.localeCompare(b.name));
+        for (const entry of entries) {
+            if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+            const fullPath = path.join(dir, entry.name);
+            const relativePath = path.relative(rootDir, fullPath).replace(/\\/g, '/');
+            const normalizedPath = relativePath.toLowerCase();
+            if (entry.isDirectory()) {
+                if (LAN_BUNDLE_SKIP_DIRS.has(entry.name.toLowerCase()) || LAN_BUNDLE_SKIP_DIRS.has(normalizedPath)) continue;
+                walk(fullPath);
+            } else if (entry.isFile()) {
+                const lowerName = entry.name.toLowerCase();
+                if (LAN_BUNDLE_SKIP_EXTENSIONS.some((ext) => lowerName.endsWith(ext))) continue;
+                const stat = fs.statSync(fullPath);
+                hash.update(`${relativePath}\0${stat.size}\0${stat.mtimeMs}\0${stat.ctimeMs}\n`);
+            }
+        }
+    };
+    walk(rootDir);
+    return hash.digest('hex');
+}
 
 function readLocalVersionMeta() {
     try {
@@ -1049,20 +1240,56 @@ router.get('/update-bundle', (req, res) => {
 
         const meta = readLocalVersionMeta();
         const ver = meta.version || '1.0.0';
-        if (!cachedLanBundle.buf || cachedLanBundle.version !== ver) {
+        const rootDir = path.join(__dirname, '..');
+        const fingerprint = getLanBundleSourceFingerprint(rootDir);
+        if (!cachedLanBundle.buf || cachedLanBundle.version !== ver || cachedLanBundle.fingerprint !== fingerprint) {
             const { createZipFromFolder } = require('../utils/zip');
-            const rootDir = path.join(__dirname, '..');
             const zipBuf = createZipFromFolder(rootDir, {
-                skipDirs: ['database/data', 'logs', 'uploads', 'backups', 'temp_update_extract', 'scratch', 'dist', 'build', 'tmp'],
-                skipExtensions: ['.db', '.db-wal', '.db-shm', '.db-journal', '.log', '.zip']
+                skipDirs: [...LAN_BUNDLE_SKIP_DIRS],
+                skipExtensions: LAN_BUNDLE_SKIP_EXTENSIONS
             });
-            cachedLanBundle = { version: ver, buf: zipBuf };
+            if (getLanBundleSourceFingerprint(rootDir) !== fingerprint) {
+                return res.status(503).json({ success: false, error: 'Project files badalte samay update bundle bana; retry karein.' });
+            }
+            cachedLanBundle = {
+                version: ver,
+                fingerprint,
+                buf: zipBuf,
+                etag: `"${crypto.createHash('sha256').update(zipBuf).digest('hex')}"`
+            };
         }
 
         res.setHeader('Content-Type', 'application/zip');
         res.setHeader('Content-Disposition', `attachment; filename="cash-management-lan-v${ver}.zip"`);
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('ETag', cachedLanBundle.etag);
+        const rangeHeader = String(req.headers.range || '');
+        const ifRange = String(req.headers['if-range'] || '');
+        const mayResume = rangeHeader && (!ifRange || ifRange === cachedLanBundle.etag);
+        if (mayResume) {
+            const match = rangeHeader.match(/^bytes=(\d+)-(\d*)$/i);
+            if (!match) {
+                res.status(416);
+                res.setHeader('Content-Range', `bytes */${cachedLanBundle.buf.length}`);
+                return res.end();
+            }
+            const start = Number(match[1]);
+            const requestedEnd = match[2] ? Number(match[2]) : cachedLanBundle.buf.length - 1;
+            if (start >= cachedLanBundle.buf.length || requestedEnd < start) {
+                res.status(416);
+                res.setHeader('Content-Range', `bytes */${cachedLanBundle.buf.length}`);
+                return res.end();
+            }
+            const end = Math.min(requestedEnd, cachedLanBundle.buf.length - 1);
+            const chunk = cachedLanBundle.buf.subarray(start, end + 1);
+            res.status(206);
+            res.setHeader('Content-Range', `bytes ${start}-${end}/${cachedLanBundle.buf.length}`);
+            res.setHeader('Content-Length', chunk.length);
+            return res.end(chunk);
+        }
         res.setHeader('Content-Length', cachedLanBundle.buf.length);
-        res.send(cachedLanBundle.buf);
+        return res.end(cachedLanBundle.buf);
     } catch (err) {
         console.error('[LAN Update Bundle Error]:', err);
         res.status(500).json({ success: false, error: err.message });

@@ -42,7 +42,7 @@ router.post('/users', async (req, res) => {
         const isStaffAccount = targetRole === 'Staff';
         const resolvedParentId = isStaffAccount ? (parseInt(parentUserId, 10) || Number(req.user?.UserID) || 1) : null;
 
-        // Staff permissions: array provided -> use it; not provided -> safe defaults.
+        // Staff permissions: array provided -> use it; not provided -> all sidebar pages.
         const normalizedPermissions = normalizePermissions(permissions);
         const permissionsJson = isStaffAccount
             ? JSON.stringify(normalizedPermissions === null ? DEFAULT_STAFF_PERMISSIONS : normalizedPermissions)

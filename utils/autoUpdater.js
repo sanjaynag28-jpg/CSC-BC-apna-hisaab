@@ -17,17 +17,22 @@
 
 const fs = require('fs');
 const path = require('path');
+const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
 const os = require('os');
 const { execFileSync, spawn } = require('child_process');
+const { pipeline } = require('stream');
+const { createRequire } = require('module');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const VERSION_FILE = path.join(ROOT_DIR, 'version.json');
 const PKG_FILE = path.join(ROOT_DIR, 'package.json');
 const LOG_DIR = path.join(ROOT_DIR, 'logs');
 const LOG_FILE = path.join(LOG_DIR, 'auto-update.log');
-const TMP_DIR = path.join(os.tmpdir(), 'cmbc-auto-update-tmp');
+const STAGING_DIR = path.join(ROOT_DIR, '.auto-update-staging');
+const PENDING_UPDATE_FILE = path.join(STAGING_DIR, 'pending-update.json');
+const TMP_DIR = path.join(STAGING_DIR, 'download-cache');
 const LOCK_FILE = path.join(LOG_DIR, '.auto_update.lock');
 const UPDATING_FLAG_FILE = path.join(LOG_DIR, '.updating');
 
@@ -87,6 +92,7 @@ const PROTECTED_RELATIVE_PATHS = new Set([
     'logs',
     'bin',
     '.auto-update-tmp',
+    '.auto-update-staging',
     '.previous-release',
     '.antigravity',
     'database/data',
@@ -103,6 +109,17 @@ const PROTECTED_RELATIVE_PATHS = new Set([
 
 // These tracked files are expected to differ locally and must survive an update.
 const LOCAL_DATA_FILES = new Set(['version.json', 'config/licenses.json', 'extension/manifest.json']);
+const LOCAL_UPDATE_SKIP_DIRS = new Set([
+    'database/data', 'database/backups', 'logs', 'backups',
+    'public/uploads', 'uploads', 'scratch', 'dist', 'build', 'tmp',
+    'temp_update_extract'
+]);
+const LOCAL_UPDATE_SKIP_FILES = new Set(['config/licenses.json', 'config/telemetry-admin.local.json']);
+const LOCAL_UPDATE_SKIP_EXTENSIONS = [
+    '.db', '.db-wal', '.db-shm', '.db-journal', '.sqlite', '.sqlite3',
+    '.sqlite-wal', '.sqlite-shm', '.sqlite-journal', '.mdf', '.ldf', '.ndf',
+    '.bak', '.log', '.zip'
+];
 
 const state = {
     checking: false,
@@ -118,6 +135,9 @@ const state = {
     lastResult: 'idle',
     currentVersion: null,
     latestVersion: null,
+    stagedVersion: null,
+    updateReady: false,
+    backgroundStaging: false,
     releaseNotes: null,
     lastError: null,
     failedVersion: null,
@@ -125,6 +145,7 @@ const state = {
     periodicTimer: null,
     periodicIntervalMs: null
 };
+let lastPendingMetadataError = null;
 
 function setProgress(stage, percent, message) {
     state.stage = stage;
@@ -139,10 +160,11 @@ function setProgress(stage, percent, message) {
     if (typeof state.onProgress === 'function') {
         try {
             state.onProgress({
-                type: 'UPDATE_PROGRESS',
+                type: state.backgroundStaging ? 'UPDATE_STAGE_PROGRESS' : 'UPDATE_PROGRESS',
                 stage,
                 percent,
                 message,
+                backgroundStaging: state.backgroundStaging,
                 time: timeStr,
                 currentVersion: state.currentVersion,
                 latestVersion: state.latestVersion
@@ -244,10 +266,42 @@ function validateArchiveVersion(archiveDir, expectedVersion) {
     if (!isRemoteInfoForBranch(info)) {
         return { ok: false, reason: `Archive branch '${info.branch || 'unknown'}' hai, expected '${BRANCH}'` };
     }
-    if (expectedVersion && compareVersions(info.version, expectedVersion) < 0) {
-        return { ok: false, reason: `Archive stale hai (v${info.version} < expected v${expectedVersion})` };
+    if (expectedVersion && compareVersions(info.version, expectedVersion) !== 0) {
+        return { ok: false, reason: `Archive version mismatch hai (v${info.version} != expected v${expectedVersion})` };
     }
     return { ok: true, version: info.version };
+}
+
+function validateArchiveChecksums(archiveDir) {
+    const info = readVersionInfoFromDir(archiveDir);
+    const requiredFiles = [
+        'server.js',
+        'package.json',
+        'package-lock.json',
+        'database/sqlite_schema.sql',
+        'database/db.js'
+    ];
+    if (!info || !info.checksums || typeof info.checksums !== 'object') {
+        return { ok: false, reason: 'Downloaded update has no critical-file checksum manifest' };
+    }
+
+    for (const rel of requiredFiles) {
+        const expected = String(info.checksums[rel] || '').toLowerCase();
+        if (!/^[a-f0-9]{64}$/.test(expected)) {
+            return { ok: false, reason: `Downloaded update has no valid SHA256 checksum for ${rel}` };
+        }
+        try {
+            const actual = crypto.createHash('sha256')
+                .update(fs.readFileSync(path.join(archiveDir, rel)))
+                .digest('hex');
+            if (actual !== expected) {
+                return { ok: false, reason: `Downloaded update checksum mismatch for ${rel}` };
+            }
+        } catch (error) {
+            return { ok: false, reason: `Could not verify downloaded ${rel}: ${error.message}` };
+        }
+    }
+    return { ok: true };
 }
 
 function fileHash(filePath) {
@@ -298,14 +352,21 @@ function curlFetchFallback(url, destPath = null, timeoutMs = 15000) {
     if (!destPath && url.includes('api.github.com/repos/')) {
         commonArgs.push('-H', 'Accept: application/vnd.github.raw+json');
     }
-    const attempts = [
-        [...commonArgs, '--doh-url', 'https://cloudflare-dns.com/dns-query', url],
-        [...commonArgs, url]
+    const dohArgs = ['--doh-url', 'https://cloudflare-dns.com/dns-query'];
+    const transferArgs = (withDoh, resume) => [
+        ...commonArgs,
+        ...(withDoh ? dohArgs : []),
+        ...(destPath && resume ? ['--continue-at', '-'] : []),
+        url,
+        ...(destPath ? ['-o', destPath] : [])
     ];
+    const attempts = destPath
+        ? [transferArgs(true, true), transferArgs(false, true), transferArgs(false, false)]
+        : [transferArgs(true, false), transferArgs(false, false)];
     for (const args of attempts) {
         try {
             if (destPath) {
-                execFileSync('curl.exe', [...args, '-o', destPath], { stdio: 'ignore', timeout: timeoutMs * 2 + 5000, windowsHide: true });
+                execFileSync('curl.exe', args, { stdio: 'ignore', timeout: timeoutMs * 2 + 5000, windowsHide: true });
                 return destPath;
             }
             return execFileSync('curl.exe', args, { encoding: 'utf8', timeout: timeoutMs + 3000, windowsHide: true });
@@ -367,104 +428,237 @@ function verifyZipFile(filePath) {
         const st = fs.statSync(filePath);
         if (st.size < 10000) return false;
         const fd = fs.openSync(filePath, 'r');
-        const sig = Buffer.alloc(4);
-        fs.readSync(fd, sig, 0, 4, 0);
-        fs.closeSync(fd);
-        return sig[0] === 0x50 && sig[1] === 0x4B; // 'PK'
+        try {
+            const tailLength = Math.min(st.size, 22 + 0xffff);
+            const tail = Buffer.alloc(tailLength);
+            fs.readSync(fd, tail, 0, tailLength, st.size - tailLength);
+            for (let i = tail.length - 22; i >= 0; i--) {
+                if (tail.readUInt32LE(i) !== 0x06054b50) continue;
+                const commentLength = tail.readUInt16LE(i + 20);
+                if (i + 22 + commentLength !== tail.length) continue;
+                if (tail.readUInt16LE(i + 4) !== 0 || tail.readUInt16LE(i + 6) !== 0) return false;
+                const diskEntries = tail.readUInt16LE(i + 8);
+                const totalEntries = tail.readUInt16LE(i + 10);
+                if (diskEntries !== totalEntries || totalEntries === 0 || totalEntries === 0xffff) return false;
+                const centralSize = tail.readUInt32LE(i + 12);
+                const centralOffset = tail.readUInt32LE(i + 16);
+                const eocdOffset = st.size - tailLength + i;
+                return centralOffset + centralSize <= eocdOffset;
+            }
+            return false;
+        } finally {
+            fs.closeSync(fd);
+        }
     } catch (_) {
         return false;
     }
 }
 
-function downloadFile(url, destPath, timeoutMs = 60000, redirects = 0) {
+function downloadFile(url, destPath, timeoutMs = 60000, redirects = 0, options = {}) {
     return new Promise((resolve, reject) => {
         if (redirects > 5) return reject(new Error('Too many redirects'));
-        let ws = null;
+        let parsedUrl;
+        try {
+            parsedUrl = new URL(url);
+        } catch (err) {
+            return reject(err);
+        }
+        const requestFn = parsedUrl.protocol === 'https:' ? https : parsedUrl.protocol === 'http:' ? http : null;
+        if (!requestFn) return reject(new Error(`Unsupported update URL protocol: ${parsedUrl.protocol}`));
+
+        const etagPath = `${destPath}.etag`;
+        if (options.forceRestart) {
+            try { fs.writeFileSync(destPath, Buffer.alloc(0)); } catch (_) { }
+            try { fs.unlinkSync(etagPath); } catch (_) { }
+        }
+
+        let existingBytes = 0;
+        try { existingBytes = fs.statSync(destPath).size; } catch (_) { }
+        let previousEtag = '';
+        try { previousEtag = fs.readFileSync(etagPath, 'utf8').trim(); } catch (_) { }
+
+        const headers = {
+            'User-Agent': 'CSC-BC-Apna-Hisaab-Updater/1.0',
+            ...(options.headers || {})
+        };
+        if (existingBytes > 0) {
+            headers.Range = `bytes=${existingBytes}-`;
+            if (previousEtag && !/^W\//i.test(previousEtag)) headers['If-Range'] = previousEtag;
+        }
+
         let settled = false;
-        const fail = (err) => {
+        let responseStarted = false;
+        const finishWithError = (err, allowCurl = false) => {
             if (settled) return;
             settled = true;
-            if (ws) {
-                try { ws.destroy(); } catch (_) { }
-            }
-            try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch (_) { }
-            if (redirects === 0 && process.platform === 'win32') {
+            const canUseCurl = allowCurl && redirects === 0 && process.platform === 'win32' &&
+                parsedUrl.protocol === 'https:' && !headers['X-Sync-Key'];
+            if (canUseCurl) {
                 try {
                     curlFetchFallback(url, destPath, timeoutMs);
-                    if (verifyZipFile(destPath)) return resolve(destPath);
-                    try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch (_) { }
+                    if (verifyZipFile(destPath)) {
+                        try { fs.unlinkSync(etagPath); } catch (_) { }
+                        const finalSize = fs.statSync(destPath).size;
+                        state.downloadedBytes = finalSize;
+                        state.totalBytes = finalSize;
+                        setProgress('download', 70, `${options.label || 'GitHub'} bundle download complete: ${(finalSize / (1024 * 1024)).toFixed(2)} MB (100%)`);
+                        return resolve(destPath);
+                    }
                 } catch (_) { }
             }
             reject(err);
         };
-        const req = https.get(url, {
-            headers: { 'User-Agent': 'CSC-BC-Apna-Hisaab-Updater/1.0' }
-        }, (res) => {
+
+        const req = requestFn.get(parsedUrl, { headers }, (res) => {
+            responseStarted = true;
             if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
                 res.resume();
                 let nextUrl;
-                try { nextUrl = new URL(res.headers.location, url).toString(); } catch (e) { return fail(e); }
-                settled = true;
-                return downloadFile(nextUrl, destPath, timeoutMs, redirects + 1).then(resolve, reject);
+                try { nextUrl = new URL(res.headers.location, url).toString(); } catch (e) { return finishWithError(e); }
+                const next = new URL(nextUrl);
+                if (parsedUrl.protocol === 'https:' && next.protocol !== 'https:') {
+                    return finishWithError(new Error('Refusing HTTPS downgrade for update download'));
+                }
+                const nextOptions = { ...options, headers: { ...(options.headers || {}) } };
+                if (headers['X-Sync-Key'] && next.origin !== parsedUrl.origin) {
+                    return finishWithError(new Error('Refusing cross-origin LAN update redirect'));
+                }
+                return downloadFile(nextUrl, destPath, timeoutMs, redirects + 1, nextOptions).then(resolve, reject);
             }
-            if (res.statusCode !== 200) {
+            if (res.statusCode === 416) {
                 res.resume();
-                return fail(new Error(`Download failed with HTTP ${res.statusCode}`));
+                const rangeMatch = String(res.headers['content-range'] || '').match(/^bytes \*\/(\d+)$/i);
+                const remoteSize = rangeMatch ? Number(rangeMatch[1]) : -1;
+                if (remoteSize === existingBytes && verifyZipFile(destPath)) {
+                    settled = true;
+                    try { fs.unlinkSync(etagPath); } catch (_) { }
+                    return resolve(destPath);
+                }
+                if (!options.rangeRestarted) {
+                    return downloadFile(url, destPath, timeoutMs, redirects, {
+                        ...options,
+                        forceRestart: true,
+                        rangeRestarted: true
+                    }).then(resolve, reject);
+                }
+                return finishWithError(new Error('Server rejected the resumed download range'));
             }
-            const totalBytes = Number(res.headers['content-length'] || 0) || 0;
-            let downloadedBytes = 0;
+
+            const statusCode = Number(res.statusCode);
+            if (statusCode !== 200 && statusCode !== 206) {
+                res.resume();
+                return finishWithError(new Error(`Download failed with HTTP ${statusCode}`));
+            }
+
+            let offset = 0;
+            let totalBytes = Number(res.headers['content-length'] || 0) || 0;
+            let append = false;
+            if (statusCode === 206) {
+                const rangeMatch = String(res.headers['content-range'] || '').match(/^bytes (\d+)-(\d+)\/(\d+|\*)$/i);
+                if (!rangeMatch) {
+                    res.resume();
+                    return finishWithError(new Error('Server returned an invalid Content-Range'));
+                }
+                const start = Number(rangeMatch[1]);
+                const end = Number(rangeMatch[2]);
+                if (start !== existingBytes || end < start || (rangeMatch[3] !== '*' && end >= Number(rangeMatch[3]))) {
+                    res.resume();
+                    if (!options.rangeRestarted) {
+                        return downloadFile(url, destPath, timeoutMs, redirects, {
+                            ...options,
+                            forceRestart: true,
+                            rangeRestarted: true
+                        }).then(resolve, reject);
+                    }
+                    return finishWithError(new Error('Server returned a mismatched Content-Range'));
+                }
+                offset = start;
+                append = start > 0;
+                totalBytes = rangeMatch[3] === '*' ? (totalBytes ? start + totalBytes : 0) : Number(rangeMatch[3]);
+                const responseEtag = String(res.headers.etag || '').trim();
+                if (previousEtag && responseEtag && previousEtag !== responseEtag) {
+                    res.resume();
+                    if (!options.rangeRestarted) {
+                        return downloadFile(url, destPath, timeoutMs, redirects, {
+                            ...options,
+                            forceRestart: true,
+                            rangeRestarted: true
+                        }).then(resolve, reject);
+                    }
+                    return finishWithError(new Error('Update bundle changed during resumed download'));
+                }
+            } else if (existingBytes > 0) {
+                logUpdate('Update server restarted the response; restarting this file from byte 0.');
+            }
+
+            const responseEtag = String(res.headers.etag || '').trim();
+            if (responseEtag && !/^W\//i.test(responseEtag)) {
+                try { fs.writeFileSync(etagPath, responseEtag, 'utf8'); } catch (_) { }
+            } else if (!append) {
+                try { fs.unlinkSync(etagPath); } catch (_) { }
+            }
+
+            let receivedBytes = 0;
             let lastEmit = 0;
-            state.downloadedBytes = 0;
+            state.downloadedBytes = offset;
             state.totalBytes = totalBytes;
             res.on('data', (chunk) => {
-                downloadedBytes += chunk.length;
-                state.downloadedBytes = downloadedBytes;
+                receivedBytes += chunk.length;
+                state.downloadedBytes = offset + receivedBytes;
                 const now = Date.now();
                 if (now - lastEmit >= 250) {
                     lastEmit = now;
-                    const dlMb = (downloadedBytes / (1024 * 1024)).toFixed(2);
+                    const dlMb = (state.downloadedBytes / (1024 * 1024)).toFixed(2);
                     if (totalBytes > 0) {
                         const totMb = (totalBytes / (1024 * 1024)).toFixed(2);
-                        const ratio = Math.min(1, downloadedBytes / totalBytes);
+                        const ratio = Math.min(1, state.downloadedBytes / totalBytes);
                         const pct = Math.round(50 + ratio * 20);
-                        setProgress('download', pct, `GitHub se download ho raha hai: ${dlMb} MB / ${totMb} MB (${Math.round(ratio * 100)}%)`);
+                        setProgress('download', pct, `${options.label || 'GitHub'} se download: ${dlMb} MB / ${totMb} MB (${Math.round(ratio * 100)}%)`);
                     } else {
-                        setProgress('download', 58, `GitHub se download ho raha hai: ${dlMb} MB...`);
+                        setProgress('download', 58, `${options.label || 'GitHub'} se download: ${dlMb} MB...`);
                     }
                 }
             });
-            ws = fs.createWriteStream(destPath);
-            res.on('error', fail);
-            ws.on('error', fail);
-            res.pipe(ws);
-            ws.on('finish', () => {
-                ws.close(() => {
-                    if (settled) return;
-                    if (!verifyZipFile(destPath)) {
-                        return fail(new Error('Downloaded file is not a valid ZIP archive'));
-                    }
-                    settled = true;
-                    resolve(destPath);
-                });
+            const ws = fs.createWriteStream(destPath, { flags: append ? 'a' : 'w' });
+            pipeline(res, ws, (err) => {
+                if (settled) return;
+                if (err || !res.complete) {
+                    return finishWithError(err || new Error('Download connection ended before completion'), true);
+                }
+                let finalSize = 0;
+                try { finalSize = fs.statSync(destPath).size; } catch (_) { }
+                if (totalBytes > 0 && finalSize !== totalBytes) {
+                    return finishWithError(new Error(`Incomplete download (${finalSize}/${totalBytes} bytes)`), true);
+                }
+                if (!verifyZipFile(destPath)) {
+                    return finishWithError(new Error('Downloaded file is not a complete ZIP archive'));
+                }
+                settled = true;
+                try { fs.unlinkSync(etagPath); } catch (_) { }
+                state.downloadedBytes = finalSize;
+                state.totalBytes = finalSize;
+                setProgress('download', 70, `${options.label || 'GitHub'} bundle download complete: ${(finalSize / (1024 * 1024)).toFixed(2)} MB (100%)`);
+                resolve(destPath);
             });
         });
         req.setTimeout(timeoutMs, () => {
             req.destroy(new Error('Download timeout'));
         });
-        req.on('error', fail);
+        req.on('error', (err) => {
+            if (!responseStarted) finishWithError(err, true);
+        });
     });
 }
 
-function downloadFileWithRetry(url, destPath, attempts = 4, timeoutMs = 60000) {
+function downloadFileWithRetry(url, destPath, attempts = 4, timeoutMs = 60000, options = {}) {
     return (async () => {
         let lastErr = null;
         for (let i = 1; i <= attempts; i++) {
             try {
-                return await downloadFile(url, destPath, timeoutMs);
+                return await downloadFile(url, destPath, timeoutMs, 0, options);
             } catch (err) {
                 lastErr = err;
                 logUpdate(`Download attempt ${i}/${attempts} failed: ${err.message}`);
-                try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch (_) { }
                 if (i < attempts) await new Promise(r => setTimeout(r, Math.min(20000, 3000 * i)));
             }
         }
@@ -485,6 +679,7 @@ const CRITICAL_FILES = {
     'public/app.js': 50000,
     'routes/auth.js': 500,
     'middleware/auth.js': 500,
+    'utils/pagePermissions.js': 1000,
     'utils/autoUpdater.js': 1000
 };
 
@@ -638,7 +833,9 @@ function stageAndApplyDirectory(srcDir, dstDir) {
             const snapPath = path.join(rollbackRoot, item.rel);
             if (fs.existsSync(dstPath)) {
                 fs.mkdirSync(path.dirname(snapPath), { recursive: true });
-                fs.copyFileSync(dstPath, snapPath);
+                const tempSnapshot = `${snapPath}.backup-tmp`;
+                fs.copyFileSync(dstPath, tempSnapshot);
+                fs.renameSync(tempSnapshot, snapPath);
                 backedUp.push(item.rel);
             } else {
                 newlyCreated.push(item.rel);
@@ -646,35 +843,50 @@ function stageAndApplyDirectory(srcDir, dstDir) {
             copyFileAtomic(item.abs, dstPath);
         }
     } catch (applyErr) {
+        const rollbackFailures = [];
         try {
             for (const rel of backedUp) {
                 const snapPath = path.join(rollbackRoot, rel);
                 const dstPath = path.join(dstDir, rel);
                 if (fs.existsSync(snapPath)) copyFileAtomic(snapPath, dstPath);
+                else rollbackFailures.push(`Missing snapshot for ${rel}`);
             }
             for (const rel of newlyCreated) {
                 const dstPath = path.join(dstDir, rel);
-                if (fs.existsSync(dstPath)) try { fs.unlinkSync(dstPath); } catch (_) { }
+                if (fs.existsSync(dstPath)) fs.unlinkSync(dstPath);
             }
-        } catch (_) { }
+        } catch (rollbackErr) {
+            rollbackFailures.push(rollbackErr.message);
+        }
+        if (rollbackFailures.length) {
+            throw new Error(`Update apply failed: ${applyErr.message}; rollback incomplete: ${rollbackFailures.join('; ')}`);
+        }
+        try { if (fs.existsSync(rollbackRoot)) fs.rmSync(rollbackRoot, { recursive: true, force: true }); } catch (_) { }
         throw applyErr;
     }
 
     return {
         rollback() {
+            const failures = [];
             for (const rel of backedUp) {
                 try {
                     const snapPath = path.join(rollbackRoot, rel);
                     const dstPath = path.join(dstDir, rel);
                     if (fs.existsSync(snapPath)) copyFileAtomic(snapPath, dstPath);
-                } catch (_) { }
+                    else failures.push(`Missing snapshot for ${rel}`);
+                } catch (error) {
+                    failures.push(`${rel}: ${error.message}`);
+                }
             }
             for (const rel of newlyCreated) {
                 try {
                     const dstPath = path.join(dstDir, rel);
                     if (fs.existsSync(dstPath)) fs.unlinkSync(dstPath);
-                } catch (_) { }
+                } catch (error) {
+                    failures.push(`${rel}: ${error.message}`);
+                }
             }
+            if (failures.length) throw new Error(`Could not fully roll back update: ${failures.join('; ')}`);
             try { if (fs.existsSync(rollbackRoot)) fs.rmSync(rollbackRoot, { recursive: true, force: true }); } catch (_) { }
         },
         commit() {
@@ -682,6 +894,162 @@ function stageAndApplyDirectory(srcDir, dstDir) {
             try { if (fs.existsSync(rollbackRoot)) fs.rmSync(rollbackRoot, { recursive: true, force: true }); } catch (_) { }
         }
     };
+}
+
+function writeBootUpdateDatabaseBackup() {
+    const dbPath = path.join(ROOT_DIR, 'database', 'data', 'cash_management.db');
+    if (!fs.existsSync(dbPath)) return;
+    const backupDir = path.join(ROOT_DIR, 'backups');
+    fs.mkdirSync(backupDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const backupPath = path.join(backupDir, `pre_update_${stamp}.db`);
+    fs.copyFileSync(dbPath, backupPath);
+    for (const ext of ['-wal', '-shm']) {
+        if (fs.existsSync(dbPath + ext)) fs.copyFileSync(dbPath + ext, backupPath + ext);
+    }
+}
+
+function rollbackInterruptedStagedApply(journal) {
+    const rollbackRoot = path.join(ROOT_DIR, '.previous-release');
+    const resolveWithin = (root, rel) => {
+        const resolved = path.resolve(root, rel);
+        if (resolved !== root && !resolved.startsWith(`${root}${path.sep}`)) {
+            throw new Error('Update recovery path escapes its recovery directory');
+        }
+        return resolved;
+    };
+
+    for (const rel of journal.backedUp || []) {
+        const snapshot = resolveWithin(rollbackRoot, rel);
+        const destination = resolveWithin(ROOT_DIR, rel);
+        if (fs.existsSync(snapshot)) copyFileAtomic(snapshot, destination);
+    }
+    for (const rel of journal.newlyCreated || []) {
+        const destination = resolveWithin(ROOT_DIR, rel);
+        if (fs.existsSync(destination)) fs.rmSync(destination, { recursive: true, force: true });
+    }
+
+    const nodeModules = path.join(ROOT_DIR, 'node_modules');
+    const nodeModulesBackup = path.join(STAGING_DIR, 'previous-node_modules');
+    if (fs.existsSync(nodeModulesBackup)) {
+        if (fs.existsSync(nodeModules)) fs.rmSync(nodeModules, { recursive: true, force: true });
+        fs.renameSync(nodeModulesBackup, nodeModules);
+    } else if (!journal.hadNodeModules && fs.existsSync(nodeModules)) {
+        fs.rmSync(nodeModules, { recursive: true, force: true });
+    }
+    try { if (fs.existsSync(rollbackRoot)) fs.rmSync(rollbackRoot, { recursive: true, force: true }); } catch (_) { }
+    try { if (fs.existsSync(PENDING_UPDATE_FILE + '.apply-journal')) fs.unlinkSync(PENDING_UPDATE_FILE + '.apply-journal'); } catch (_) { }
+}
+
+function applyPendingUpdateAtStartup() {
+    const journalPath = `${PENDING_UPDATE_FILE}.apply-journal`;
+    const appliedPath = `${PENDING_UPDATE_FILE}.applied`;
+    try {
+        if (fs.existsSync(appliedPath)) {
+            try { fs.rmSync(STAGING_DIR, { recursive: true, force: true }); } catch (_) { }
+            try { fs.rmSync(path.join(ROOT_DIR, '.previous-release'), { recursive: true, force: true }); } catch (_) { }
+            return true;
+        }
+        if (fs.existsSync(journalPath)) {
+            const journal = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+            rollbackInterruptedStagedApply(journal);
+            logUpdate('Recovered an interrupted update apply; restored the previous code and dependencies.');
+        }
+
+        const pending = readStagedUpdate();
+        if (!pending) return false;
+        if (compareVersions(pending.version, getLocalVersionInfo().version) <= 0) {
+            logUpdate(`Discarding stale staged update v${pending.version}; current version is ${getLocalVersionInfo().version}.`);
+            try { fs.unlinkSync(PENDING_UPDATE_FILE); } catch (_) { }
+            return false;
+        }
+        const archiveCheck = validateArchiveVersion(pending.archiveRoot, pending.version);
+        const checksumCheck = validateArchiveChecksums(pending.archiveRoot);
+        if (!archiveCheck.ok || !checksumCheck.ok) {
+            throw new Error(!archiveCheck.ok ? archiveCheck.reason : checksumCheck.reason);
+        }
+        const broken = findBrokenFiles(pending.archiveRoot);
+        if (broken.length) throw new Error(`Staged update has missing critical files: ${broken.join(', ')}`);
+        const stagedModules = path.join(pending.dependenciesRoot, 'node_modules');
+        const stagedRequire = createRequire(path.join(pending.dependenciesRoot, 'package.json'));
+        const packageJson = JSON.parse(fs.readFileSync(path.join(pending.archiveRoot, 'package.json'), 'utf8'));
+        const missing = findMissingDependencies(packageJson.dependencies, (name) => stagedRequire.resolve(name));
+        if (missing.length) throw new Error(`Staged update is missing npm packages: ${missing.join(', ')}`);
+        const Database = stagedRequire('better-sqlite3');
+        const testDb = new Database(':memory:');
+        testDb.close();
+
+        writeBootUpdateDatabaseBackup();
+        const files = collectFilesRecursively(pending.archiveRoot);
+        const journal = {
+            backedUp: files.filter((item) => fs.existsSync(path.join(ROOT_DIR, item.rel))).map((item) => item.rel),
+            newlyCreated: files.filter((item) => !fs.existsSync(path.join(ROOT_DIR, item.rel))).map((item) => item.rel),
+            hadNodeModules: fs.existsSync(path.join(ROOT_DIR, 'node_modules'))
+        };
+        let reuseInstalledDependencies = false;
+        const nodeModules = path.join(ROOT_DIR, 'node_modules');
+        if (journal.hadNodeModules) {
+            try {
+                const stagedLock = JSON.parse(fs.readFileSync(path.join(pending.archiveRoot, 'package-lock.json'), 'utf8'));
+                const installedLock = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package-lock.json'), 'utf8'));
+                const installedRequire = createRequire(path.join(ROOT_DIR, 'package.json'));
+                const missingInstalled = findMissingDependencies(
+                    packageJson.dependencies,
+                    (name) => installedRequire.resolve(name)
+                );
+                if (shouldReuseLockedDependencies(stagedLock, installedLock, missingInstalled)) {
+                    const InstalledDatabase = installedRequire('better-sqlite3');
+                    const installedDb = new InstalledDatabase(':memory:');
+                    installedDb.close();
+                    if (packageJson.dependencies.sharp) installedRequire('sharp');
+                    reuseInstalledDependencies = true;
+                    logUpdate('Installed npm packages match the staged lockfile; keeping the active node_modules folder.');
+                }
+            } catch (error) {
+                logUpdate(`Installed dependency reuse unavailable; staged packages will replace node_modules: ${error.message}`);
+            }
+        }
+        const rollbackRoot = path.join(ROOT_DIR, '.previous-release');
+        if (fs.existsSync(rollbackRoot)) fs.rmSync(rollbackRoot, { recursive: true, force: true });
+        fs.writeFileSync(journalPath, JSON.stringify(journal, null, 2), 'utf8');
+
+        const nodeModulesBackup = path.join(STAGING_DIR, 'previous-node_modules');
+        if (!reuseInstalledDependencies) {
+            if (fs.existsSync(nodeModulesBackup)) fs.rmSync(nodeModulesBackup, { recursive: true, force: true });
+            if (journal.hadNodeModules) fs.renameSync(nodeModules, nodeModulesBackup);
+            fs.cpSync(stagedModules, nodeModules, { recursive: true, force: true });
+        }
+
+        const tx = stageAndApplyDirectory(pending.archiveRoot, ROOT_DIR);
+        const appliedBroken = findBrokenFiles();
+        if (appliedBroken.length) {
+            tx.rollback();
+            throw new Error(`Applied update is missing critical files: ${appliedBroken.join(', ')}`);
+        }
+        const appliedChecksum = validateArchiveChecksums(ROOT_DIR);
+        if (!appliedChecksum.ok) {
+            tx.rollback();
+            throw new Error(`Applied update failed checksum verification: ${appliedChecksum.reason}`);
+        }
+        fs.writeFileSync(appliedPath, JSON.stringify({ version: pending.version, appliedAt: new Date().toISOString() }), 'utf8');
+        tx.commit();
+        try { fs.unlinkSync(journalPath); } catch (_) { }
+        try { fs.rmSync(STAGING_DIR, { recursive: true, force: true }); } catch (cleanupErr) {
+            logUpdate(`Applied update staging cleanup warning: ${cleanupErr.message}`);
+        }
+        logUpdate(`Staged update v${pending.version} applied successfully during startup.`);
+        return true;
+    } catch (error) {
+        try {
+            if (fs.existsSync(journalPath)) {
+                rollbackInterruptedStagedApply(JSON.parse(fs.readFileSync(journalPath, 'utf8')));
+            }
+        } catch (rollbackError) {
+            logUpdate(`Startup update recovery failed: ${rollbackError.message}`);
+        }
+        logUpdate(`Staged update was not applied; current project will continue: ${error.message}`);
+        return false;
+    }
 }
 
 async function runSafeBackupBeforeUpdate() {
@@ -748,198 +1116,83 @@ async function runSafeBackupBeforeUpdate() {
     }
 }
 
-async function applyCodeUpdateViaGit(gitBin, force = false) {
+function assertGitWorktreeSafeForZip(gitBin, force = false) {
+    if (force) return;
     const safeDirArg = ['-c', `safe.directory=${ROOT_DIR.replace(/\\/g, '/')}`];
     const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
-
-    // Remove stale .git/index.lock (> 3 min old)
-    const gitLockPath = path.join(ROOT_DIR, '.git', 'index.lock');
-    try {
-        if (fs.existsSync(gitLockPath)) {
-            const st = fs.statSync(gitLockPath);
-            if ((Date.now() - st.mtimeMs) > 3 * 60 * 1000) {
-                fs.unlinkSync(gitLockPath);
-                logUpdate('Removed stale .git/index.lock before fetch.');
-            }
-        }
-    } catch (_) { }
-
-    logUpdate(`Fetching latest release from GitHub via Git (${BRANCH})...`);
-    execFileSync(gitBin, [...safeDirArg, 'fetch', 'origin', BRANCH, '--quiet'], {
+    const gitOptions = {
         cwd: ROOT_DIR,
-        stdio: 'ignore',
-        timeout: 30000,
+        encoding: 'utf8',
+        timeout: 10000,
         env: gitEnv,
         windowsHide: true
-    });
+    };
 
-    if (!force) {
-        const ahead = parseInt(execFileSync(gitBin, [...safeDirArg, 'rev-list', '--count', `origin/${BRANCH}..HEAD`], {
-            cwd: ROOT_DIR,
-            encoding: 'utf8',
-            timeout: 10000,
-            env: gitEnv,
-            windowsHide: true
-        }).trim(), 10) || 0;
-        if (ahead > 0) {
-            throw new Error('LOCAL_COMMITS_PRESENT');
-        }
-
-        const statusOut = execFileSync(gitBin, [...safeDirArg, 'status', '--porcelain'], {
-            cwd: ROOT_DIR,
-            encoding: 'utf8',
-            timeout: 10000,
-            env: gitEnv,
-            windowsHide: true
-        });
-        const changedPaths = statusOut
-            .split(/\r?\n/)
-            .filter(line => line.length >= 4)
-            .map(line => {
-                const raw = line.slice(3).trim();
-                const renamed = raw.includes(' -> ') ? raw.split(' -> ').pop() : raw;
-                return renamed.replace(/^["']|["']$/g, '').replace(/\\/g, '/');
-            })
-            .filter(Boolean);
-        const unexpectedChanges = changedPaths.filter(file => !LOCAL_DATA_FILES.has(file));
-        if (unexpectedChanges.length > 0) {
-            let diffVsRemote = '';
-            try {
-                diffVsRemote = execFileSync(gitBin, [...safeDirArg, 'diff', '--name-only', `origin/${BRANCH}`, '--'], {
-                    cwd: ROOT_DIR,
-                    encoding: 'utf8',
-                    timeout: 10000,
-                    env: gitEnv,
-                    windowsHide: true
-                }).trim();
-            } catch (_) {
-                diffVsRemote = 'unknown';
-            }
-            const realDifferences = diffVsRemote
-                .split(/\r?\n/)
-                .map(f => f.trim().replace(/\\/g, '/'))
-                .filter(file => file && !LOCAL_DATA_FILES.has(file));
-            if (realDifferences.length > 0) {
-                throw new Error('LOCAL_CHANGES_PRESENT');
-            }
-            logUpdate('Working tree pehle se remote release se match karta hai; Git state sync ho raha hai.');
-        }
-        if (changedPaths.length > 0 && unexpectedChanges.length === 0) {
-            logUpdate('Ignoring generated local version.json / license config changes during update.');
-        }
+    const statusOut = execFileSync(gitBin, [...safeDirArg, 'status', '--porcelain'], gitOptions);
+    const changedPaths = statusOut
+        .split(/\r?\n/)
+        .filter((line) => line.length >= 4)
+        .map((line) => {
+            const raw = line.slice(3).trim();
+            const renamed = raw.includes(' -> ') ? raw.split(' -> ').pop() : raw;
+            return renamed.replace(/^["']|["']$/g, '').replace(/\\/g, '/');
+        })
+        .filter(Boolean);
+    if (changedPaths.some((file) => !LOCAL_DATA_FILES.has(file))) {
+        throw new Error('LOCAL_CHANGES_PRESENT');
     }
 
-    const licensePath = path.join(ROOT_DIR, 'config', 'licenses.json');
-    const licenseDiskBackup = path.join(os.tmpdir(), `cmbc-licenses-backup-${process.pid}.json`);
-    let hasLicenseBackup = false;
+    const upstreamRef = `refs/remotes/origin/${BRANCH}`;
     try {
-        if (fs.existsSync(licensePath)) {
-            fs.copyFileSync(licensePath, licenseDiskBackup);
-            hasLicenseBackup = true;
-        }
-    } catch (_) { }
-
-    let prevHead = null;
-    try {
-        prevHead = execFileSync(gitBin, [...safeDirArg, 'rev-parse', 'HEAD'], {
-            cwd: ROOT_DIR,
-            encoding: 'utf8',
-            timeout: 5000,
-            env: gitEnv,
-            windowsHide: true
-        }).trim();
-    } catch (_) { }
-
-    try {
-        execFileSync(gitBin, [...safeDirArg, 'reset', '--hard', `origin/${BRANCH}`], {
-            cwd: ROOT_DIR,
-            stdio: 'ignore',
-            timeout: 30000,
-            env: gitEnv,
-            windowsHide: true
+        execFileSync(gitBin, [...safeDirArg, 'show-ref', '--verify', '--quiet', upstreamRef], {
+            ...gitOptions,
+            stdio: 'ignore'
         });
-        syncGoldenAppBackup();
-    } catch (resetErr) {
-        if (prevHead) {
-            try {
-                execFileSync(gitBin, [...safeDirArg, 'reset', '--hard', prevHead], {
-                    cwd: ROOT_DIR,
-                    stdio: 'ignore',
-                    timeout: 20000,
-                    env: gitEnv,
-                    windowsHide: true
-                });
-            } catch (_) { }
-        }
-        throw resetErr;
-    } finally {
-        if (hasLicenseBackup) {
-            try {
-                fs.mkdirSync(path.dirname(licensePath), { recursive: true });
-                copyFileAtomic(licenseDiskBackup, licensePath);
-                fs.unlinkSync(licenseDiskBackup);
-                logUpdate('Local license config preserved across Git update.');
-            } catch (err) {
-                logUpdate(`License config restore warning: ${err.message}`);
-            }
-        }
+    } catch (_) {
+        throw new Error('LOCAL_GIT_STATE_UNKNOWN');
+    }
+
+    const ahead = parseInt(execFileSync(gitBin, [
+        ...safeDirArg,
+        'rev-list',
+        '--count',
+        `origin/${BRANCH}..HEAD`
+    ], gitOptions).trim(), 10) || 0;
+    if (ahead > 0) throw new Error('LOCAL_COMMITS_PRESENT');
+}
+
+function prepareUpdateDownloadCache(identity) {
+    const markerPath = path.join(TMP_DIR, 'resume-context.json');
+    const identityHash = crypto.createHash('sha256').update(String(identity)).digest('hex');
+    let existingHash = '';
+    try {
+        existingHash = JSON.parse(fs.readFileSync(markerPath, 'utf8')).identityHash || '';
+    } catch (_) { }
+
+    if (existingHash !== identityHash && fs.existsSync(TMP_DIR)) {
+        fs.rmSync(TMP_DIR, { recursive: true, force: true });
+        state.downloadedBytes = 0;
+        state.totalBytes = 0;
+    }
+    fs.mkdirSync(TMP_DIR, { recursive: true });
+    if (existingHash !== identityHash) {
+        fs.writeFileSync(markerPath, JSON.stringify({ identityHash }), 'utf8');
+    }
+}
+
+function clearUpdateDownloadCache() {
+    try {
+        if (fs.existsSync(TMP_DIR)) fs.rmSync(TMP_DIR, { recursive: true, force: true });
+    } catch (err) {
+        logUpdate(`Update download cache cleanup warning: ${err.message}`);
     }
 }
 
 async function downloadLanZipBundle(url, syncKey, destPath, timeoutMs = 30000) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    try {
-        const res = await fetch(url, {
-            headers: { 'X-Sync-Key': syncKey || '' },
-            signal: ctrl.signal
-        });
-        if (!res.ok) throw new Error(`LAN bundle HTTP ${res.status}`);
-        const totalBytes = Number(res.headers.get('content-length') || 0) || 0;
-        let downloadedBytes = 0;
-        let lastEmit = 0;
-        state.downloadedBytes = 0;
-        state.totalBytes = totalBytes;
-        const chunks = [];
-        if (res.body && typeof res.body.getReader === 'function') {
-            const reader = res.body.getReader();
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                if (value && value.byteLength) {
-                    chunks.push(Buffer.from(value));
-                    downloadedBytes += value.byteLength;
-                    state.downloadedBytes = downloadedBytes;
-                    const now = Date.now();
-                    if (now - lastEmit >= 200) {
-                        lastEmit = now;
-                        const dlMb = (downloadedBytes / (1024 * 1024)).toFixed(2);
-                        const totMb = totalBytes > 0 ? (totalBytes / (1024 * 1024)).toFixed(2) : '?';
-                        const ratio = totalBytes > 0 ? Math.min(1, downloadedBytes / totalBytes) : 0.5;
-                        const pct = Math.round(50 + ratio * 20);
-                        setProgress('download', pct, `🌐 LAN se download ho raha hai: ${dlMb} MB / ${totMb} MB (${Math.round(ratio * 100)}%)`);
-                    }
-                }
-            }
-        } else {
-            const ab = await res.arrayBuffer();
-            const b = Buffer.from(ab);
-            chunks.push(b);
-            downloadedBytes = b.length;
-            state.downloadedBytes = downloadedBytes;
-        }
-        const buf = Buffer.concat(chunks);
-        const dlMb = (buf.length / (1024 * 1024)).toFixed(2);
-        setProgress('download', 70, `🌐 LAN bundle download complete: ${dlMb} MB (100%)`);
-        fs.writeFileSync(destPath, buf);
-        if (!verifyZipFile(destPath)) {
-            try { fs.unlinkSync(destPath); } catch (_) { }
-            throw new Error('Invalid LAN ZIP bundle');
-        }
-        return destPath;
-    } finally {
-        clearTimeout(timer);
-    }
+    return downloadFileWithRetry(url, destPath, 3, timeoutMs, {
+        headers: { 'X-Sync-Key': syncKey || '' },
+        label: '🌐 LAN'
+    });
 }
 
 function getLanUpdateContext() {
@@ -954,37 +1207,121 @@ function getLanUpdateContext() {
     return null;
 }
 
+function readStagedUpdate() {
+    try {
+        const pending = JSON.parse(fs.readFileSync(PENDING_UPDATE_FILE, 'utf8'));
+        const resolveStagedPath = (relativePath) => {
+            const resolved = path.resolve(STAGING_DIR, relativePath);
+            if (resolved !== STAGING_DIR && !resolved.startsWith(`${STAGING_DIR}${path.sep}`)) {
+                throw new Error('Staged update path escapes the staging directory');
+            }
+            return resolved;
+        };
+        const archiveRoot = resolveStagedPath(pending.archiveRoot);
+        const dependenciesRoot = resolveStagedPath(pending.dependenciesRoot);
+        if (!fs.existsSync(path.join(archiveRoot, 'version.json'))
+            || !fs.existsSync(path.join(dependenciesRoot, 'node_modules'))) {
+            return null;
+        }
+        lastPendingMetadataError = null;
+        return { ...pending, archiveRoot, dependenciesRoot };
+    } catch (error) {
+        if (fs.existsSync(PENDING_UPDATE_FILE) && lastPendingMetadataError !== error.message) {
+            lastPendingMetadataError = error.message;
+            logUpdate(`Pending staged update metadata is invalid: ${error.message}`);
+        }
+        return null;
+    }
+}
+
 async function applyCodeUpdateViaZip(expectedVersion, options = {}) {
     let lastErr = null;
     const isLan = options && options.source === 'LAN' && options.lanMasterUrl;
+    const sourceIdentity = isLan
+        ? `LAN:${new URL(options.lanMasterUrl).origin}:${expectedVersion}`
+        : `GitHub:${BRANCH}:${expectedVersion}`;
+    let staged = readStagedUpdate();
+    if (staged && compareVersions(staged.version, expectedVersion) !== 0) {
+        try { fs.unlinkSync(PENDING_UPDATE_FILE); } catch (_) { }
+        state.updateReady = false;
+        state.stagedVersion = null;
+        staged = null;
+    }
+    if (staged && compareVersions(staged.version, expectedVersion) === 0) {
+        state.stagedVersion = staged.version;
+        state.updateReady = true;
+        state.downloadedBytes = state.totalBytes;
+        return { staged: true, version: staged.version, archiveRoot: staged.archiveRoot };
+    }
+    prepareUpdateDownloadCache(sourceIdentity);
+    const zipPath = path.join(TMP_DIR, 'release.zip');
+    const extractDir = path.join(TMP_DIR, 'extracted');
 
     for (let round = 1; round <= 3; round++) {
         logUpdate(isLan
             ? `🌐 LAN ke through Master PC se update ZIP download ho raha hai... (attempt ${round}/3)`
             : `Downloading latest release ZIP from GitHub... (attempt ${round}/3)`);
-        if (fs.existsSync(TMP_DIR)) fs.rmSync(TMP_DIR, { recursive: true, force: true });
-        fs.mkdirSync(TMP_DIR, { recursive: true });
-
-        const zipPath = path.join(TMP_DIR, 'release.zip');
-        const extractDir = path.join(TMP_DIR, 'extracted');
 
         try {
-            if (isLan) {
-                await downloadLanZipBundle(`${options.lanMasterUrl}/api/sync/update-bundle`, options.lanSyncKey, zipPath, 30000);
-            } else {
-                const zipUrls = getRemoteZipUrls();
-                let gotZip = false;
-                for (const zUrl of zipUrls) {
+            if (!verifyZipFile(zipPath)) {
+                try { if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath); } catch (_) { }
+                if (isLan) {
+                    let lanOk = false;
+                    const partPath = path.join(TMP_DIR, 'release-lan.part');
                     try {
-                        await downloadFileWithRetry(zUrl, zipPath, 2, 60000);
-                        gotZip = true;
-                        break;
-                    } catch (zErr) {
-                        logUpdate(`ZIP mirror (${zUrl}) download failed: ${zErr.message}`);
+                        await downloadLanZipBundle(`${options.lanMasterUrl}/api/sync/update-bundle`, options.lanSyncKey, partPath, 30000);
+                        fs.renameSync(partPath, zipPath);
+                        try { fs.unlinkSync(`${partPath}.etag`); } catch (_) { }
+                        lanOk = true;
+                    } catch (lanErr) {
+                        logUpdate(`LAN bundle download failed: ${lanErr.message}; GitHub fallback chalu kar raha hoon...`);
+                        const zipUrls = getRemoteZipUrls();
+                        for (let gi = 0; gi < zipUrls.length; gi++) {
+                            const zUrl = zipUrls[gi];
+                            const ghPart = path.join(TMP_DIR, `release-github-lanfb-${gi}.part`);
+                            try {
+                                await downloadFileWithRetry(zUrl, ghPart, 2, 60000, { label: 'GitHub' });
+                                fs.renameSync(ghPart, zipPath);
+                                try { fs.unlinkSync(`${ghPart}.etag`); } catch (_) { }
+                                lanOk = true;
+                                break;
+                            } catch (zErr) {
+                                logUpdate(`GitHub fallback mirror (${zUrl}) failed: ${zErr.message}`);
+                            }
+                        }
                     }
+                    if (!lanOk) throw new Error('LAN aur GitHub dono se ZIP download fail hua');
+                } else {
+                    const zipUrls = getRemoteZipUrls();
+                    let gotZip = false;
+                    for (let i = 0; i < zipUrls.length; i++) {
+                        const zUrl = zipUrls[i];
+                        const partPath = path.join(TMP_DIR, `release-github-${i}.part`);
+                        try {
+                            await downloadFileWithRetry(zUrl, partPath, 2, 60000, { label: 'GitHub' });
+                            fs.renameSync(partPath, zipPath);
+                            try { fs.unlinkSync(`${partPath}.etag`); } catch (_) { }
+                            gotZip = true;
+                            break;
+                        } catch (zErr) {
+                            logUpdate(`ZIP mirror (${zUrl}) download failed: ${zErr.message}`);
+                        }
+                    }
+                    if (!gotZip) throw new Error('All ZIP mirrors failed to download');
                 }
-                if (!gotZip) throw new Error('All ZIP mirrors failed to download');
             }
+
+            // ----- 100% DOWNLOAD KO PHELKE APPLY SHURU NAHI HOGA -----
+            const finalSize = fs.statSync(zipPath).size;
+            if (state.totalBytes > 0 && finalSize < state.totalBytes) {
+                throw new Error(`Download incomplete: ${finalSize}/${state.totalBytes} bytes`);
+            }
+            if (!verifyZipFile(zipPath)) {
+                throw new Error('Downloaded file is not a complete ZIP archive (pre-extraction check failed)');
+            }
+            state.downloadedBytes = finalSize;
+            state.totalBytes = finalSize;
+            setProgress('download-complete', 70, `Code bundle 100% download ho gaya (${(finalSize / (1024 * 1024)).toFixed(2)} MB); ab extraction aur package verification chalegi...`);
 
             let extracted = false;
             for (let i = 1; i <= 2 && !extracted; i++) {
@@ -997,12 +1334,15 @@ async function applyCodeUpdateViaZip(expectedVersion, options = {}) {
                         '-WindowStyle', 'Hidden',
                         '-ExecutionPolicy', 'Bypass',
                         '-Command',
-                        `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force; try { Get-ChildItem -LiteralPath '${extractDir.replace(/'/g, "''")}' -Recurse -File | Unblock-File -ErrorAction SilentlyContinue } catch {}`
+                        `$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force; try { Get-ChildItem -LiteralPath '${extractDir.replace(/'/g, "''")}' -Recurse -File | Unblock-File -ErrorAction SilentlyContinue } catch {}`
                     ], { stdio: 'ignore', timeout: 120000, windowsHide: true });
                     extracted = true;
                 } catch (extractErr) {
                     logUpdate(`ZIP extract attempt ${i}/2 failed: ${extractErr.message}`);
-                    if (i === 2) throw extractErr;
+                    if (i === 2) {
+                        try { fs.unlinkSync(zipPath); } catch (_) { }
+                        throw extractErr;
+                    }
                 }
             }
 
@@ -1019,10 +1359,36 @@ async function applyCodeUpdateViaZip(expectedVersion, options = {}) {
             if (!archiveCheck.ok) {
                 throw new Error(archiveCheck.reason);
             }
+            const checksumCheck = validateArchiveChecksums(extractedRoot);
+            if (!checksumCheck.ok) {
+                throw new Error(checksumCheck.reason);
+            }
             const brokenArchive = findBrokenFiles(extractedRoot);
             if (brokenArchive.length > 0) {
+                try { fs.unlinkSync(zipPath); } catch (_) { }
                 throw new Error(`Downloaded archive incomplete: ${brokenArchive.join(', ')}`);
             }
+
+            if (options.stageOnly) {
+                const dependenciesRoot = path.join(TMP_DIR, 'dependencies');
+                await installDependenciesToStage(extractedRoot, dependenciesRoot);
+                const pending = {
+                    version: archiveCheck.version,
+                    branch: BRANCH,
+                    source: isLan ? 'LAN' : 'GitHub',
+                    archiveRoot: path.relative(STAGING_DIR, extractedRoot),
+                    dependenciesRoot: path.relative(STAGING_DIR, dependenciesRoot),
+                    stagedAt: new Date().toISOString()
+                };
+                fs.writeFileSync(PENDING_UPDATE_FILE, JSON.stringify(pending, null, 2) + '\n', 'utf8');
+                state.stagedVersion = archiveCheck.version;
+                state.updateReady = true;
+                state.downloadedBytes = finalSize;
+                state.totalBytes = finalSize;
+                setProgress('ready', 100, `Code aur saare npm packages 100% download/verify ho gaye. v${archiveCheck.version} apply ke liye ready hai.`);
+                return { staged: true, version: archiveCheck.version, archiveRoot: extractedRoot };
+            }
+
             logUpdate(`Archive verified as v${archiveCheck.version}; applying files atomically...`);
 
             const tx = stageAndApplyDirectory(extractedRoot, ROOT_DIR);
@@ -1030,6 +1396,7 @@ async function applyCodeUpdateViaZip(expectedVersion, options = {}) {
             const broken = findBrokenFiles();
             if (broken.length > 0) {
                 tx.rollback();
+                try { fs.unlinkSync(zipPath); } catch (_) { }
                 throw new Error(`Update incomplete - missing/corrupt: ${broken.join(', ')}`);
             }
 
@@ -1037,14 +1404,13 @@ async function applyCodeUpdateViaZip(expectedVersion, options = {}) {
             return tx;
         } catch (err) {
             lastErr = err;
+            if (/Invalid|complete ZIP|Extracted ZIP|Downloaded archive|Archive branch|Archive stale|valid version\.json|mismatched Content-Range|checksum/i.test(err.message)) {
+                try { if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath); } catch (_) { }
+            }
             logUpdate(`ZIP update attempt ${round}/3 failed: ${err.message}`);
             if (round < 3) {
                 await new Promise(r => setTimeout(r, Math.min(15000, 4000 * round)));
             }
-        } finally {
-            try {
-                if (fs.existsSync(TMP_DIR)) fs.rmSync(TMP_DIR, { recursive: true, force: true });
-            } catch (_) { }
         }
     }
 
@@ -1418,6 +1784,306 @@ function installDependenciesIfNeeded(force = false) {
     return true;
 }
 
+function sameLockedDependencyGraph(firstLock, secondLock) {
+    if (!firstLock.packages || !secondLock.packages
+        || !firstLock.packages[''] || !secondLock.packages['']) return false;
+    const dependencyFields = [
+        'dependencies',
+        'devDependencies',
+        'optionalDependencies',
+        'peerDependencies',
+        'peerDependenciesMeta',
+        'bundledDependencies',
+        'overrides'
+    ];
+    const rootDependencies = (lock) => Object.fromEntries(
+        dependencyFields.map((field) => [field, lock.packages[''][field] || null])
+    );
+    if (JSON.stringify(rootDependencies(firstLock)) !== JSON.stringify(rootDependencies(secondLock))) return false;
+
+    const firstPackages = Object.keys(firstLock.packages).filter((name) => name).sort();
+    const secondPackages = Object.keys(secondLock.packages).filter((name) => name).sort();
+    if (JSON.stringify(firstPackages) !== JSON.stringify(secondPackages)) return false;
+    return firstPackages.every((name) =>
+        JSON.stringify(firstLock.packages[name]) === JSON.stringify(secondLock.packages[name]));
+}
+
+function shouldReuseLockedDependencies(stagedLock, installedLock, missingDependencies = []) {
+    return missingDependencies.length === 0
+        && sameLockedDependencyGraph(stagedLock, installedLock);
+}
+
+async function verifyStagedDependencies(packageJson, destination) {
+    const stagedRequire = createRequire(path.join(destination, 'package.json'));
+    const missing = findMissingDependencies(packageJson.dependencies, (name) => stagedRequire.resolve(name));
+    if (missing.length) {
+        throw new Error(`Staged npm packages are missing: ${missing.join(', ')}`);
+    }
+    const Database = stagedRequire('better-sqlite3');
+    const db = new Database(':memory:');
+    db.close();
+    const sharp = stagedRequire('sharp');
+    await sharp({
+        create: { width: 1, height: 1, channels: 3, background: '#000000' }
+    }).png().toBuffer();
+}
+
+async function installDependenciesToStage(archiveRoot, destination, installedRoot = ROOT_DIR) {
+    const packagePath = path.join(archiveRoot, 'package.json');
+    const lockPath = path.join(archiveRoot, 'package-lock.json');
+    const packageJson = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
+    const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    if (!lock.packages || !lock.packages['']) {
+        throw new Error('Downloaded package-lock.json has no root package metadata');
+    }
+
+    const stagedModules = path.join(destination, 'node_modules');
+    const installedModules = path.join(installedRoot, 'node_modules');
+    if (fs.existsSync(installedModules)) {
+        try {
+            const installedLock = JSON.parse(fs.readFileSync(path.join(installedRoot, 'package-lock.json'), 'utf8'));
+            if (sameLockedDependencyGraph(lock, installedLock)) {
+                fs.rmSync(destination, { recursive: true, force: true });
+                fs.mkdirSync(destination, { recursive: true });
+                fs.copyFileSync(packagePath, path.join(destination, 'package.json'));
+                fs.copyFileSync(lockPath, path.join(destination, 'package-lock.json'));
+                fs.cpSync(installedModules, stagedModules, { recursive: true, force: true });
+                await verifyStagedDependencies(packageJson, destination);
+                setProgress('packages', 96, 'Lockfile active Master se match hua; installed runtime packages copy aur verify ho gaye.');
+                return stagedModules;
+            }
+        } catch (error) {
+            logUpdate(`Installed package reuse unavailable; isolated npm ci try hoga: ${error.message}`);
+        }
+    }
+
+    fs.rmSync(destination, { recursive: true, force: true });
+    fs.mkdirSync(destination, { recursive: true });
+    fs.copyFileSync(packagePath, path.join(destination, 'package.json'));
+    fs.copyFileSync(lockPath, path.join(destination, 'package-lock.json'));
+
+    const totalLockedPackages = Object.entries(lock.packages)
+        .filter(([name, entry]) => name && entry && entry.resolved).length;
+    const fetchedPackages = new Set();
+    const command = process.platform === 'win32' ? (process.env.ComSpec || 'cmd.exe') : 'npm';
+    const npmArgs = ['ci', '--omit=dev', '--no-audit', '--no-fund', '--loglevel=verbose'];
+    const args = process.platform === 'win32'
+        ? ['/d', '/c', `npm.cmd ${npmArgs.join(' ')}`]
+        : npmArgs;
+
+    setProgress('packages', 74, 'npm packages ko staging mein download aur install kiya ja raha hai...');
+    await new Promise((resolve, reject) => {
+        const child = spawn(command, args, {
+            cwd: destination,
+            env: {
+                ...process.env,
+                PATH: resolveNodeBinDir(),
+                NODE_OPTIONS: '--dns-result-order=ipv4first'
+            },
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe']
+        });
+        let output = '';
+        const collect = (chunk) => {
+            const text = chunk.toString();
+            output = (output + text).slice(-6000);
+            const matches = text.match(/https?:\/\/[^\s"'<>]+\.tgz/gi) || [];
+            for (const url of matches) fetchedPackages.add(url.toLowerCase());
+            if (totalLockedPackages > 0) {
+                const percent = Math.min(93, 74 + Math.floor((fetchedPackages.size / totalLockedPackages) * 19));
+                if (percent > state.progressPercent) {
+                    setProgress('packages', percent, `npm packages download/preparation: ${fetchedPackages.size}/${totalLockedPackages}`);
+                }
+            }
+        };
+        child.stdout.on('data', collect);
+        child.stderr.on('data', collect);
+        child.once('error', reject);
+        child.once('close', (code) => {
+            if (code === 0) return resolve();
+            reject(new Error(`npm ci staging failed (exit ${code}): ${output.trim() || 'no npm output'}`));
+        });
+    });
+
+    await verifyStagedDependencies(packageJson, destination);
+    setProgress('packages', 96, 'Saare locked npm packages install aur verify ho gaye.');
+    return stagedModules;
+}
+
+function getLocalPackageFingerprint(sourceRoot) {
+    const hash = crypto.createHash('sha256');
+    const walk = (dir) => {
+        const entries = fs.readdirSync(dir, { withFileTypes: true })
+            .sort((a, b) => a.name.localeCompare(b.name));
+        for (const entry of entries) {
+            if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+            const fullPath = path.join(dir, entry.name);
+            const relativePath = path.relative(sourceRoot, fullPath).replace(/\\/g, '/');
+            const normalizedPath = relativePath.toLowerCase();
+            if (entry.isDirectory()) {
+                if (LOCAL_UPDATE_SKIP_DIRS.has(entry.name.toLowerCase()) || LOCAL_UPDATE_SKIP_DIRS.has(normalizedPath)) continue;
+                walk(fullPath);
+            } else if (entry.isFile()) {
+                const lowerName = entry.name.toLowerCase();
+                if (isProtectedPath(relativePath)
+                    || LOCAL_UPDATE_SKIP_FILES.has(normalizedPath)
+                    || LOCAL_UPDATE_SKIP_EXTENSIONS.some((ext) => lowerName.endsWith(ext))) continue;
+                const fileHash = crypto.createHash('sha256').update(fs.readFileSync(fullPath)).digest('hex');
+                hash.update(`${normalizedPath}\0${fileHash}\n`);
+            }
+        }
+    };
+    walk(sourceRoot);
+    return hash.digest('hex');
+}
+
+async function stageLocalDevelopmentUpdate(sourceRoot, targetRoot, expectedVersion) {
+    const sourceDir = path.resolve(sourceRoot);
+    const targetDir = path.resolve(targetRoot);
+    if (sourceDir.toLowerCase() === targetDir.toLowerCase()) {
+        throw new Error('Development source and active Master folder must be different.');
+    }
+
+    const targetInfo = readVersionInfoFromDir(targetDir);
+    const sourceInfo = readVersionInfoFromDir(sourceDir);
+    if (!targetInfo || !targetInfo.version || !sourceInfo || !sourceInfo.version) {
+        throw new Error('Source and active Master folders must both contain a valid version.json.');
+    }
+    if (expectedVersion && compareVersions(sourceInfo.version, expectedVersion) !== 0) {
+        throw new Error(`Dev source is v${sourceInfo.version}, not requested v${expectedVersion}.`);
+    }
+    if (compareVersions(sourceInfo.version, targetInfo.version) <= 0) {
+        throw new Error(`Local update v${sourceInfo.version} must be newer than Master v${targetInfo.version}.`);
+    }
+    if (String(sourceInfo.branch || '').toLowerCase() !== String(targetInfo.branch || '').toLowerCase()) {
+        throw new Error(`Branch mismatch: Dev is '${sourceInfo.branch || 'unknown'}', Master is '${targetInfo.branch || 'unknown'}'.`);
+    }
+    if (!fs.existsSync(path.join(targetDir, 'server.js'))
+        || !fs.existsSync(path.join(targetDir, 'package.json'))
+        || !fs.existsSync(path.join(targetDir, 'package-lock.json'))) {
+        throw new Error('Target folder does not look like a complete active application.');
+    }
+    const targetBroken = findBrokenFiles(targetDir);
+    if (targetBroken.length) {
+        throw new Error(`Active Master installation is already missing critical files: ${targetBroken.join(', ')}`);
+    }
+
+    const targetStageDir = path.join(targetDir, '.auto-update-staging');
+    const pendingFile = path.join(targetStageDir, 'pending-update.json');
+    const targetLogDir = path.join(targetDir, 'logs');
+    const targetLockFile = path.join(targetLogDir, '.auto_update.lock');
+    const targetUpdatingFile = path.join(targetLogDir, '.updating');
+    const lockData = JSON.stringify({ pid: process.pid, startedAt: Date.now() });
+    fs.mkdirSync(targetLogDir, { recursive: true });
+    let lockAcquired = false;
+    for (let attempt = 0; attempt < 2 && !lockAcquired; attempt++) {
+        try {
+            fs.writeFileSync(targetLockFile, lockData, { flag: 'wx' });
+            lockAcquired = true;
+        } catch (error) {
+            if (error.code !== 'EEXIST') throw error;
+            let stale = false;
+            try {
+                const existing = JSON.parse(fs.readFileSync(targetLockFile, 'utf8'));
+                const ageMs = Date.now() - Number(existing.startedAt || 0);
+                stale = ageMs > 15 * 60 * 1000 || !isLockPidAlive(Number(existing.pid));
+            } catch (_) {
+                stale = true;
+            }
+            if (!stale || attempt > 0) {
+                throw new Error('Master par updater ka kaam chal raha hai; uske khatam hone ke baad local update stage karein.');
+            }
+            try { fs.unlinkSync(targetLockFile); } catch (_) { }
+            try { fs.unlinkSync(targetUpdatingFile); } catch (_) { }
+        }
+    }
+    if (!lockAcquired) throw new Error('Could not acquire the Master update lock.');
+    try { fs.writeFileSync(targetUpdatingFile, String(process.pid), 'utf8'); } catch (_) { }
+
+    const buildDir = path.join(targetStageDir, `local-build-${sourceInfo.version}`);
+    let pendingWritten = false;
+    try {
+        if (fs.existsSync(pendingFile)) {
+            let existingVersion = 'unknown';
+            try { existingVersion = JSON.parse(fs.readFileSync(pendingFile, 'utf8')).version || existingVersion; } catch (_) { }
+            throw new Error(`Master par update v${existingVersion} pehle se staged hai; use pehle apply/cancel karein.`);
+        }
+
+        fs.mkdirSync(targetStageDir, { recursive: true });
+        if (fs.existsSync(buildDir)) fs.rmSync(buildDir, { recursive: true, force: true });
+        const zipPath = path.join(buildDir, 'local-update.zip');
+        const extractDir = path.join(buildDir, 'extracted');
+        fs.mkdirSync(buildDir, { recursive: true });
+
+        setProgress('download', 20, `Dev folder se v${sourceInfo.version} ka local update package ban raha hai...`);
+        const sourceFingerprint = getLocalPackageFingerprint(sourceDir);
+        const { createZipFromFolder } = require('./zip');
+        const bundle = createZipFromFolder(sourceDir, {
+            skip: [...LOCAL_UPDATE_SKIP_FILES],
+            skipDirs: [...LOCAL_UPDATE_SKIP_DIRS],
+            skipExtensions: LOCAL_UPDATE_SKIP_EXTENSIONS
+        });
+        if (getLocalPackageFingerprint(sourceDir) !== sourceFingerprint) {
+            throw new Error('Dev source changed while packaging; no update was staged. Run the package command again after edits finish.');
+        }
+        fs.writeFileSync(zipPath, bundle);
+        if (!verifyZipFile(zipPath)) throw new Error('Local update ZIP is incomplete or invalid.');
+        state.downloadedBytes = bundle.length;
+        state.totalBytes = bundle.length;
+        setProgress('download-complete', 55, `Local code bundle poora hai (${(bundle.length / (1024 * 1024)).toFixed(2)} MB); verification shuru...`);
+
+        fs.mkdirSync(extractDir, { recursive: true });
+        execFileSync('powershell', [
+            '-NoProfile',
+            '-NonInteractive',
+            '-WindowStyle', 'Hidden',
+            '-ExecutionPolicy', 'Bypass',
+            '-Command',
+            `$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`
+        ], { stdio: 'ignore', timeout: 120000, windowsHide: true });
+
+        const archiveCheck = validateArchiveVersion(extractDir, sourceInfo.version);
+        if (!archiveCheck.ok) throw new Error(archiveCheck.reason);
+        const checksumCheck = validateArchiveChecksums(extractDir);
+        if (!checksumCheck.ok) throw new Error(checksumCheck.reason);
+        const broken = findBrokenFiles(extractDir);
+        if (broken.length) throw new Error(`Local update package is missing critical files: ${broken.join(', ')}`);
+
+        const archivePackage = JSON.parse(fs.readFileSync(path.join(extractDir, 'package.json'), 'utf8'));
+        const lock = JSON.parse(fs.readFileSync(path.join(extractDir, 'package-lock.json'), 'utf8'));
+        if (archivePackage.version !== sourceInfo.version
+            || lock.version !== sourceInfo.version
+            || !lock.packages || !lock.packages['']
+            || lock.packages[''].version !== sourceInfo.version) {
+            throw new Error('version.json, package.json, and package-lock.json versions must match.');
+        }
+
+        const dependenciesRoot = path.join(buildDir, 'dependencies');
+        await installDependenciesToStage(extractDir, dependenciesRoot, targetDir);
+        const pending = {
+            version: sourceInfo.version,
+            branch: sourceInfo.branch,
+            source: 'LOCAL_DEV',
+            notes: sourceInfo.notes || `Local development update v${sourceInfo.version}`,
+            archiveRoot: path.relative(targetStageDir, extractDir),
+            dependenciesRoot: path.relative(targetStageDir, dependenciesRoot),
+            stagedAt: new Date().toISOString()
+        };
+        const pendingTemp = `${pendingFile}.tmp`;
+        fs.writeFileSync(pendingTemp, JSON.stringify(pending, null, 2) + '\n', 'utf8');
+        fs.renameSync(pendingTemp, pendingFile);
+        pendingWritten = true;
+        setProgress('ready', 100, `Code aur npm packages 100% verify ho gaye. v${sourceInfo.version} Master par ready hai.`);
+        return { success: true, version: sourceInfo.version, pendingFile };
+    } finally {
+        try { fs.unlinkSync(targetLockFile); } catch (_) { }
+        try { fs.unlinkSync(targetUpdatingFile); } catch (_) { }
+        if (!pendingWritten && fs.existsSync(buildDir)) {
+            try { fs.rmSync(buildDir, { recursive: true, force: true }); } catch (_) { }
+        }
+    }
+}
+
 async function runSilentAutoUpdate(options = {}) {
     const { force = false, restartOnUpdate = true, isCli = false, forceCritical = false } = options;
 
@@ -1434,7 +2100,7 @@ async function runSilentAutoUpdate(options = {}) {
             return { success: true, updated: false, skipped: true, reason: 'AUTO_UPDATE_DISABLED=true in .env' };
         }
 
-        if (!force && !forceCritical && options.requireIdle && typeof options.isIdle === 'function' && !options.isIdle()) {
+        if (!options.stageOnly && !force && !forceCritical && options.requireIdle && typeof options.isIdle === 'function' && !options.isIdle()) {
             state.lastResult = 'skipped-busy';
             logUpdate('Update skipped: app busy hai (request/transaction in-flight). Next idle window me try hoga.');
             return { success: true, updated: false, skipped: true, reason: 'App busy — update skipped safely' };
@@ -1442,20 +2108,37 @@ async function runSilentAutoUpdate(options = {}) {
 
         let dependenciesRepaired = false;
         let dependencyRepairError = null;
-        try {
-            if (findMissingDependencies(JSON.parse(fs.readFileSync(PKG_FILE, 'utf8')).dependencies).length > 0) {
-                state.lastResult = 'repairing-dependencies';
-                dependenciesRepaired = installDependenciesIfNeeded();
-            }
-        } catch (err) {
-            state.lastError = err.message;
-            state.lastResult = 'error';
-            logUpdate(`Dependency repair failed: ${err.message}`);
-            dependencyRepairError = err.message;
-        }
-
         const check = await checkForUpdate();
         if (!check.success || !check.hasUpdate) {
+            if (options.stageOnly) {
+                const pending = readStagedUpdate();
+                if (pending) {
+                    state.stagedVersion = pending.version;
+                    state.updateReady = true;
+                    state.lastResult = 'update-ready';
+                    return { success: true, updated: false, ready: true, stagedVersion: pending.version };
+                }
+                state.updateReady = false;
+                state.lastResult = check.success ? 'up-to-date' : 'offline-or-error';
+                return {
+                    success: check.success,
+                    updated: false,
+                    currentVersion: check.currentVersion,
+                    latestVersion: check.latestVersion,
+                    error: check.error
+                };
+            }
+            try {
+                if (findMissingDependencies(JSON.parse(fs.readFileSync(PKG_FILE, 'utf8')).dependencies).length > 0) {
+                    state.lastResult = 'repairing-dependencies';
+                    dependenciesRepaired = installDependenciesIfNeeded();
+                }
+            } catch (err) {
+                state.lastError = err.message;
+                state.lastResult = 'error';
+                logUpdate(`Dependency repair failed: ${err.message}`);
+                dependencyRepairError = err.message;
+            }
             return {
                 success: check.success && !dependencyRepairError,
                 updated: false,
@@ -1480,10 +2163,53 @@ async function runSilentAutoUpdate(options = {}) {
         }
 
         // Re-check idle right before applying files/restarting so an in-flight txn started during manifest check isn't disrupted
-        if (!force && !forceCritical && options.requireIdle && typeof options.isIdle === 'function' && !options.isIdle()) {
+        if (!options.stageOnly && !force && !forceCritical && options.requireIdle && typeof options.isIdle === 'function' && !options.isIdle()) {
             state.lastResult = 'skipped-busy';
             logUpdate('Update deferred: active request/transaction detected right before apply.');
             return { success: true, updated: false, skipped: true, reason: 'App busy — update deferred safely' };
+        }
+
+        if (options.stageOnly) {
+            state.backgroundStaging = true;
+            state.lastResult = 'staging';
+            state.currentVersion = check.currentVersion;
+            state.latestVersion = check.latestVersion;
+            state.updateReady = false;
+            setProgress('manifest', 10, `Update v${check.latestVersion} mil gaya; verified download shuru ho raha hai...`);
+
+            try {
+                const isLanUpdate = check.source === 'LAN' && check.lanMasterUrl;
+                const gitBin = !isLanUpdate ? findGitBinary() : null;
+                if (gitBin && fs.existsSync(path.join(ROOT_DIR, '.git'))) {
+                    assertGitWorktreeSafeForZip(gitBin, force);
+                }
+                const stagedResult = await applyCodeUpdateViaZip(check.latestVersion, isLanUpdate ? {
+                    source: 'LAN',
+                    lanMasterUrl: check.lanMasterUrl,
+                    lanSyncKey: check.lanSyncKey,
+                    stageOnly: true
+                } : { stageOnly: true });
+                state.stagedVersion = stagedResult.version || check.latestVersion;
+                state.updateReady = true;
+                state.lastResult = 'update-ready';
+                setProgress('ready', 100, `Code aur saare npm packages 100% download/verify ho gaye. v${state.stagedVersion} apply ke liye ready hai.`);
+                return {
+                    success: true,
+                    updated: false,
+                    ready: true,
+                    currentVersion: check.currentVersion,
+                    latestVersion: state.stagedVersion
+                };
+            } catch (error) {
+                state.lastError = error.message;
+                state.lastResult = 'error';
+                state.updateReady = false;
+                state.failedVersion = null;
+                state.failedAt = 0;
+                setProgress('error', 0, `Update staging failed; periodic retry hoga: ${error.message}`);
+                logUpdate(`Update staging failed and will be retried: ${error.message}`);
+                return { success: false, updated: false, error: error.message };
+            }
         }
 
         state.lastResult = 'updating';
@@ -1500,43 +2226,41 @@ async function runSilentAutoUpdate(options = {}) {
             await runSafeBackupBeforeUpdate();
             setProgress('safety', 38, 'Safety backup verified. Protected data safely isolated.');
 
-            // Step 2: Pull latest code safely (LAN Master PC first when source === 'LAN')
+            // Step 2: Download and verify the complete update archive before applying it.
             const isLanUpdate = check.source === 'LAN' && check.lanMasterUrl;
             setProgress('download', 50, isLanUpdate
                 ? `🌐 LAN ke through Master PC se update ho raha hai (v${check.latestVersion})...`
-                : `Downloading latest release package v${check.latestVersion} from GitHub...`);
-            const gitBin = findGitBinary();
-            let codeApplied = false;
-            if (!isLanUpdate && gitBin && fs.existsSync(path.join(ROOT_DIR, '.git'))) {
+                : `Downloading verified GitHub release package v${check.latestVersion}...`);
+            const gitBin = !isLanUpdate ? findGitBinary() : null;
+            if (gitBin && fs.existsSync(path.join(ROOT_DIR, '.git'))) {
                 try {
-                    await applyCodeUpdateViaGit(gitBin, force);
-                    codeApplied = true;
-                    logUpdate('Git update applied successfully.');
-                } catch (gitErr) {
-                    if (gitErr.message === 'LOCAL_CHANGES_PRESENT' || gitErr.message === 'LOCAL_COMMITS_PRESENT') {
+                    assertGitWorktreeSafeForZip(gitBin, force);
+                } catch (gitSafetyErr) {
+                    if (['LOCAL_CHANGES_PRESENT', 'LOCAL_COMMITS_PRESENT', 'LOCAL_GIT_STATE_UNKNOWN'].includes(gitSafetyErr.message)) {
                         state.lastResult = 'skipped-local-changes';
-                        logUpdate('Local changes/commits mile — auto-update safely skip kiya gaya.');
+                        logUpdate(`Git working tree safe nahi hai (${gitSafetyErr.message}) — ZIP update skip kiya gaya.`);
                         return {
                             success: true,
                             updated: false,
                             skipped: true,
-                            reason: 'Local uncommitted changes ya local commits present hain; update skip kiya gaya (--force se override karein)',
+                            reason: 'Local Git changes/commits hain ya remote tracking branch verify nahi hui; update skip kiya (--force se override karein)',
                             currentVersion: check.currentVersion,
                             latestVersion: check.latestVersion
                         };
                     }
-                    logUpdate(`Git update failed (${gitErr.message}) — verified ZIP fallback try ho raha hai...`);
+                    throw gitSafetyErr;
                 }
+                logUpdate('Git repository safe hai; resumable ZIP download ko poora verify karke apply kiya jayega.');
+            } else if (gitBin) {
+                logUpdate('Git executable mila, lekin repository metadata nahi hai; verified ZIP update hoga.');
             } else {
-                logUpdate('Git install nahi hai — verified ZIP se update hoga.');
+                logUpdate('Verified ZIP update; Git install nahi hai.');
             }
-            if (!codeApplied) {
-                zipTx = await applyCodeUpdateViaZip(check.latestVersion, isLanUpdate ? {
-                    source: 'LAN',
-                    lanMasterUrl: check.lanMasterUrl,
-                    lanSyncKey: check.lanSyncKey
-                } : {});
-            }
+            zipTx = await applyCodeUpdateViaZip(check.latestVersion, isLanUpdate ? {
+                source: 'LAN',
+                lanMasterUrl: check.lanMasterUrl,
+                lanSyncKey: check.lanSyncKey
+            } : {});
             const brokenAfterApply = findBrokenFiles();
             if (brokenAfterApply.length > 0) {
                 throw new Error(`Update incomplete - missing/corrupt: ${brokenAfterApply.join(', ')}`);
@@ -1576,6 +2300,7 @@ async function runSilentAutoUpdate(options = {}) {
                 zipTx.commit();
                 zipTx = null;
             }
+            clearUpdateDownloadCache();
             try {
                 const telemetry = require('./telemetryAgent');
                 telemetry.sendHeartbeat({ appVersion: state.currentVersion, lastUpdateStatus: `updated to v${state.currentVersion}` }).catch(() => { });
@@ -1611,9 +2336,9 @@ async function runSilentAutoUpdate(options = {}) {
             }
             state.lastError = err.message;
             state.lastResult = 'error';
-            state.failedVersion = check.latestVersion;
-            state.failedAt = Date.now();
-            setProgress('error', 0, `Update failed safely (rolled back): ${err.message}`);
+            state.failedVersion = options.stageOnly ? null : check.latestVersion;
+            state.failedAt = options.stageOnly ? 0 : Date.now();
+            setProgress('error', 0, `${options.stageOnly ? 'Update staging failed' : 'Update failed safely (rolled back)'}: ${err.message}`);
             logUpdate(`Update failed safely (app unaffected): ${err.message}`);
             try {
                 require('./telemetryAgent').queueErrorSync({
@@ -1626,25 +2351,22 @@ async function runSilentAutoUpdate(options = {}) {
             return { success: false, updated: false, error: err.message };
         }
     } finally {
+        state.backgroundStaging = false;
         state.updating = false;
         releaseUpdateLock();
     }
 }
 
 /**
- * Background mein har X minute mein update check karein (silent).
- * Server chalu rehne par naya version turant pakad liya jata hai,
- * raat 2:30 AM tak wait nahi karni padti.
+ * Background mein har X minute mein check karein aur update ko safely stage karein.
  * @param {number} intervalMs - Check interval in milliseconds (default 4 hours)
- * @param {Function} [isIdle] - Optional function returning true if app is idle
  * @param {Function} [onCheck] - Optional callback(checkResult) for UI notification (SSE)
  */
-function startPeriodicCheck(intervalMs = 4 * 60 * 60 * 1000, isIdle = null, onCheck = null) {
+function startPeriodicCheck(intervalMs = 4 * 60 * 60 * 1000, onCheck = null) {
     if (state.periodicTimer) {
         clearInterval(state.periodicTimer);
     }
     state.periodicIntervalMs = intervalMs;
-    const idleFn = isIdle || (() => true);
     state.periodicTimer = setInterval(async () => {
         try {
             logUpdate('Periodic auto-update check chal raha hai...');
@@ -1654,9 +2376,8 @@ function startPeriodicCheck(intervalMs = 4 * 60 * 60 * 1000, isIdle = null, onCh
             }
             if (!check || !check.hasUpdate) return;
             await runSilentAutoUpdate({
-                restartOnUpdate: true,
-                requireIdle: true,
-                isIdle: idleFn
+                restartOnUpdate: false,
+                stageOnly: true
             });
         } catch (_) { }
     }, intervalMs);
@@ -1675,6 +2396,7 @@ function stopPeriodicCheck() {
 
 function getUpdateStatus() {
     const localInfo = getLocalVersionInfo();
+    const staged = readStagedUpdate();
     const { periodicTimer, onProgress, ...status } = state;
     return {
         ...status,
@@ -1684,20 +2406,60 @@ function getUpdateStatus() {
         recentLogs: state.recentLogs || [],
         periodicCheckActive: Boolean(periodicTimer),
         currentVersion: localInfo.version,
-        latestVersion: state.latestVersion || localInfo.version,
+        stagedVersion: staged ? staged.version : null,
+        stagedSource: staged ? staged.source || null : null,
+        stagedNotes: staged ? staged.notes || '' : '',
+        updateReady: Boolean(staged && compareVersions(staged.version, localInfo.version) > 0),
+        latestVersion: state.latestVersion || (staged ? staged.version : localInfo.version),
         releaseNotes: state.releaseNotes || localInfo.notes || '',
         repo: `https://github.com/${REPO_OWNER}/${REPO_NAME}`,
         autoUpdateEnabled: String(process.env.AUTO_UPDATE_DISABLED || '').toLowerCase() !== 'true'
     };
 }
 
+async function applyStagedUpdate() {
+    if (state.updating || !acquireUpdateLock()) {
+        return { success: false, skipped: true, reason: 'Update already in progress' };
+    }
+
+    state.updating = true;
+    try {
+        const pending = readStagedUpdate();
+        if (!pending) {
+            return { success: false, error: 'Update code/packages abhi poori tarah stage nahi hue hain.' };
+        }
+        if (compareVersions(pending.version, getLocalVersionInfo().version) <= 0) {
+            return { success: false, error: 'Staged update current version se naya nahi hai; update ko dobara check karein.' };
+        }
+        if (state.latestVersion && compareVersions(pending.version, state.latestVersion) < 0) {
+            return { success: false, error: 'Ek naya update mil gaya hai; pehle uska download aur verification poora hone dein.' };
+        }
+        await runSafeBackupBeforeUpdate();
+        state.lastResult = 'applying';
+        state.stagedVersion = pending.version;
+        setProgress('restarting', 98, `v${pending.version} ready hai; safe restart ke baad apply hoga...`);
+        await triggerCleanRestart({});
+        return { success: true, updated: false, applying: true, toVersion: pending.version };
+    } catch (error) {
+        state.lastError = error.message;
+        state.lastResult = 'error';
+        setProgress('error', 0, `Update restart request failed: ${error.message}`);
+        return { success: false, error: error.message };
+    } finally {
+        state.updating = false;
+        releaseUpdateLock();
+    }
+}
+
 // Allow direct CLI execution: `node utils/autoUpdater.js [--silent] [--force]`
 if (require.main === module) {
     const force = process.argv.includes('--force');
-    runSilentAutoUpdate({ force, restartOnUpdate: false, isCli: true })
+    runSilentAutoUpdate({ force, restartOnUpdate: false, isCli: true, stageOnly: true })
         .then((res) => {
             if (res.updated) {
                 console.log(`✅ Updated successfully: v${res.fromVersion} -> v${res.toVersion}`);
+            } else if (res.ready) {
+                console.log(`✅ Update v${res.latestVersion} is fully staged and will apply on the next restart.`);
             } else if (res.dependenciesRepaired) {
                 console.log('✅ Missing npm dependencies repaired.');
             } else if (!process.argv.includes('--silent')) {
@@ -1724,11 +2486,21 @@ module.exports = {
     isRemoteInfoForBranch,
     validateArchiveVersion,
     isProtectedPath,
+    verifyZipFile,
+    downloadFile,
     buildStandaloneRelaunch,
     findMissingDependencies,
     npmInstallCommand,
     getUpdateStatus,
     getLocalVersionInfo,
+    findBrokenFiles,
+    validateArchiveChecksums,
+    sameLockedDependencyGraph,
+    shouldReuseLockedDependencies,
+    readStagedUpdate,
+    stageLocalDevelopmentUpdate,
+    applyPendingUpdateAtStartup,
+    applyStagedUpdate,
     startPeriodicCheck,
     stopPeriodicCheck,
     setBeforeRestartHandler

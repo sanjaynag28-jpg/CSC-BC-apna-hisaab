@@ -57,6 +57,16 @@ test('startup-wait.html polls live health and local startup-status.js without ol
     assert.doesNotMatch(html, /SQL_FIX\.bat/i);
 });
 
+test('service-worker offline fallback shows startup progress, retry count, and elapsed time', () => {
+    const sw = fs.readFileSync(path.join(root, 'public', 'sw.js'), 'utf8');
+    assert.match(sw, /cmbc-offline-splash-v2/);
+    assert.match(sw, /id="progressText"/);
+    assert.match(sw, /id="attemptText"/);
+    assert.match(sw, /id="elapsedText"/);
+    assert.match(sw, /status\.progressPct/);
+    assert.match(sw, /location\.reload\(\)/);
+});
+
 test('server.js allows Origin null ONLY for /api/health and mounts startupGate early', () => {
     const srv = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
     assert.match(srv, /const isHealthProbe = req\.path === '\/api\/health';/);
@@ -65,7 +75,13 @@ test('server.js allows Origin null ONLY for /api/health and mounts startupGate e
     assert.ok(srv.indexOf('CMBC_DEFER_DB_INIT') < srv.indexOf("require('./database/db')"));
 });
 
-test('writeStartupStatus writes valid browser-loadable JS assignment to logs/startup-status.js', () => {
+test('writeStartupStatus writes valid browser-loadable JS assignment to logs/startup-status.js', (t) => {
+    const previousStatus = fs.existsSync(STATUS_JS_FILE) ? fs.readFileSync(STATUS_JS_FILE) : null;
+    t.after(() => {
+        if (previousStatus) fs.writeFileSync(STATUS_JS_FILE, previousStatus);
+        else if (fs.existsSync(STATUS_JS_FILE)) fs.unlinkSync(STATUS_JS_FILE);
+    });
+
     const ok = writeStartupStatus({
         pct: 45,
         step: 3,

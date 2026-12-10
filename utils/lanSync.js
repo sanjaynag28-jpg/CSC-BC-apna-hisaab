@@ -971,7 +971,7 @@ async function runAgentSyncCycle(options = {}) {
                 const localInfo = autoUpdater.getLocalVersionInfo();
                 if (autoUpdater.isUpdateAvailable(localInfo.version, seenMasterVersion)) {
                     setImmediate(() => {
-                        autoUpdater.runSilentAutoUpdate({ restartOnUpdate: true }).catch(() => { });
+                        autoUpdater.runSilentAutoUpdate({ stageOnly: true, restartOnUpdate: false }).catch(() => { });
                     });
                 }
             } catch (_) { }

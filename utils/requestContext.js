@@ -20,7 +20,7 @@ function resolveShopScope(user) {
         user.ActorName || user.OwnerName || user.Username || (rawUserId === 1 ? 'Admin' : 'Staff')
     ).trim();
 
-    return {
+    const scoped = {
         UserID: shopUserId,
         ActualUserID: rawUserId || shopUserId,
         ParentUserID: parentUserId,
@@ -34,6 +34,16 @@ function resolveShopScope(user) {
         IsStaff: isStaff,
         sessionToken: user.sessionToken || null
     };
+
+    // Permissions को प्रिज़र्व करें ताकि फ्रंटेंड साइडबार लॉक सही से काम करे
+    if (user.Permissions !== undefined) {
+        scoped.Permissions = user.Permissions;
+    }
+    if (user.PermissionsJson !== undefined) {
+        scoped.PermissionsJson = user.PermissionsJson;
+    }
+
+    return scoped;
 }
 
 function buildActorFromUser(user) {

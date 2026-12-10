@@ -2515,7 +2515,7 @@
     // ------------------------------------------------------------------------
     async function loadPacFromApi() {
         try {
-            const res = await fetch('/api/pac');
+            const res = await fetch('/api/pac?_t=' + Date.now(), { cache: 'no-store' });
             const json = await res.json();
             if (json && json.success) {
                 state.pacData = json.data || [];
@@ -2564,7 +2564,13 @@
         return document.getElementById('tollsWorkspace');
     }
 
+    let pacPopupAutoCloseTimer = null;
+
     function closePacGeneratedPopup() {
+        if (pacPopupAutoCloseTimer) {
+            clearInterval(pacPopupAutoCloseTimer);
+            pacPopupAutoCloseTimer = null;
+        }
         const existing = document.getElementById('pacGeneratedPopup');
         if (existing) existing.remove();
         document.removeEventListener('keydown', onPacPopupEsc);
@@ -2594,7 +2600,7 @@
                 <div class="pac2-popup-actions">
                     <button type="button" class="pac2-popup-btn copy" id="pacPopupCopyBtn">📋 Copy PAC</button>
                     <button type="button" class="pac2-popup-btn hold" id="pacPopupHoldBtn">🟡 Hold (Error)</button>
-                    <button type="button" class="pac2-popup-btn done" id="pacPopupDoneBtn">OK / Close</button>
+                    <button type="button" class="pac2-popup-btn done" id="pacPopupDoneBtn">OK / Close (10s)</button>
                 </div>
             </div>
         `;
@@ -2624,6 +2630,17 @@
             closePacGeneratedPopup();
             await window.TollsApp.setPacStatus(pacRow.PACID, 'Hold');
         });
+
+        let remainingSec = 10;
+        pacPopupAutoCloseTimer = setInterval(() => {
+            remainingSec -= 1;
+            if (remainingSec <= 0) {
+                closePacGeneratedPopup();
+                return;
+            }
+            const doneBtn = document.getElementById('pacPopupDoneBtn');
+            if (doneBtn) doneBtn.textContent = `OK / Close (${remainingSec}s)`;
+        }, 1000);
     }
 
     function playTollsPacBeep() {
@@ -2745,7 +2762,7 @@
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                     <button type="button" class="tolls-top-btn" onclick="TollsApp.exportPacCsv()">📥 Export CSV</button>
                     <button type="button" class="tolls-top-btn" onclick="TollsApp.printPacReport()">🖨️ Print Report</button>
-                    <button type="button" class="tolls-top-btn" onclick="TollsApp.refreshPac()">🔄 Live Realtime Sync</button>
+                    <button type="button" class="tolls-top-btn" onclick="TollsApp.refreshPac(this)">🔄 Refresh Data</button>
                 </div>
             </div>
             <div class="pac2-subtabs">
@@ -3716,7 +3733,16 @@
             </script></body></html>`);
             win.document.close();
         },
-        refreshPac() { const t = getActivePacTarget(); if (t) renderPacCodeTool(t); },
+        async refreshPac(btnOrOpts) {
+            const t = getActivePacTarget();
+            if (!t) return;
+            const isBtn = btnOrOpts && typeof btnOrOpts === 'object' && typeof btnOrOpts.tagName === 'string';
+            if (isBtn) {
+                btnOrOpts.disabled = true;
+                btnOrOpts.textContent = '🔄 Refreshing...';
+            }
+            await renderPacCodeTool(t);
+        },
         setPacSub(sub) { state.pacSubTab = sub; const t = getActivePacTarget(); if (t) renderPacCodeTool(t); },
         setPacFilter(key, val) { state[key] = val; const t = getActivePacTarget(); if (t) renderPacCodeTool(t); },
         togglePacHoldFirst(v) { state.pacUseHoldFirst = !!v; const t = getActivePacTarget(); if (t) renderPacCodeTool(t); },

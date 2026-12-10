@@ -144,11 +144,11 @@ async function getStaffPermissions(user) {
         const permissions = resolveStaffPermissions(raw);
         permissionCache.set(uid, { permissions, expiresAt: now + PERMISSION_CACHE_TTL_MS });
         return permissions;
-    } catch (_) {
-        // Column missing / transient DB issue: fail safe with default staff pages.
-        const fallback = resolveStaffPermissions(null);
-        permissionCache.set(uid, { permissions: fallback, expiresAt: now + PERMISSION_CACHE_TTL_MS });
-        return fallback;
+    } catch (err) {
+        console.error('[Staff Permissions] Failed to load permissions:', err.message);
+        const permissions = [];
+        permissionCache.set(uid, { permissions, expiresAt: now + PERMISSION_CACHE_TTL_MS });
+        return permissions;
     }
 }
 
@@ -184,6 +184,11 @@ async function enforceStaffPermissions(req, res, next) {
 
     // 2) Agent PCs need top-bar sync badge and manual Sync Now.
     if ((m === 'GET' && p === '/sync/status') || (m === 'POST' && p === '/sync/now')) {
+        return next();
+    }
+
+    // Permission refresh and version telemetry are not Settings page access.
+    if (m === 'POST' && (p === '/sync/refresh-agent-profile' || p === '/system/version-report')) {
         return next();
     }
 

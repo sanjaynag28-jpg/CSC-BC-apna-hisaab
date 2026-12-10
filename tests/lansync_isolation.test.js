@@ -477,3 +477,223 @@ test('E2E LAN Sync: Online immediate SN + Offline queue -> Back Online full reco
         assert.equal(aBank, 20500);
     });
 });
+
+test('LAN update bundle supports validated byte-range resume', async (t) => {
+    const express = require('express');
+    await initDatabase();
+    const db = getDb();
+    ensureSync(db);
+    const previousConfig = db.prepare(`
+        SELECT SyncEnabled, SyncRole, MasterUrl, SyncKey, LanUpdateEnabled
+        FROM LanSyncConfig WHERE ConfigID = 1
+    `).get();
+    db.prepare(`
+        UPDATE LanSyncConfig
+        SET SyncEnabled = 1, SyncRole = 'MASTER', SyncKey = 'range-test-key', LanUpdateEnabled = 1
+        WHERE ConfigID = 1
+    `).run();
+    invalidateSyncConfigCache();
+
+    const app = express();
+    app.use((req, res, next) => {
+        req.user = { UserID: 1, ActualUserID: 1, Role: 'SuperAdmin' };
+        next();
+    });
+    app.use('/api/sync', require('../routes/sync'));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    t.after(async () => {
+        await new Promise((resolve) => server.close(resolve));
+        db.prepare(`
+            UPDATE LanSyncConfig
+            SET SyncEnabled = ?, SyncRole = ?, MasterUrl = ?, SyncKey = ?, LanUpdateEnabled = ?
+            WHERE ConfigID = 1
+        `).run(
+            previousConfig.SyncEnabled,
+            previousConfig.SyncRole,
+            previousConfig.MasterUrl,
+            previousConfig.SyncKey,
+            previousConfig.LanUpdateEnabled
+        );
+        invalidateSyncConfigCache();
+        await closePool();
+    });
+
+    const url = `http://127.0.0.1:${server.address().port}/api/sync/update-bundle`;
+    const headers = { 'X-Sync-Key': 'range-test-key' };
+    const fullResponse = await fetch(url, { headers });
+    assert.equal(fullResponse.status, 200);
+    const etag = fullResponse.headers.get('etag');
+    const fullBundle = Buffer.from(await fullResponse.arrayBuffer());
+    const offset = Math.floor(fullBundle.length / 2);
+
+    const resumedResponse = await fetch(url, {
+        headers: { ...headers, Range: `bytes=${offset}-`, 'If-Range': etag }
+    });
+    assert.equal(resumedResponse.status, 206);
+    assert.equal(resumedResponse.headers.get('content-range'), `bytes ${offset}-${fullBundle.length - 1}/${fullBundle.length}`);
+    assert.deepEqual(Buffer.from(await resumedResponse.arrayBuffer()), fullBundle.subarray(offset));
+
+    const staleResponse = await fetch(url, {
+        headers: { ...headers, Range: `bytes=${offset}-`, 'If-Range': '"stale-bundle"' }
+    });
+    assert.equal(staleResponse.status, 200);
+    assert.deepEqual(Buffer.from(await staleResponse.arrayBuffer()), fullBundle);
+});
+
+test('LAN Agent verification returns the current Staff page permissions', async (t) => {
+    const express = require('express');
+    const bcrypt = require('bcryptjs');
+    await initDatabase();
+    const db = getDb();
+    ensureSync(db);
+    const previousConfig = db.prepare(`
+        SELECT SyncEnabled, SyncRole, SyncKey, SyncUserId AS SavedSyncUserId
+        FROM LanSyncConfig WHERE ConfigID = 1
+    `).get();
+    const username = 'staff_permission_agent_test';
+    const passwordHash = await bcrypt.hash('agent-test-password', 4);
+    const permissions = ['dashboard', 'accounts'];
+
+    db.prepare(`
+        INSERT INTO Users (Username, PasswordHash, ShopName, OwnerName, Role, ParentUserID, IsActive, PermissionsJson)
+        VALUES (?, ?, 'Main Shop', 'Permission Agent', 'Staff', 1, 1, ?)
+    `).run(username, passwordHash, JSON.stringify(permissions));
+    db.prepare(`
+        UPDATE LanSyncConfig
+        SET SyncEnabled = 1, SyncRole = 'MASTER', SyncKey = '928471', SyncUserID = 1
+        WHERE ConfigID = 1
+    `).run();
+    invalidateSyncConfigCache();
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api/sync', require('../routes/sync'));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    t.after(async () => {
+        await new Promise((resolve) => server.close(resolve));
+        db.prepare('DELETE FROM Users WHERE Username = ?').run(username);
+        db.prepare(`
+            UPDATE LanSyncConfig
+            SET SyncEnabled = ?, SyncRole = ?, SyncKey = ?, SyncUserID = ?
+            WHERE ConfigID = 1
+        `).run(
+            previousConfig.SyncEnabled,
+            previousConfig.SyncRole,
+            previousConfig.SyncKey,
+            previousConfig.SavedSyncUserId
+        );
+        invalidateSyncConfigCache();
+        await closePool();
+    });
+
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/sync/verify-agent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: '928471', username, password: 'agent-test-password' })
+    });
+    const data = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(data.user.role, 'Staff');
+    assert.equal(data.user.parentUserId, 1);
+    assert.deepEqual(data.user.permissions, permissions);
+});
+
+test('LAN Agent refreshes stale Staff permissions from the connected Master', async (t) => {
+    const express = require('express');
+    await initDatabase();
+    const db = getDb();
+    ensureSync(db);
+    const previousConfig = db.prepare(`
+        SELECT SyncEnabled, SyncRole, MasterUrl, SyncKey, SyncUserId AS SavedSyncUserId, AgentCode
+        FROM LanSyncConfig WHERE ConfigID = 1
+    `).get();
+    const username = 'staff_permission_refresh_test';
+    const stalePermissions = ['dashboard'];
+    const latestPermissions = ['dashboard', 'accounts', 'settings'];
+    const insert = db.prepare(`
+        INSERT INTO Users (Username, PasswordHash, ShopName, OwnerName, Role, ParentUserID, IsActive, PermissionsJson)
+        VALUES (?, 'hash', 'Old Shop', 'Old Name', 'Staff', 1, 1, ?)
+    `).run(username, JSON.stringify(stalePermissions));
+    const staffUserId = Number(insert.lastInsertRowid);
+
+    const masterApp = express();
+    masterApp.use(express.json());
+    masterApp.post('/api/sync/agent-profile', (req, res) => {
+        assert.equal(req.headers['x-sync-key'], 'refresh-test-key');
+        assert.equal(req.body.username, username);
+        res.json({
+            success: true,
+            user: {
+                username,
+                shopName: 'Latest Shop',
+                ownerName: 'Latest Name',
+                role: 'Staff',
+                parentUserId: 1,
+                permissions: latestPermissions
+            }
+        });
+    });
+    const masterServer = masterApp.listen(0, '127.0.0.1');
+    await new Promise((resolve) => masterServer.once('listening', resolve));
+
+    db.prepare(`
+        UPDATE LanSyncConfig
+        SET SyncEnabled = 1, SyncRole = 'AGENT', MasterUrl = ?, SyncKey = 'refresh-test-key',
+            SyncUserId = 1, AgentCode = 'AG1'
+        WHERE ConfigID = 1
+    `).run(`http://127.0.0.1:${masterServer.address().port}`);
+    invalidateSyncConfigCache();
+
+    const agentApp = express();
+    agentApp.use(express.json());
+    agentApp.use((req, res, next) => {
+        req.user = {
+            UserID: 1,
+            ActualUserID: staffUserId,
+            Username: username,
+            Role: 'Staff'
+        };
+        next();
+    });
+    agentApp.use('/api/sync', require('../routes/sync'));
+    const agentServer = agentApp.listen(0, '127.0.0.1');
+    await new Promise((resolve) => agentServer.once('listening', resolve));
+
+    t.after(async () => {
+        await Promise.all([
+            new Promise((resolve) => masterServer.close(resolve)),
+            new Promise((resolve) => agentServer.close(resolve))
+        ]);
+        db.prepare('DELETE FROM Users WHERE UserID = ?').run(staffUserId);
+        db.prepare(`
+            UPDATE LanSyncConfig
+            SET SyncEnabled = ?, SyncRole = ?, MasterUrl = ?, SyncKey = ?, SyncUserId = ?, AgentCode = ?
+            WHERE ConfigID = 1
+        `).run(
+            previousConfig.SyncEnabled,
+            previousConfig.SyncRole,
+            previousConfig.MasterUrl,
+            previousConfig.SyncKey,
+            previousConfig.SavedSyncUserId,
+            previousConfig.AgentCode
+        );
+        invalidateSyncConfigCache();
+        await closePool();
+    });
+
+    const response = await fetch(`http://127.0.0.1:${agentServer.address().port}/api/sync/refresh-agent-profile`, {
+        method: 'POST'
+    });
+    const data = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(data.refreshed, true);
+    assert.deepEqual(data.user.Permissions, latestPermissions);
+    const updatedUser = db.prepare('SELECT PermissionsJson, ShopName, OwnerName FROM Users WHERE UserID = ?').get(staffUserId);
+    assert.deepEqual(JSON.parse(updatedUser.PermissionsJson), latestPermissions);
+    assert.equal(updatedUser.ShopName, 'Latest Shop');
+    assert.equal(updatedUser.OwnerName, 'Latest Name');
+});

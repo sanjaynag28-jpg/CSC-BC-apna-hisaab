@@ -862,6 +862,10 @@ function handleLiveEventMessage(event) {
             // Ignore the echo of this very tab's own save; it already refreshed.
             if (data.clientId && data.clientId === CM_CLIENT_ID) return;
             scheduleRemoteRefresh('sse_realtime');
+        } else if (data.type === 'UPDATE_STAGE_PROGRESS') {
+            if (typeof window.showUpdateStageProgress === 'function') {
+                window.showUpdateStageProgress(data);
+            }
         } else if (data.type === 'UPDATE_PROGRESS' || (data.module === 'SYSTEM_UPDATE' && (data.stage || data.percent > 0))) {
             // Front-facing foreground wizard: auto-update background me nahi, user ke saamne aayega
             if (typeof window.showForegroundUpdateProgress === 'function') {
@@ -3600,7 +3604,7 @@ if (window._queuedPage) {
 async function loadMasterData() {
     const loadPart = async (endpoint, label) => {
         try {
-            const res = await fetch(`${API}${endpoint}`);
+            const res = await fetch(`${API}${endpoint}`, { cache: 'no-store' });
             const json = await res.json();
             if (json && json.success === false) throw new Error(json.error || 'Server ne error return kiya');
             return { json, error: null, label };
@@ -18404,18 +18408,13 @@ function syncShopBrandingState(nextSettings, replaceAll = false) {
         shopAddress: currentShopSettings.ShopAddress
     };
 
-    try { localStorage.setItem('app_shop_settings', JSON.stringify(currentShopSettings)); } catch (e) { }
+    // कोई लोकल ब्राउज़र कैश नहीं सेव किया जाएगा — सेटिंग हमेशा सर्वर/डेटाबेस से लाइव आएगी।
 
     if (window.currentUser && typeof window.currentUser === 'object') {
         if (currentShopSettings.ShopName) window.currentUser.ShopName = currentShopSettings.ShopName;
         if (currentShopSettings.ShopPhone !== undefined) window.currentUser.MobileNumber = currentShopSettings.ShopPhone;
         window.currentUser.Settings = { ...(window.currentUser.Settings || {}), ...currentShopSettings };
         window.currentUser.SettingsJson = JSON.stringify(window.currentUser.Settings);
-        try {
-            const rawStr = JSON.stringify(window.currentUser);
-            localStorage.setItem('user', rawStr);
-            localStorage.setItem('cm_last_active_user', rawStr);
-        } catch (e) { }
     }
 
     const activeShopEl = document.getElementById('activeShopName');
@@ -18425,15 +18424,11 @@ function syncShopBrandingState(nextSettings, replaceAll = false) {
 }
 
 function initCachedShopSettings() {
-    try {
-        const cached = localStorage.getItem('app_shop_settings');
-        if (cached) {
-            const parsed = JSON.parse(cached);
-            syncShopBrandingState(parsed);
-            return;
-        }
-    } catch (e) { }
-    window.currentShopSettings = currentShopSettings;
+    // कोई लोकल ब्राउज़र कैश नहीं रखा जाएगा — हमेशा सर्वर/डेटाबेस से ताज़ा सेटिंग लाई जाएगी।
+    // केवल इन-मीमरी वैल्यू सेट करें ताकि UI क्रैश न हो; असल डेटा loadShopSettings() से सर्वर से आएगा।
+    try { localStorage.removeItem('app_shop_settings'); } catch (e) { }
+    window.currentShopSettings = currentShopSettings || {};
+    window.currentShopProfile = window.currentShopProfile || {};
 }
 
 /**
@@ -18458,14 +18453,15 @@ function getShopBranding(fallbackName = 'AAPKI DUKAAN / HISAB BC', fallbackSub =
 }
 
 async function loadShopSettings() {
+    // हमेशा सर्वर/डेटाबेस से लाइव सेटिंग लाएं — कोई लोकल कैश फॉलबैक नहीं।
     try {
-        const res = await fetch(`${API}/settings`);
+        const res = await fetch(`${API}/settings`, { cache: 'no-store' });
         const json = await res.json();
         if (json.success && json.settings) {
             syncShopBrandingState(json.settings);
         }
     } catch (err) {
-        console.warn('Shop settings load fallback to local cache:', err.message);
+        console.warn('Shop settings live fetch failed:', err.message);
     }
     populateShopSettingsUI();
     applyShopBrandingToDOM();

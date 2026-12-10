@@ -9,7 +9,7 @@
  *
  * Rules:
  *   - SuperAdmin / ShopOwner : all pages (this module is only used for Role === 'Staff').
- *   - Staff with PermissionsJson === null / undefined (legacy accounts) : default staff pages.
+ *   - Staff with PermissionsJson === null / undefined (legacy accounts) : all sidebar pages.
  *   - Staff with PermissionsJson === '[]' : nothing allowed (explicitly cleared).
  */
 
@@ -37,22 +37,8 @@ const PAGE_KEYS = [
     'settings'
 ];
 
-// Naya Staff default: Dashboard + daily entry pages. Masters/Admin locked.
-const DEFAULT_STAFF_PERMISSIONS = [
-    'dashboard',
-    'bc',
-    'transactions',
-    'customers',
-    'billing',
-    'khatabook',
-    'documents',
-    'csc',
-    'billpayments',
-    'ucl',
-    'pac',
-    'tolls',
-    'bills'
-];
+// An unset permission list means all pages; an explicit saved list applies restrictions.
+const DEFAULT_STAFF_PERMISSIONS = PAGE_KEYS.slice();
 
 // In pages ke liye permission na ho to GET bhi poora band (private admin data).
 const PRIVATE_FULL_BLOCK_PAGES = new Set(['recyclebin', 'history']);

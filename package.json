@@ -1,6 +1,6 @@
 {
   "name": "cash-management",
-  "version": "1.0.149",
+  "version": "1.0.155",
   "description": "Aapka Personal Cash Management System - BC ka Hisaab Kitaab",
   "main": "server.js",
   "engines": {
@@ -15,6 +15,7 @@
     "migrate:db": "node database/migrationRunner.js",
     "migrate:db:dry": "node database/migrationRunner.js --dry-run",
     "reconcile-sn": "node scripts/fix_sn_codes.js",
+    "post_publish_verify": "node tools/post_publish_verify.js",
     "verify": "node scratch/verify_all.js"
   },
   "keywords": [

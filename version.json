@@ -1,8 +1,15 @@
 {
-  "version": "1.0.149",
+  "version": "1.0.155",
   "critical": false,
-  "releasedAt": "2026-12-09",
+  "releasedAt": "2026-12-10",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Per-agent sidebar permissions + SuperAdmin logout with Own PC / Shared Network / Agent Login chooser"
+  "notes": "Live verified update progress, safe Update Now or Later apply, and account permission fixes",
+  "checksums": {
+    "server.js": "c9a2b91f628d6efa0137f9164b68a943bfb534dbe33ae933de066281574dfeee",
+    "package.json": "538d1c75a7ecb9f2e585e8d1b13afe0e2660c95e7092574fb0867333cf26c50e",
+    "package-lock.json": "112033a6b1d159d1c694cc42a53c78c707f2e675960c7cd2a182f4b88b4b9f8f",
+    "database/sqlite_schema.sql": "8832aa3e53bd8aab6693233106e73ce648010890e1aef3fcee9e4627c7613bdc",
+    "database/db.js": "4c328bbc16d403d5c00d9f1f77c8da07803438a98fe8c33b98246b7971c81f87"
+  }
 }

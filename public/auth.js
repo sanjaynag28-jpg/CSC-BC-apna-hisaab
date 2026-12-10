@@ -24,6 +24,93 @@
         return ['localhost', '127.0.0.1'].includes(window.location.hostname);
     }
 
+    async function refreshAgentStaffPermissions(token) {
+        if (!token) return null;
+        try {
+            const res = await originalFetch('/api/sync/refresh-agent-profile', {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.success) {
+                console.warn('[Staff Permissions] Live Master refresh failed; cached permissions remain active:', data.error || res.status);
+                return null;
+            }
+            if (!data.refreshed) return { refreshed: false, user: null };
+            const refreshedUser = data.user || {};
+            // केवल तभी permissions overwrite करें जब मास्टर से वैध array आया हो।
+            // अन्यथा login response की permissions बरकरार रहेंगी।
+            if (!Array.isArray(refreshedUser.Permissions) && !Array.isArray(refreshedUser.permissions)) {
+                console.warn('[Staff Permissions] Master profile missing valid Permissions array; keeping login permissions.');
+                return null;
+            }
+            return { refreshed: true, user: refreshedUser };
+        } catch (err) {
+            console.warn('[Staff Permissions] Live Master refresh failed; cached permissions remain active:', err.message);
+            return null;
+        }
+    }
+
+    let staffPermissionRefreshPromise = null;
+
+    // क्लाइंट-साइड permission refresh — admin द्वारा permissions बदलने के बाद बिना logout किये नए permissions लेकर आता है।
+    window.refreshStaffPermissions = async function (options = {}) {
+        if (!window.currentUser || window.currentUser.Role !== 'Staff') return false;
+        const token = localStorage.getItem('token');
+        if (!token) return false;
+        if (staffPermissionRefreshPromise) return staffPermissionRefreshPromise;
+
+        staffPermissionRefreshPromise = (async () => {
+            try {
+                const profileRefresh = await refreshAgentStaffPermissions(token);
+                if (!profileRefresh) {
+                    if (!options.silent && typeof showToast === 'function') {
+                        showToast('⚠️ Master se latest permissions nahi mil paayi. Connection check karke dobara try karein.', 'warning');
+                    }
+                    return false;
+                }
+
+                const res = await originalFetch('/api/auth/me', {
+                    method: 'GET',
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success || !data.user) {
+                    throw new Error(data.error || `Profile refresh failed (HTTP ${res.status})`);
+                }
+                const freshUser = { ...window.currentUser, ...data.user };
+                localStorage.setItem('user', JSON.stringify(freshUser));
+                localStorage.setItem('cm_last_active_user', JSON.stringify(freshUser));
+                window.currentUser = freshUser;
+                applyStaffSidebarLock(freshUser);
+                if (!options.silent && typeof showToast === 'function') {
+                    showToast('✅ Latest permissions load ho gayi hain.', 'success');
+                }
+                return true;
+            } catch (err) {
+                console.warn('[Staff Permissions] Client refresh failed:', err.message);
+                if (!options.silent && typeof showToast === 'function') {
+                    showToast(`⚠️ Permissions refresh nahi ho paayi: ${err.message}`, 'warning');
+                }
+                return false;
+            } finally {
+                staffPermissionRefreshPromise = null;
+            }
+        })();
+        return staffPermissionRefreshPromise;
+    };
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && window.currentUser && window.currentUser.Role === 'Staff') {
+            window.refreshStaffPermissions({ silent: true });
+        }
+    });
+    setInterval(() => {
+        if (!document.hidden && window.currentUser && window.currentUser.Role === 'Staff') {
+            window.refreshStaffPermissions({ silent: true });
+        }
+    }, 30000);
+
     function escHtml(v) {
         if (v === null || v === undefined) return '';
         return String(v)
@@ -212,16 +299,21 @@
             const data = await res.json();
 
             if (data.success && data.token) {
+                const refreshedProfile = await refreshAgentStaffPermissions(data.token);
+                const loginUser = {
+                    ...data.user,
+                    ...((refreshedProfile && refreshedProfile.user) || {})
+                };
                 localStorage.setItem('token', data.token);
-                localStorage.setItem('user', JSON.stringify(data.user));
-                localStorage.setItem('cm_last_active_user', JSON.stringify(data.user));
-                window.currentUser = data.user;
+                localStorage.setItem('user', JSON.stringify(loginUser));
+                localStorage.setItem('cm_last_active_user', JSON.stringify(loginUser));
+                window.currentUser = loginUser;
 
-                updateUserHeaderUI(data.user);
+                updateUserHeaderUI(loginUser);
                 hideLoginModal();
 
                 if (typeof showToast === 'function') {
-                    showToast(`Swagat hai, ${data.user.ShopName || data.user.OwnerName || data.user.Username}!`, 'success');
+                    showToast(`Swagat hai, ${loginUser.ShopName || loginUser.OwnerName || loginUser.Username}!`, 'success');
                 }
 
                 // Refresh available local views; this does not queue or persist mutations.
@@ -633,10 +725,7 @@
         history: 'Activity History',
         settings: 'Settings'
     };
-    const CM_DEFAULT_STAFF_PERMISSIONS = [
-        'dashboard', 'bc', 'transactions', 'customers', 'billing', 'khatabook',
-        'documents', 'csc', 'billpayments', 'ucl', 'pac', 'tolls', 'bills'
-    ];
+    const CM_DEFAULT_STAFF_PERMISSIONS = CM_PAGE_KEYS.slice();
 
     function cmNormalizePermissions(input) {
         if (input === null || input === undefined) return null;
@@ -660,12 +749,15 @@
     }
 
     function cmResolveStaffPermissions(user) {
-        if (!user || user.Role !== 'Staff') return CM_PAGE_KEYS.slice();
-        if (Object.prototype.hasOwnProperty.call(user, 'Permissions')) {
-            const norm = cmNormalizePermissions(user.Permissions);
+        if (!user || (user.Role || user.role) !== 'Staff') return CM_PAGE_KEYS.slice();
+        const permissions = user.Permissions !== null && user.Permissions !== undefined
+            ? user.Permissions
+            : user.permissions;
+        if (permissions !== undefined) {
+            const norm = cmNormalizePermissions(permissions);
             if (norm !== null) return norm;
         }
-        // Legacy account / old server: safe default staff pages.
+        // Legacy account / old server: allow all sidebar pages until permissions are set.
         return CM_DEFAULT_STAFF_PERMISSIONS.slice();
     }
 
@@ -678,7 +770,7 @@
     };
 
     window.isStaffPageAllowed = function (page) {
-        if (!window.currentUser || window.currentUser.Role !== 'Staff') return true;
+        if (!window.currentUser || (window.currentUser.Role || window.currentUser.role) !== 'Staff') return true;
         return window.getStaffPermissions().includes(cmPermissionPageKey(page));
     };
 
@@ -726,7 +818,7 @@
     }
 
     function applyStaffSidebarLock(user) {
-        const isStaff = Boolean(user && user.Role === 'Staff');
+        const isStaff = Boolean(user && (user.Role || user.role) === 'Staff');
         const allowed = isStaff ? new Set(cmResolveStaffPermissions(user)) : null;
         try {
             document.querySelectorAll('.nav-menu .nav-item').forEach((el) => {
@@ -1044,6 +1136,14 @@
                 hideLoginModal();
                 try {
                     const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+                    const refreshed = await refreshAgentStaffPermissions(token);
+                    if (refreshed && refreshed.refreshed && window.currentUser) {
+                        const freshUser = { ...window.currentUser, ...refreshed.user };
+                        window.currentUser = freshUser;
+                        localStorage.setItem('user', JSON.stringify(freshUser));
+                        localStorage.setItem('cm_last_active_user', JSON.stringify(freshUser));
+                        applyStaffSidebarLock(freshUser);
+                    }
                     let res = await originalFetch('/api/auth/me', { method: 'GET', headers });
                     if (res.status === 401 && token) {
                         clearClientAuth(true);
@@ -1079,6 +1179,14 @@
             }
 
             try {
+                const refreshed = await refreshAgentStaffPermissions(token);
+                if (refreshed && refreshed.refreshed && window.currentUser) {
+                    window.currentUser.Permissions = refreshed.user.Permissions;
+                    window.currentUser.permissions = refreshed.user.Permissions;
+                    // Sidebar ko turant nayi permissions ke hisaab se re-lock karein taaki
+                    // agent ko update permissions bina page reload mile (agar /api/auth/me fail ho jaye to bhi).
+                    applyStaffSidebarLock(window.currentUser);
+                }
                 const res = await originalFetch('/api/auth/me', {
                     method: 'GET',
                     headers: { 'Authorization': `Bearer ${token}` }
@@ -1103,11 +1211,19 @@
                 }
             } catch (netErr) {
                 console.warn('⚠️ Server unreachable:', netErr.message);
-                showLoginModal();
+                // लॉगिन मोडल न दिखायें — सेफ्टी नेट नीचे कैश से लॉक लगायेगा।
             }
         } catch (e) {
             console.warn('Auth check error:', e.message);
         }
+
+        // 🛡️ सेफ्टी नेट: अगर window.currentUser सेट है (localStorage से) और Staff है,
+        // तो भले ही सर्वर अनरिचेबल हो, साइडबार लॉक लागू हो।
+        try {
+            if (window.currentUser && window.currentUser.Role === 'Staff') {
+                applyStaffSidebarLock(window.currentUser);
+            }
+        } catch (_) { }
     }
 
     // Purge ONLY legacy PWA Service Workers/Caches — preserve Offline Splash Guard (/sw.js)
@@ -1598,7 +1714,7 @@
                             </div>
                             <div id="newStaffPermissionsGroup" style="display: none; background: var(--bg-secondary, #f8fafc); border: 1.5px solid var(--border, #e2e8f0); border-radius: 10px; padding: 10px;">
                                 <label style="display: block; font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #334155); margin-bottom: 3px;">🔐 Staff Permissions (kaun-kaunse section khulenge)</label>
-                                <div style="font-size: 11px; color: var(--text-muted, #64748b); font-weight: 600; margin-bottom: 8px;">Default: Dashboard + daily entry. Jo tick karenge wahi khulega, baaki lock rahega.</div>
+                                <div style="font-size: 11px; color: var(--text-muted, #64748b); font-weight: 600; margin-bottom: 8px;">Default: sabhi sidebar options unlocked. Permissions badalne par untick kiye gaye sections lock honge.</div>
                                 <div id="newStaffPermsGrid" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px;"></div>
                                 <div style="display: flex; gap: 8px; margin-top: 8px;">
                                     <button type="button" onclick="newStaffPermsSelectAll(true)" style="background:#ecfdf5;color:#047857;border:1.5px solid #a7f3d0;border-radius:7px;padding:6px 10px;font-size:11px;font-weight:800;cursor:pointer;">✅ Select All</button>

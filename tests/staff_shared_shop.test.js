@@ -38,6 +38,8 @@ function createTestServer() {
     app.delete('/api/csc/:id', (req, res) => res.json({ success: true }));
     app.post('/api/accounts', (req, res) => res.json({ success: true }));
     app.post('/api/settings', (req, res) => res.json({ success: true }));
+    app.post('/api/sync/refresh-agent-profile', (req, res) => res.json({ success: true }));
+    app.post('/api/system/version-report', (req, res) => res.json({ success: true }));
     app.get('/api/settings', (req, res) => res.json({ success: true, settings: { ShopName: 'Main Shop' } }));
     app.post('/api/csc', (req, res) => res.json({ success: true, userId: req.user.UserID, actor: req.user.ActorName }));
 
@@ -86,7 +88,8 @@ test('Staff Shared Shop (Model A): no-login loopback, staff scoping, CreatedBy s
             username: 'rahul_staff',
             password: 'pass1234',
             mobileNumber: '9876543210',
-            role: 'Staff'
+            role: 'Staff',
+            permissions: ['dashboard', 'transactions', 'csc']
         })
     }).then(r => r.json());
     assert.equal(createStaff1.success, true);
@@ -100,7 +103,8 @@ test('Staff Shared Shop (Model A): no-login loopback, staff scoping, CreatedBy s
             ownerName: 'Sonu Counter',
             username: 'sonu_staff',
             password: 'pass1234',
-            role: 'Staff'
+            role: 'Staff',
+            permissions: ['dashboard', 'transactions', 'csc']
         })
     }).then(r => r.json());
     assert.equal(createStaff2.success, true);
@@ -175,6 +179,19 @@ test('Staff Shared Shop (Model A): no-login loopback, staff scoping, CreatedBy s
         headers: { Authorization: `Bearer ${loginStaff1.token}`, 'x-forwarded-for': '192.168.1.51' }
     });
     assert.equal(staffGetSettings.status, 200);
+
+    const staffProfileRefresh = await fetch(`${baseUrl}/api/sync/refresh-agent-profile`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${loginStaff1.token}`, 'x-forwarded-for': '192.168.1.51' }
+    });
+    assert.equal(staffProfileRefresh.status, 200, 'Staff must refresh permissions even without Settings access');
+
+    const staffVersionReport = await fetch(`${baseUrl}/api/system/version-report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loginStaff1.token}`, 'x-forwarded-for': '192.168.1.51' },
+        body: JSON.stringify({})
+    });
+    assert.equal(staffVersionReport.status, 200, 'background version telemetry must not require Settings permission');
 
     const staffPostCsc = await fetch(`${baseUrl}/api/csc`, {
         method: 'POST',

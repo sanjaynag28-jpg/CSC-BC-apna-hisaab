@@ -64,6 +64,8 @@ const PUBLIC_PATHS = [
     '/api/sync/switch-own-pc',
     '/sync/verify-agent',
     '/api/sync/verify-agent',
+    '/sync/agent-profile',
+    '/api/sync/agent-profile',
     '/sync/snapshot',
     '/api/sync/snapshot',
     '/sync/update-manifest',

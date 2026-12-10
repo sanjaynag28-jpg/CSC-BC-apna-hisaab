@@ -17,7 +17,7 @@ if %errorlevel% neq 0 (
 
 echo ============================================================
 echo   PUBLISH NEW UPDATE TO GITHUB (FULLY AUTOMATIC)
-echo   verify -^> version bump -^> leak audit -^> push -^> release
+echo   version bump -^> checksums -^> verify -^> leak audit -^> push -^> release
 echo ============================================================
 echo.
 
@@ -35,9 +35,37 @@ if not defined HAS_CHANGES (
     exit /b 0
 )
 
-:: Step 1: 13/13 integrity verification suite
-echo [1/5] Running 13/13 Verification Suite (npm run verify)...
-call npm run verify
+:: Step 1: Auto release note (ya argument) + version bump (koi typing nahi)
+echo.
+echo [1/6] Release note + version bump...
+if not defined REL_NOTES node -e "const cp=require('child_process');const fs=require('fs');const out=cp.execSync('git status --porcelain',{encoding:'utf8'});const files=out.split(/\r?\n/).filter(l=>l.trim()).map(l=>l.slice(3).trim());const areas=[...new Set(files.map(f=>f.split('/')[0]))];const note=('Auto update: '+files.length+' file(s) changed ('+areas.slice(0,6).join(', ')+(areas.length>6?', ...':'')+')').replace(/[&|<>^']/g,'-');fs.writeFileSync('release-note.tmp',note);console.log('  Note: '+note);"
+if not defined REL_NOTES if exist release-note.tmp for /f "delims=" %%N in (release-note.tmp) do set "REL_NOTES=%%N"
+if exist release-note.tmp del release-note.tmp >nul 2>&1
+if not defined REL_NOTES set "REL_NOTES=Automatic update release"
+
+node -e "const fs=require('fs');const v=JSON.parse(fs.readFileSync('version.json','utf8'));const suffix=v.version.includes('-')?'-'+v.version.split('-').slice(1).join('-'):'';const baseVer=v.version.split('-')[0];const p=baseVer.split('.').map(Number);p[2]=(p[2]||0)+1;v.version=p.join('.')+suffix;v.releasedAt=new Date().toISOString().slice(0,10);v.notes=process.argv[1];const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));pkg.version=v.version;fs.writeFileSync('package.json',JSON.stringify(pkg,null,2)+'\n');const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8'));lock.version=v.version;if(lock.packages&&lock.packages['']){lock.packages[''].version=v.version;}fs.writeFileSync('package-lock.json',JSON.stringify(lock,null,2)+'\n');fs.writeFileSync('version.json',JSON.stringify(v,null,2)+'\n');console.log('  New version: '+v.version);" "%REL_NOTES%"
+if %errorlevel% neq 0 (
+    echo.
+    echo [ERR] Version files could not be updated - publish aborted.
+    pause
+    exit /b 1
+)
+
+for /f "delims=" %%V in ('node -e "console.log(require('./version.json').version)"') do set "NEW_VER=%%V"
+
+:: Step 2: Refresh checksums after version and package files change
+echo [2/6] Updating critical file checksums...
+node tools/update_checksums.js
+if %errorlevel% neq 0 (
+    echo.
+    echo [ERR] Checksum generation failed - publish aborted.
+    pause
+    exit /b 1
+)
+
+:: Step 3: Verify the exact files that will be published, before push
+echo [3/6] Running verification before publishing...
+call npm run post_publish_verify
 if %errorlevel% neq 0 (
     echo.
     echo [ERR] Verification FAILED - update publish aborted to protect users.
@@ -45,20 +73,8 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-:: Step 2: Auto release note (ya argument) + version bump (koi typing nahi)
-echo.
-echo [2/5] Release note + version bump...
-if not defined REL_NOTES node -e "const cp=require('child_process');const fs=require('fs');const out=cp.execSync('git status --porcelain',{encoding:'utf8'});const files=out.split(/\r?\n/).filter(l=>l.trim()).map(l=>l.slice(3).trim());const areas=[...new Set(files.map(f=>f.split('/')[0]))];const note=('Auto update: '+files.length+' file(s) changed ('+areas.slice(0,6).join(', ')+(areas.length>6?', ...':'')+')').replace(/[&|<>^']/g,'-');fs.writeFileSync('release-note.tmp',note);console.log('  Note: '+note);"
-if not defined REL_NOTES if exist release-note.tmp for /f "delims=" %%N in (release-note.tmp) do set "REL_NOTES=%%N"
-if exist release-note.tmp del release-note.tmp >nul 2>&1
-if not defined REL_NOTES set "REL_NOTES=Automatic update release"
-
-node -e "const fs=require('fs');const v=JSON.parse(fs.readFileSync('version.json','utf8'));const suffix=v.version.includes('-')?'-'+v.version.split('-').slice(1).join('-'):'';const baseVer=v.version.split('-')[0];const p=baseVer.split('.').map(Number);p[2]=(p[2]||0)+1;v.version=p.join('.')+suffix;v.releasedAt=new Date().toISOString().slice(0,10);v.notes=process.argv[1];fs.writeFileSync('version.json',JSON.stringify(v,null,2)+'\n');const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));pkg.version=v.version;fs.writeFileSync('package.json',JSON.stringify(pkg,null,2)+'\n');try{const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8'));lock.version=v.version;if(lock.packages&&lock.packages['']){lock.packages[''].version=v.version;}fs.writeFileSync('package-lock.json',JSON.stringify(lock,null,2)+'\n');}catch(e){}console.log('  New version: '+v.version);" "%REL_NOTES%"
-
-for /f "delims=" %%V in ('node -e "console.log(require('./version.json').version)"') do set "NEW_VER=%%V"
-
-:: Step 3: Stage + zero data leak audit
-echo [3/5] Staged files check (Zero Data Leak Audit)...
+:: Step 4: Stage + zero data leak audit
+echo [4/6] Staged files check (Zero Data Leak Audit)...
 "%GIT_EXE%" add -A
 "%GIT_EXE%" diff --cached --name-only | findstr /I /V "\.env\.example" | findstr /I /R "\.env$ \.env\. \.mdf$ \.ldf$ \.bak$ \.db$ \.sqlite$ \.admin-login \.sql-server-credentials \.auto-update-tmp ^backups/ ^logs/ ^public/uploads/ ^database/data/" >nul 2>&1
 if %errorlevel% equ 0 (
@@ -70,8 +86,8 @@ if %errorlevel% equ 0 (
 )
 echo   [OK] No personal data / secrets staged.
 
-:: Step 4: Commit + Push (auto retry 3x)
-echo [4/5] Pushing v%NEW_VER% to GitHub...
+:: Step 5: Commit + Push (auto retry 3x)
+echo [5/6] Pushing v%NEW_VER% to GitHub...
 "%GIT_EXE%" commit -m "Release v%NEW_VER%: %REL_NOTES%" >nul 2>&1
 if %errorlevel% neq 0 "%GIT_EXE%" commit -m "Release v%NEW_VER%"
 
@@ -99,8 +115,8 @@ if not defined PUSH_OK (
     exit /b 1
 )
 
-:: Step 5: GitHub Release + installer assets (auto)
-echo [5/5] Creating GitHub Release ^& attaching installer...
+:: Step 6: GitHub Release + installer assets (auto)
+echo [6/6] Creating GitHub Release ^& attaching installer...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\utils\publish_release_assets.ps1"
 
 echo.

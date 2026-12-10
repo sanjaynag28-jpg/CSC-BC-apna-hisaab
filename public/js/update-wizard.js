@@ -5,9 +5,22 @@
 (function initLiveUpdateSystem() {
     let updateCheckInProgress = false;
     let updateBannerDismissed = false;
+    let updateStageState = { ready: false, error: false, percent: 0, message: 'Update download shuru hone ka intezar hai.' };
+    const isDeferredVersion = (info) => {
+        try {
+            return Boolean(info && info.latestVersion
+                && localStorage.getItem('cmbc_deferred_update_version') === String(info.latestVersion));
+        } catch (_) {
+            return false;
+        }
+    };
 
     async function checkLiveUpdate(isUserClick = false) {
         if (updateCheckInProgress) return;
+        if (isUserClick) {
+            updateBannerDismissed = false;
+            try { localStorage.removeItem('cmbc_deferred_update_version'); } catch (_) { }
+        }
         updateCheckInProgress = true;
         const topBtn = document.getElementById('topbarUpdateCheckBtn');
         const oldBtnHtml = topBtn ? topBtn.innerHTML : '';
@@ -34,7 +47,18 @@
             }
             const data = await res.json();
             if (data && data.hasUpdate) {
+                if (currentTargetUpdateInfo && currentTargetUpdateInfo.latestVersion !== data.latestVersion) {
+                    updateBannerDismissed = false;
+                }
                 currentTargetUpdateInfo = data;
+                updateStageState = {
+                    ready: Boolean(data.updateReady),
+                    error: false,
+                    percent: Number(data.progressPercent) || (data.updateReady ? 100 : 0),
+                    message: data.updateReady
+                        ? 'Code aur npm packages 100% download aur verify ho chuke hain.'
+                        : (data.progressMessage || 'Code aur npm packages background mein download ho rahe hain.')
+                };
                 if (isUserClick) window.__cmLastUpdateSignature = '';
                 // Repainting the same update banner every 10 minutes caused a
                 // visible flicker — only render when the update really changed.
@@ -55,25 +79,6 @@
                     showToast(`Naya update v${escapeHtml(data.latestVersion || '')} available hai!`, 'success', 'Update Available');
                 }
 
-                // Zero-touch: Auto-apply critical updates only when user is not mid-form/modal
-                if (data.critical && !window._autoUpdateTriggered) {
-                    const userBusy = document.querySelector('input:focus, textarea:focus, select:focus, .modal.active, .modal[style*="display: flex"], .modal[style*="display: block"]');
-                    // Never restart/reload the app during active work: require a
-                    // genuinely idle screen (no typing/clicking for 3 minutes).
-                    const idleLongEnough = typeof lastUserActivityAt === 'undefined'
-                        || (Date.now() - lastUserActivityAt) > 3 * 60 * 1000;
-                    if (!userBusy && idleLongEnough) {
-                        window._autoUpdateTriggered = true;
-                        if (typeof showToast === 'function') {
-                            showToast(`नया ज़रूरी अपडेट (v${escapeHtml(data.latestVersion)}) बैकग्राउंड में स्वतः लागू हो रहा है...`, 'info', 'Auto Update');
-                        }
-                        setTimeout(() => {
-                            if (typeof window.applyLiveUpdateFromWeb === 'function') {
-                                window.applyLiveUpdateFromWeb(data);
-                            }
-                        }, 8000);
-                    }
-                }
             } else {
                 window.__cmLastUpdateSignature = '';
                 const dbBanner = document.getElementById('dashboardUpdateNotificationBanner');
@@ -108,6 +113,7 @@
     }
 
     function renderDashboardUpdateBanner(info) {
+        if (isDeferredVersion(info)) return;
         let container = document.getElementById('dashboardUpdateNotificationBanner');
         if (!container) {
             const pageDashboard = document.getElementById('page-dashboard');
@@ -128,6 +134,11 @@
         const safeVer = escapeHtml(info.latestVersion || '1.0.59');
         const safeCur = escapeHtml(info.currentVersion || '1.0.58');
         const safeNotes = escapeHtml(info.notes || 'Naye features, bugs fix aur automatic database self-repair updates.');
+        const statusText = updateStageState.ready
+            ? '✅ Code aur npm packages 100% download/verify ho gaye.'
+            : updateStageState.error
+                ? `⚠️ Download/verification failed; retry hoga: ${escapeHtml(updateStageState.message)}`
+                : `⬇️ ${escapeHtml(updateStageState.message)} (${Math.round(updateStageState.percent)}%)`;
 
         container.innerHTML = `
             <div style="background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 50%, #2563eb 100%); color: #ffffff; padding: 20px 24px; border-radius: 14px; margin-bottom: 22px; box-shadow: 0 10px 25px -5px rgba(37, 99, 235, 0.45); display: flex; align-items: center; justify-content: space-between; gap: 20px; border: 1.5px solid rgba(96, 165, 250, 0.4); animation: fadeIn 0.3s ease-in-out;">
@@ -136,7 +147,7 @@
                     <div>
                         <div style="font-size: 17px; font-weight: 800; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
                             <span>नया सॉफ्टवेयर अपडेट उपलब्ध है! (v${safeVer})</span>
-                            <span style="background: #22c55e; color: #ffffff; font-size: 11px; padding: 3px 9px; border-radius: 999px; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px;">Update Ready</span>
+                            <span style="background: ${updateStageState.ready ? '#22c55e' : (updateStageState.error ? '#dc2626' : '#f59e0b')}; color: #ffffff; font-size: 11px; padding: 3px 9px; border-radius: 999px; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px;">${updateStageState.ready ? 'Update Ready' : (updateStageState.error ? 'Download Failed' : 'Downloading')}</span>
                             <span style="background: rgba(255,255,255,0.2); font-size: 11px; padding: 2px 8px; border-radius: 6px;">वर्तमान वर्ज़न: v${safeCur}</span>
                         </div>
                         <div style="font-size: 13.5px; color: #e2e8f0; margin-top: 5px; line-height: 1.45;">
@@ -145,12 +156,14 @@
                         <div style="font-size: 11.5px; color: #93c5fd; margin-top: 4px; display: flex; align-items: center; gap: 6px;">
                             <span>🔒 <strong>डेटा सुरक्षा गारंटी:</strong> आपका पूरा डेटा (खाता, ग्राहक, बैलेंस, बिल) 100% सुरक्षित रहेगा।</span>
                         </div>
+                        <div style="font-size: 12px; color: #bfdbfe; margin-top: 6px;" id="dashboardUpdateStageText">${statusText}</div>
                     </div>
                 </div>
                 <div style="display: flex; align-items: center; gap: 12px; flex-shrink: 0;">
-                    <button onclick="window.applyLiveUpdateFromWeb()" id="btnDashboardApplyUpdate" style="background: #ffffff; color: #1e40af; border: none; padding: 12px 24px; border-radius: 10px; font-weight: 800; font-size: 14px; cursor: pointer; display: flex; align-items: center; gap: 8px; box-shadow: 0 4px 14px rgba(0,0,0,0.25); transition: all 0.2s ease;" onmouseover="this.style.background='#f8fafc'; this.style.transform='scale(1.04)'" onmouseout="this.style.background='#ffffff'; this.style.transform='scale(1)'">
+                    <button onclick="window.applyLiveUpdateFromWeb()" id="btnDashboardApplyUpdate" ${updateStageState.ready ? '' : 'disabled'} style="background: #ffffff; color: #1e40af; border: none; padding: 12px 24px; border-radius: 10px; font-weight: 800; font-size: 14px; cursor: ${updateStageState.ready ? 'pointer' : 'not-allowed'}; display: flex; align-items: center; gap: 8px; box-shadow: 0 4px 14px rgba(0,0,0,0.25); transition: all 0.2s ease; opacity: ${updateStageState.ready ? '1' : '0.6'};" onmouseover="if(!this.disabled){this.style.background='#f8fafc'; this.style.transform='scale(1.04)'}" onmouseout="this.style.background='#ffffff'; this.style.transform='scale(1)'">
                         ⚡ अभी 1-क्लिक में अपडेट करें
                     </button>
+                    ${updateStageState.ready ? '<button onclick="window.deferLiveUpdateFromWeb()" class="btn btn-secondary">बाद में</button>' : ''}
                 </div>
             </div>
         `;
@@ -160,7 +173,17 @@
     window.checkLiveUpdate = checkLiveUpdate;
 
     function renderUpdateBanner(info) {
-        if (updateBannerDismissed) return;
+        if (currentTargetUpdateInfo && currentTargetUpdateInfo.latestVersion !== info.latestVersion) {
+            updateStageState = {
+                ready: false,
+                error: false,
+                percent: 0,
+                message: 'Naye update ka download shuru hone ka intezar hai.'
+            };
+            updateBannerDismissed = false;
+        }
+        currentTargetUpdateInfo = info;
+        if (updateBannerDismissed || isDeferredVersion(info)) return;
         let banner = document.getElementById('cmbcLiveUpdateBanner');
         if (!banner) {
             banner = document.createElement('div');
@@ -181,15 +204,23 @@
                 <div style="font-size: 11px; color: #cbd5e1; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                     ${safeNotes}
                 </div>
+                <div id="updateStageStatus" style="font-size: 11px; color: #bfdbfe; max-width: 260px;">
+                    ${updateStageState.ready ? 'Code aur npm packages 100% verified.' : (updateStageState.error ? `Download/verification failed; retry hoga: ${escapeHtml(updateStageState.message)}` : `${escapeHtml(updateStageState.message)} (${Math.round(updateStageState.percent)}%)`)}
+                </div>
+                <div style="width: 100%; height: 4px; background: #334155; border-radius: 4px; overflow: hidden;">
+                    <div id="updateStageBar" style="width: ${Math.max(0, Math.min(100, updateStageState.percent))}%; height: 100%; background: ${updateStageState.ready ? '#22c55e' : (updateStageState.error ? '#dc2626' : '#38bdf8')}; transition: width 0.3s;"></div>
+                </div>
             </div>
-            <button id="cmbcBtnApplyUpdate" onclick="window.applyLiveUpdateFromWeb()" style="background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #ffffff; border: none; padding: 6px 14px; border-radius: 8px; font-weight: 700; font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 6px; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.4);">
+            <button id="cmbcBtnApplyUpdate" onclick="window.applyLiveUpdateFromWeb()" ${updateStageState.ready ? '' : 'disabled'} style="background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #ffffff; border: none; padding: 6px 14px; border-radius: 8px; font-weight: 700; font-size: 12px; cursor: ${updateStageState.ready ? 'pointer' : 'not-allowed'}; display: flex; align-items: center; gap: 6px; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.4); opacity: ${updateStageState.ready ? '1' : '0.55'};">
                 ⚡ Abhi Update Karein
             </button>
+            ${updateStageState.ready ? '<button onclick="window.deferLiveUpdateFromWeb()" style="background: transparent; border: 1px solid #64748b; color: #e2e8f0; border-radius: 8px; padding: 6px 10px; cursor: pointer;">बाद में</button>' : ''}
             <button onclick="window.dismissLiveUpdateBanner()" title="Band karein" style="background: transparent; border: none; color: #94a3b8; font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 4px;">&times;</button>
         `;
     }
 
     function updateSettingsSystemTab(info) {
+        if (isDeferredVersion(info)) return;
         const host = document.getElementById('settingsAppVersionNotice') || document.getElementById('settingsSystemInfoCard');
         if (!host) return;
         let notice = document.getElementById('settingsUpdateNoticeBlock');
@@ -205,11 +236,61 @@
             <div>
                 <div style="font-weight: 700; color: #1e40af; font-size: 13px;">🚀 Naya Version Available: v${safeLatest}</div>
                 <div style="font-size: 11.5px; color: #475569;">${safeNotes}</div>
+                <div style="font-size: 11.5px; color: #475569;">${updateStageState.ready ? 'Code aur npm packages 100% verified.' : (updateStageState.error ? `Download/verification failed; retry hoga: ${escapeHtml(updateStageState.message)}` : `${escapeHtml(updateStageState.message)} (${Math.round(updateStageState.percent)}%)`)}</div>
             </div>
-            <button onclick="window.applyLiveUpdateFromWeb()" class="btn-primary" style="padding: 6px 14px; font-size: 12px; font-weight: 700;">
+            <button onclick="window.applyLiveUpdateFromWeb()" class="btn-primary" ${updateStageState.ready ? '' : 'disabled'} style="padding: 6px 14px; font-size: 12px; font-weight: 700;">
                 ⚡ Abhi Update Karein
             </button>
+            ${updateStageState.ready ? '<button onclick="window.deferLiveUpdateFromWeb()" class="btn btn-secondary">बाद में</button>' : ''}
         `;
+    }
+
+    window.showUpdateStageProgress = function (data) {
+        if (!data) return;
+        updateStageState = {
+            ready: data.stage === 'ready',
+            error: data.stage === 'error',
+            percent: Math.min(100, Math.max(0, Number(data.percent) || 0)),
+            message: data.message || 'Code aur npm packages download ho rahe hain.'
+        };
+        if (!currentTargetUpdateInfo && data.latestVersion) {
+            currentTargetUpdateInfo = {
+                latestVersion: data.latestVersion,
+                currentVersion: data.currentVersion,
+                notes: data.releaseNotes || ''
+            };
+        } else if (currentTargetUpdateInfo && data.latestVersion
+            && currentTargetUpdateInfo.latestVersion !== data.latestVersion) {
+            updateBannerDismissed = false;
+            currentTargetUpdateInfo = {
+                latestVersion: data.latestVersion,
+                currentVersion: data.currentVersion,
+                notes: data.releaseNotes || ''
+            };
+        }
+        if (!currentTargetUpdateInfo) return;
+        renderUpdateBanner(currentTargetUpdateInfo);
+        renderDashboardUpdateBanner(currentTargetUpdateInfo);
+        updateSettingsSystemTab(currentTargetUpdateInfo);
+    };
+
+    async function pollStagedUpdateStatus() {
+        try {
+            const response = await fetch('/api/system/update-status?t=' + Date.now(), { cache: 'no-store' });
+            if (!response.ok) return;
+            const payload = await response.json();
+            const status = payload && payload.data;
+            if (!status || !status.updateReady || !status.stagedVersion) return;
+            if (String(status.stagedVersion) === String(status.currentVersion)) return;
+            window.showUpdateStageProgress({
+                stage: 'ready',
+                percent: 100,
+                message: `Local update v${status.stagedVersion} ke code aur npm packages 100% verify ho gaye.`,
+                currentVersion: status.currentVersion,
+                latestVersion: status.stagedVersion,
+                releaseNotes: status.stagedNotes || ''
+            });
+        } catch (_) { }
     }
 
     window.dismissLiveUpdateBanner = function () {
@@ -218,13 +299,39 @@
         if (b) b.remove();
     };
 
+    window.deferLiveUpdateFromWeb = function () {
+        updateBannerDismissed = true;
+        try {
+            if (currentTargetUpdateInfo && currentTargetUpdateInfo.latestVersion) {
+                localStorage.setItem('cmbc_deferred_update_version', String(currentTargetUpdateInfo.latestVersion));
+            }
+        } catch (_) { }
+        const banner = document.getElementById('cmbcLiveUpdateBanner');
+        const dashboard = document.getElementById('dashboardUpdateNotificationBanner');
+        const settings = document.getElementById('settingsUpdateNoticeBlock');
+        if (banner) banner.remove();
+        if (dashboard) dashboard.remove();
+        if (settings) settings.remove();
+        if (typeof showToast === 'function') {
+            showToast('Update poora download ho chuka hai. Yeh agle app/PC restart par apply hoga.', 'info', 'Update baad mein');
+        }
+    };
+
     window.checkAppUpdateManual = function () {
+        try { localStorage.removeItem('cmbc_deferred_update_version'); } catch (_) { }
+        updateBannerDismissed = false;
         checkLiveUpdate(true);
     };
 
     let currentTargetUpdateInfo = null;
 
     window.applyLiveUpdateFromWeb = async function (targetInfo = null) {
+        if (!updateStageState.ready) {
+            if (typeof showToast === 'function') {
+                showToast('Pehle code aur npm packages ka download/verification poora hone dein.', 'info', 'Update tayyar ho raha hai');
+            }
+            return;
+        }
         const info = targetInfo || currentTargetUpdateInfo || { latestVersion: '1.0.77', currentVersion: '1.0.76', notes: 'Latest release' };
         openUpdateWizard(info, true);
     };
@@ -636,7 +743,12 @@
                     showWizardErrorBanner(res.error || res.reason || `HTTP ${r.status}: अपडेट की अनुमति नहीं या डेटाबेस व्यस्त है`);
                     return;
                 }
-                if (res && res.updated) {
+                if (res && res.applying) {
+                    currentPercent = 98;
+                    serverRebootDetected = true;
+                    updateWizardUI(98, 'पूरे code और packages सत्यापित हैं; सुरक्षित restart के बाद apply होगा...', 'restarting');
+                    addWizardLog('Verified staged update will be applied during the clean restart.', '#fbbf24');
+                } else if (res && res.updated) {
                     addWizardLog(`Update applied cleanly: v${res.fromVersion} -> v${res.toVersion}`, '#34d399');
                 } else if (res && res.skipped) {
                     if (!/already in progress/i.test(String(res.reason || ''))) {
@@ -808,4 +920,5 @@
 
     setTimeout(() => checkLiveUpdate(false), 2000);
     setInterval(() => checkLiveUpdate(false), 10 * 60 * 1000);
+    setInterval(pollStagedUpdateStatus, 15000);
 })();
