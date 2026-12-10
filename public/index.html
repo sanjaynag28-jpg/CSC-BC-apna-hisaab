@@ -124,7 +124,9 @@
                     if (result && result.hasUpdate) {
                         if (typeof window.applyLiveUpdateFromWeb === 'function') {
                             window.applyLiveUpdateFromWeb(result);
-                        } else if (confirm('📦 नया अपडेट उपलब्ध है: v' + result.latestVersion + '\n\nक्या आप अभी अपडेट करना चाहते हैं?')) {
+                        } else if (confirm('📦 नया अपडेट उपलब्ध है: v' + result.latestVersion + '\n\n' + (result.updateReady
+                            ? '"अभी" दबाएं - सर्वर रिस्टार्ट होकर अपडेट लगेगा।\n"रद्द" दबाएं - अपडेट अगले PC रिस्टार्ट पर ऑटो लगेगा।'
+                            : 'अपडेट अभी डाउनलोड/वेरिफाई हो रहा है।\n"रद्द" दबाएं - पूरा होने पर "अभी अपडेट करें" विकल्प मिलेगा और अगले PC रिस्टार्ट पर अपने आप लग जाएगा।'))) {
                             fetch('/api/system/apply-update', {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
@@ -135,11 +137,26 @@
                                 if (u && u.updated) {
                                     alert('✅ अपडेट पूरा हो गया: v' + u.toVersion + '। पेज रीलोड हो रहा है...');
                                     window.location.reload();
+                                } else if (u && u.applying) {
+                                    alert('⏳ अपडेट रिस्टार्ट पर लगेगा: v' + u.toVersion + '। सर्वर रिस्टार्ट हो रहा है...');
+                                    window.location.reload();
                                 } else {
                                     alert('⚠️ अपडेट: ' + ((u && (u.error || u.reason)) || 'प्रक्रिया पूरी नहीं हो सकी'));
                                 }
                             })
                             .catch(function (e) { alert('❌ अपडेट त्रुटि: ' + (e.message || 'सर्वर से संपर्क टूटा')); });
+                        } else {
+                            var readyNow = Boolean(result && result.updateReady);
+                            if (readyNow) {
+                                fetch('/api/system/defer-update', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ version: result.latestVersion })
+                                }).catch(function () { });
+                                alert('ℹ️ अपडेट पूरा डाउनलोड और वेरिफाई हो चुका है। यह अगले PC रिस्टार्ट पर ऑटो अप्लाई होगा। तब तक ऐप यूं ही चलता रहेगा।');
+                            } else {
+                                alert('⬇️ अपडेट डाउनलोड/वेरिफाई हो रहा है। पूरा होते ही "अभी अपडेट करें" विकल्प मिलेगा; या अगले PC रिस्टार्ट पर अपने आप लग जाएगा।');
+                            }
                         }
                     } else if (result && result.success) {
                         alert('✅ आपका ऐप बिल्कुल नवीनतम वर्ज़न (v' + (result.currentVersion || '1.0.73') + ') पर है!');

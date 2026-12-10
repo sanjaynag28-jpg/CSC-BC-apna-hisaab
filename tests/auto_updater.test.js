@@ -18,6 +18,7 @@ test('periodic updater is exported and update status is JSON serializable', (t) 
     const status = autoUpdater.getUpdateStatus();
     assert.equal(status.periodicCheckActive, true);
     assert.equal('periodicTimer' in status, false);
+    assert.ok(autoUpdater.compareVersions(status.latestVersion, status.currentVersion) >= 0);
     assert.doesNotThrow(() => JSON.stringify(status));
 });
 
@@ -234,4 +235,88 @@ test('standalone relaunch waits before spawning server.js with the current Node 
     assert.match(relaunch.args[1], /2000/);
     assert.equal(relaunch.options.detached, true);
     assert.equal(relaunch.options.windowsHide, true);
+});
+
+test('startup apply gate never interrupts a same-boot supervisor restart', () => {
+    const base = { pendingVersion: '1.1.0', currentVersion: '1.0.158' };
+
+    assert.deepEqual(
+        autoUpdater.decideStartupApply({ ...base, heartbeatAgeMs: 5000, sameBoot: true }),
+        { apply: false, reason: 'recent-server-restart' }
+    );
+    // Heartbeat hi na mile to safe default: apply nahi (crash-restart ho sakta hai).
+    assert.deepEqual(
+        autoUpdater.decideStartupApply({ ...base, heartbeatAgeMs: null, sameBoot: null }),
+        { apply: false, reason: 'no-heartbeat-hold' }
+    );
+    // Asli PC restart (naya Windows boot) par apply.
+    assert.deepEqual(
+        autoUpdater.decideStartupApply({ ...base, heartbeatAgeMs: 2000, sameBoot: false }),
+        { apply: true, reason: 'pc-restart-new-boot' }
+    );
+    // App band rakhne ke baad lambi der se start (same boot) par apply.
+    assert.deepEqual(
+        autoUpdater.decideStartupApply({ ...base, heartbeatAgeMs: 60000, sameBoot: true }),
+        { apply: true, reason: 'cold-start-heartbeat-stale' }
+    );
+    // User ne khud "Abhi Update" dabaya to recent crash-restart par bhi apply.
+    assert.deepEqual(
+        autoUpdater.decideStartupApply({ ...base, heartbeatAgeMs: 1000, sameBoot: true, authorizedVersion: '1.1.0' }),
+        { apply: true, reason: 'user-authorized' }
+    );
+    assert.deepEqual(
+        autoUpdater.decideStartupApply({ pendingVersion: '1.0.158', currentVersion: '1.0.158', heartbeatAgeMs: 1000, sameBoot: false }),
+        { apply: false, reason: 'no-newer-pending-update' }
+    );
+});
+
+test('server heartbeat round-trips boot epoch and age for the startup gate', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmbc-heartbeat-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'heartbeat.json');
+
+    assert.equal(autoUpdater.readServerHeartbeat(file), null);
+    assert.equal(autoUpdater.touchServerHeartbeat(file), true);
+    const heartbeat = autoUpdater.readServerHeartbeat(file);
+    assert.ok(heartbeat, 'heartbeat file should be readable after a touch');
+    assert.ok(heartbeat.ageMs >= 0 && heartbeat.ageMs < 5000);
+    assert.equal(heartbeat.sameBoot, true);
+});
+
+test('defer and authorize records persist across a restart', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmbc-update-flags-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const deferredFile = path.join(dir, 'deferred-update.json');
+    const authorizedFile = path.join(dir, 'apply-authorized.json');
+
+    assert.equal(autoUpdater.readDeferredUpdate(deferredFile), null);
+    assert.equal(autoUpdater.deferStagedUpdate('1.1.0', deferredFile), true);
+    assert.equal(autoUpdater.readDeferredUpdate(deferredFile).version, '1.1.0');
+    autoUpdater.clearDeferredUpdate(deferredFile);
+    assert.equal(autoUpdater.readDeferredUpdate(deferredFile), null);
+
+    assert.equal(autoUpdater.readAuthorizedApply(authorizedFile), null);
+    assert.equal(autoUpdater.authorizeStagedApply('1.1.0', authorizedFile), true);
+    assert.equal(autoUpdater.readAuthorizedApply(authorizedFile), '1.1.0');
+    autoUpdater.clearAuthorizedApply(authorizedFile);
+    assert.equal(autoUpdater.readAuthorizedApply(authorizedFile), null);
+});
+
+test('agent replica mode marker is detected before the database is opened', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmbc-sync-mode-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    assert.equal(autoUpdater.isAgentReplicaMode(dir), false);
+    const dataDir = path.join(dir, 'database', 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    const modePath = path.join(dataDir, '.sync_mode.json');
+
+    fs.writeFileSync(modePath, JSON.stringify({ activeMode: 'SHARED_MASTER' }));
+    assert.equal(autoUpdater.isAgentReplicaMode(dir), true);
+
+    fs.writeFileSync(modePath, JSON.stringify({ activeMode: 'OWN_PC' }));
+    assert.equal(autoUpdater.isAgentReplicaMode(dir), false);
+
+    fs.writeFileSync(modePath, 'not-json');
+    assert.equal(autoUpdater.isAgentReplicaMode(dir), false);
 });

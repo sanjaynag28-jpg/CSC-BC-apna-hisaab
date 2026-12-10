@@ -12,6 +12,13 @@
  * - Offline Safe: 5-second timeout; if internet is down, skips silently.
  * - Developer Safe: Skips automatically if AUTO_UPDATE_DISABLED=true in .env
  *   or if local uncommitted Git changes exist (unless --force is passed).
+ * - Download-First, Apply-Later: runSilentAutoUpdate hamesha pehle poora
+ *   code+npm packages download/verify karke stage karta hai. Live server par
+ *   kabhi seedha apply/restart nahi hota (direct path sirf explicit
+ *   allowImmediateApply opt-in par, koi production caller use nahi karta).
+ * - Startup Apply: Staged update sirf user ke "Abhi Update Karein" ya PC
+ *   cold restart par apply hota hai — supervisor crash-restart par nahi, taaki
+ *   beech kaam me app band na ho.
  * ============================================================================
  */
 
@@ -21,7 +28,7 @@ const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
 const os = require('os');
-const { execFileSync, spawn } = require('child_process');
+const { execFileSync, execFile, spawn } = require('child_process');
 const { pipeline } = require('stream');
 const { createRequire } = require('module');
 
@@ -35,6 +42,14 @@ const PENDING_UPDATE_FILE = path.join(STAGING_DIR, 'pending-update.json');
 const TMP_DIR = path.join(STAGING_DIR, 'download-cache');
 const LOCK_FILE = path.join(LOG_DIR, '.auto_update.lock');
 const UPDATING_FLAG_FILE = path.join(LOG_DIR, '.updating');
+// Startup-apply gating: staged update sirf tab apply hoga jab (a) user ne khud
+// "Abhi Update Karein" dabakar authorize kiya ho, ya (b) PC cold restart ho
+// (heartbeat purana / nayi Windows boot). Supervisor ke crash-restart par aur
+// heartbeat file na hone par beech kaam me apply NAHI hoga taaki kaam band na ho.
+const HEARTBEAT_FILE = path.join(LOG_DIR, '.server-heartbeat.json');
+const APPLY_AUTHORIZED_FILE = path.join(LOG_DIR, '.apply-update-authorized.json');
+const DEFERRED_UPDATE_FILE = path.join(LOG_DIR, 'deferred-update.json');
+const COLD_START_HEARTBEAT_AGE_MS = 45000;
 
 const REPO_OWNER = 'sanjaynag28-jpg';
 const REPO_NAME = 'CSC-BC-apna-hisaab';
@@ -941,6 +956,121 @@ function rollbackInterruptedStagedApply(journal) {
     try { if (fs.existsSync(PENDING_UPDATE_FILE + '.apply-journal')) fs.unlinkSync(PENDING_UPDATE_FILE + '.apply-journal'); } catch (_) { }
 }
 
+// ---------------------------------------------------------------------------
+// Startup apply gating helpers (beech kaam me update apply rokne ke liye)
+// Server har 10s me heartbeat likhta hai: { at, bootEpoch }.
+// - bootEpoch (Date.now - os.uptime) PC restart par badal jata hai, jabki
+//   supervisor crash-restart par wahi rehta hai -> isse PC restart aur
+//   server crash-restart reliably alag pehchane ja sakte hain.
+// ---------------------------------------------------------------------------
+function getCurrentBootEpochMs() {
+    try { return Date.now() - Math.round(os.uptime() * 1000); } catch (_) { return null; }
+}
+
+function touchServerHeartbeat(filePath = HEARTBEAT_FILE) {
+    try {
+        if (!fs.existsSync(LOG_DIR)) fs.mkdirSync(LOG_DIR, { recursive: true });
+        fs.writeFileSync(filePath, JSON.stringify({ at: Date.now(), bootEpoch: getCurrentBootEpochMs() }), 'utf8');
+        return true;
+    } catch (_) { return false; }
+}
+
+function readServerHeartbeat(filePath = HEARTBEAT_FILE) {
+    try {
+        const data = JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
+        if (!data || typeof data.at !== 'number') return null;
+        const bootEpochNow = getCurrentBootEpochMs();
+        const sameBoot = (bootEpochNow == null || typeof data.bootEpoch !== 'number')
+            ? null
+            : Math.abs(bootEpochNow - data.bootEpoch) <= 10000;
+        return {
+            at: data.at,
+            bootEpoch: typeof data.bootEpoch === 'number' ? data.bootEpoch : null,
+            ageMs: Math.max(0, Date.now() - data.at),
+            sameBoot
+        };
+    } catch (_) { return null; }
+}
+
+function decideStartupApply({
+    pendingVersion,
+    currentVersion,
+    heartbeatAgeMs = null,
+    sameBoot = null,
+    authorizedVersion = null,
+    thresholdMs = COLD_START_HEARTBEAT_AGE_MS
+} = {}) {
+    if (!pendingVersion || compareVersions(pendingVersion, currentVersion) <= 0) {
+        return { apply: false, reason: 'no-newer-pending-update' };
+    }
+    if (authorizedVersion && compareVersions(authorizedVersion, pendingVersion) === 0) {
+        return { apply: true, reason: 'user-authorized' };
+    }
+    if (heartbeatAgeMs === null || heartbeatAgeMs === undefined) {
+        // Heartbeat hi nahi hai (pehli baar / file delete / write fail). Is case
+        // me server crash-restart aur PC restart me farq nahi kar sakte, isliye
+        // safe side: apply mat karo. Agle restart par heartbeat milne se
+        // (sameBoot=false) update khud apply ho jayega.
+        return { apply: false, reason: 'no-heartbeat-hold' };
+    }
+    if (sameBoot === false) {
+        return { apply: true, reason: 'pc-restart-new-boot' };
+    }
+    if (heartbeatAgeMs > thresholdMs) {
+        return { apply: true, reason: 'cold-start-heartbeat-stale' };
+    }
+    return { apply: false, reason: 'recent-server-restart' };
+}
+
+function readJsonFileSafe(filePath) {
+    try { return JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '')); } catch (_) { return null; }
+}
+
+function writeJsonFileSafe(filePath, value) {
+    try {
+        if (!fs.existsSync(LOG_DIR)) fs.mkdirSync(LOG_DIR, { recursive: true });
+        fs.writeFileSync(filePath, JSON.stringify(value, null, 2) + '\n', 'utf8');
+        return true;
+    } catch (_) { return false; }
+}
+
+function readAuthorizedApply(filePath = APPLY_AUTHORIZED_FILE) {
+    const data = readJsonFileSafe(filePath);
+    return data && data.version ? String(data.version) : null;
+}
+
+function authorizeStagedApply(version, filePath = APPLY_AUTHORIZED_FILE) {
+    return writeJsonFileSafe(filePath, { version: String(version || ''), authorizedAt: new Date().toISOString() });
+}
+
+function clearAuthorizedApply(filePath = APPLY_AUTHORIZED_FILE) {
+    try { fs.unlinkSync(filePath); } catch (_) { }
+}
+
+function deferStagedUpdate(version, filePath = DEFERRED_UPDATE_FILE) {
+    return writeJsonFileSafe(filePath, { version: String(version || ''), deferredAt: new Date().toISOString() });
+}
+
+function readDeferredUpdate(filePath = DEFERRED_UPDATE_FILE) {
+    const data = readJsonFileSafe(filePath);
+    return data && data.version ? data : null;
+}
+
+function clearDeferredUpdate(filePath = DEFERRED_UPDATE_FILE) {
+    try { fs.unlinkSync(filePath); } catch (_) { }
+}
+
+// Agent ka data-mode marker (DB init se pehle bhi available). SHARED_MASTER
+// matlab ye PC Master ka replica use kar raha hai, isliye update bhi sirf LAN
+// Master se hi lena chahiye — GitHub se aage/peeche hokar data sync na toote.
+function isAgentReplicaMode(rootDir = ROOT_DIR) {
+    try {
+        const modePath = path.join(rootDir, 'database', 'data', '.sync_mode.json');
+        const mode = JSON.parse(fs.readFileSync(modePath, 'utf8').replace(/^\uFEFF/, ''));
+        return Boolean(mode && mode.activeMode === 'SHARED_MASTER');
+    } catch (_) { return false; }
+}
+
 function applyPendingUpdateAtStartup() {
     const journalPath = `${PENDING_UPDATE_FILE}.apply-journal`;
     const appliedPath = `${PENDING_UPDATE_FILE}.applied`;
@@ -963,6 +1093,33 @@ function applyPendingUpdateAtStartup() {
             try { fs.unlinkSync(PENDING_UPDATE_FILE); } catch (_) { }
             return false;
         }
+        // Agent (Master replica) PC par GitHub-sourced staged package apply nahi
+        // hoga — warna Master aur Agent ka version alag ho kar shared data sync
+        // toot sakta hai. Aisa package discard karo; periodic check Master se
+        // sahi bundle dobara stage kar dega.
+        if (pending.source === 'GitHub' && isAgentReplicaMode()) {
+            logUpdate(`Agent (SHARED_MASTER) par GitHub-sourced staged v${pending.version} discard kiya; update sirf LAN Master se aayega.`);
+            try { fs.rmSync(STAGING_DIR, { recursive: true, force: true }); } catch (_) { }
+            return false;
+        }
+        // Beech kaam me apply roko: sirf user-authorized ya PC cold restart par.
+        // Supervisor crash-restart (heartbeat taaza, wahi Windows boot) par
+        // staged update ready rakho, apply mat karo.
+        const heartbeat = readServerHeartbeat();
+        const authorizedVersion = readAuthorizedApply();
+        const decision = decideStartupApply({
+            pendingVersion: pending.version,
+            currentVersion: getLocalVersionInfo().version,
+            heartbeatAgeMs: heartbeat ? heartbeat.ageMs : null,
+            sameBoot: heartbeat ? heartbeat.sameBoot : null,
+            authorizedVersion
+        });
+        if (!decision.apply) {
+            logUpdate(`Staged update v${pending.version} abhi apply NAHI hoga (${decision.reason}); "Abhi Update Karein" dabane ya PC restart par apply hoga.`);
+            return false;
+        }
+        if (authorizedVersion) clearAuthorizedApply();
+        logUpdate(`Staged update v${pending.version} startup par apply ho raha hai (${decision.reason}).`);
         const archiveCheck = validateArchiveVersion(pending.archiveRoot, pending.version);
         const checksumCheck = validateArchiveChecksums(pending.archiveRoot);
         if (!archiveCheck.ok || !checksumCheck.ok) {
@@ -1033,6 +1190,7 @@ function applyPendingUpdateAtStartup() {
         }
         fs.writeFileSync(appliedPath, JSON.stringify({ version: pending.version, appliedAt: new Date().toISOString() }), 'utf8');
         tx.commit();
+        clearDeferredUpdate();
         try { fs.unlinkSync(journalPath); } catch (_) { }
         try { fs.rmSync(STAGING_DIR, { recursive: true, force: true }); } catch (cleanupErr) {
             logUpdate(`Applied update staging cleanup warning: ${cleanupErr.message}`);
@@ -1040,14 +1198,22 @@ function applyPendingUpdateAtStartup() {
         logUpdate(`Staged update v${pending.version} applied successfully during startup.`);
         return true;
     } catch (error) {
+        let rollbackOk = true;
         try {
             if (fs.existsSync(journalPath)) {
                 rollbackInterruptedStagedApply(JSON.parse(fs.readFileSync(journalPath, 'utf8')));
             }
         } catch (rollbackError) {
+            rollbackOk = false;
             logUpdate(`Startup update recovery failed: ${rollbackError.message}`);
         }
         logUpdate(`Staged update was not applied; current project will continue: ${error.message}`);
+        // Kharab/incomplete staged package ko discard karo taaki har startup par
+        // wahi fail apply retry hokar server start late na kare. Periodic check
+        // sahi package dobara download karke stage kar dega.
+        if (rollbackOk) {
+            try { fs.rmSync(STAGING_DIR, { recursive: true, force: true }); } catch (_) { }
+        }
         return false;
     }
 }
@@ -1234,6 +1400,26 @@ function readStagedUpdate() {
     }
 }
 
+// Expand-Archive ko async chalao. Pehle execFileSync tha jo server process ka
+// event loop poori extraction tak block kar deta tha — staging ke dauran saare
+// API/health requests atak jate the ("beech me kaam band"). Ab server live rehta hai.
+function expandArchiveAsync(zipPath, extractDir) {
+    return new Promise((resolve, reject) => {
+        const command = `$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '${String(zipPath).replace(/'/g, "''")}' -DestinationPath '${String(extractDir).replace(/'/g, "''")}' -Force; try { Get-ChildItem -LiteralPath '${String(extractDir).replace(/'/g, "''")}' -Recurse -File | Unblock-File -ErrorAction SilentlyContinue } catch {}`;
+        execFile('powershell', [
+            '-NoProfile',
+            '-NonInteractive',
+            '-WindowStyle', 'Hidden',
+            '-ExecutionPolicy', 'Bypass',
+            '-Command',
+            command
+        ], { stdio: 'ignore', timeout: 120000, windowsHide: true }, (err) => {
+            if (err) return reject(err);
+            resolve();
+        });
+    });
+}
+
 async function applyCodeUpdateViaZip(expectedVersion, options = {}) {
     let lastErr = null;
     const isLan = options && options.source === 'LAN' && options.lanMasterUrl;
@@ -1266,31 +1452,17 @@ async function applyCodeUpdateViaZip(expectedVersion, options = {}) {
             if (!verifyZipFile(zipPath)) {
                 try { if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath); } catch (_) { }
                 if (isLan) {
-                    let lanOk = false;
+                    // Agent ko update sirf Master PC se milta hai. LAN download
+                    // fail ho to GitHub fallback NAHI (version skew se shared
+                    // data sync toot sakta hai) — fail-fast karo.
                     const partPath = path.join(TMP_DIR, 'release-lan.part');
                     try {
                         await downloadLanZipBundle(`${options.lanMasterUrl}/api/sync/update-bundle`, options.lanSyncKey, partPath, 30000);
                         fs.renameSync(partPath, zipPath);
                         try { fs.unlinkSync(`${partPath}.etag`); } catch (_) { }
-                        lanOk = true;
                     } catch (lanErr) {
-                        logUpdate(`LAN bundle download failed: ${lanErr.message}; GitHub fallback chalu kar raha hoon...`);
-                        const zipUrls = getRemoteZipUrls();
-                        for (let gi = 0; gi < zipUrls.length; gi++) {
-                            const zUrl = zipUrls[gi];
-                            const ghPart = path.join(TMP_DIR, `release-github-lanfb-${gi}.part`);
-                            try {
-                                await downloadFileWithRetry(zUrl, ghPart, 2, 60000, { label: 'GitHub' });
-                                fs.renameSync(ghPart, zipPath);
-                                try { fs.unlinkSync(`${ghPart}.etag`); } catch (_) { }
-                                lanOk = true;
-                                break;
-                            } catch (zErr) {
-                                logUpdate(`GitHub fallback mirror (${zUrl}) failed: ${zErr.message}`);
-                            }
-                        }
+                        throw new Error(`LAN Master se update bundle download fail hua: ${lanErr.message}`);
                     }
-                    if (!lanOk) throw new Error('LAN aur GitHub dono se ZIP download fail hua');
                 } else {
                     const zipUrls = getRemoteZipUrls();
                     let gotZip = false;
@@ -1326,16 +1498,9 @@ async function applyCodeUpdateViaZip(expectedVersion, options = {}) {
             let extracted = false;
             for (let i = 1; i <= 2 && !extracted; i++) {
                 try {
-                    if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true });
-                    fs.mkdirSync(extractDir, { recursive: true });
-                    execFileSync('powershell', [
-                        '-NoProfile',
-                        '-NonInteractive',
-                        '-WindowStyle', 'Hidden',
-                        '-ExecutionPolicy', 'Bypass',
-                        '-Command',
-                        `$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force; try { Get-ChildItem -LiteralPath '${extractDir.replace(/'/g, "''")}' -Recurse -File | Unblock-File -ErrorAction SilentlyContinue } catch {}`
-                    ], { stdio: 'ignore', timeout: 120000, windowsHide: true });
+                    await fs.promises.rm(extractDir, { recursive: true, force: true });
+                    await fs.promises.mkdir(extractDir, { recursive: true });
+                    await expandArchiveAsync(zipPath, extractDir);
                     extracted = true;
                 } catch (extractErr) {
                     logUpdate(`ZIP extract attempt ${i}/2 failed: ${extractErr.message}`);
@@ -1424,9 +1589,14 @@ async function checkForUpdate() {
     state.lastError = null;
 
     try {
-        // 1. LAN Update Priority: if this PC is an Agent with LAN Update ON, check Master PC first
+        // 1. LAN Update Source: Agent PC (LAN Update ON) update SIRF apne Master
+        // PC se leta hai. Master offline/purana ho to GitHub fallback NAHI karte,
+        // warna agent Master se aage/peechhe ho kar shared-data sync toot sakta
+        // hai. Master par LAN updates OFF ho to bhi agent GitHub nahi jayega.
         const lanCtx = getLanUpdateContext();
         if (lanCtx) {
+            let lanCandidate = null;
+            let lanError = null;
             try {
                 const ctrl = new AbortController();
                 const timer = setTimeout(() => ctrl.abort(), 2500);
@@ -1434,28 +1604,62 @@ async function checkForUpdate() {
                     headers: { 'X-Sync-Key': lanCtx.syncKey },
                     signal: ctrl.signal
                 }).finally(() => clearTimeout(timer));
-                if (lanRes.ok) {
-                    const candidate = await lanRes.json().catch(() => null);
-                    if (candidate && candidate.success && candidate.lanUpdateEnabled !== false && candidate.version && isRemoteInfoForBranch(candidate) && isUpdateAvailable(localInfo.version, candidate.version)) {
-                        state.lastCheckedAt = new Date().toISOString();
-                        state.latestVersion = candidate.version;
-                        state.releaseNotes = candidate.notes || 'LAN ke through Master PC se update';
-                        state.lastResult = 'update-available';
-                        return {
-                            success: true,
-                            hasUpdate: true,
-                            source: 'LAN',
-                            lanMasterUrl: lanCtx.masterUrl,
-                            lanSyncKey: lanCtx.syncKey,
-                            critical: false,
-                            currentVersion: state.currentVersion,
-                            latestVersion: state.latestVersion,
-                            notes: state.releaseNotes,
-                            releasedAt: null
-                        };
-                    }
+                if (!lanRes.ok) {
+                    lanError = `Master manifest HTTP ${lanRes.status}`;
+                } else {
+                    lanCandidate = await lanRes.json().catch(() => null);
                 }
-            } catch (_) { /* Master offline -> normal GitHub fallback */ }
+            } catch (err) {
+                lanError = (err && err.name === 'AbortError')
+                    ? 'Master timeout (2.5s)'
+                    : (err && err.message ? err.message : 'Master unreachable');
+            }
+
+            if (lanCandidate && lanCandidate.lanUpdateEnabled === false) {
+                // Master ne LAN updates OFF rakhe hain -> agent ke liye koi
+                // update nahi (GitHub fallback bhi nahi, warna version skew).
+                state.lastCheckedAt = new Date().toISOString();
+                state.latestVersion = localInfo.version;
+                state.lastResult = 'lan-update-disabled';
+                return {
+                    success: true,
+                    hasUpdate: false,
+                    source: 'LAN',
+                    currentVersion: state.currentVersion,
+                    latestVersion: localInfo.version,
+                    notes: 'Master PC par LAN auto-update OFF hai.'
+                };
+            } else if (!lanCandidate || !lanCandidate.success || !lanCandidate.version || !isRemoteInfoForBranch(lanCandidate)) {
+                state.lastCheckedAt = new Date().toISOString();
+                state.lastError = lanError || 'LAN Master ka update manifest valid nahi hai';
+                state.lastResult = 'lan-master-unavailable';
+                return {
+                    success: false,
+                    hasUpdate: false,
+                    source: 'LAN',
+                    currentVersion: state.currentVersion,
+                    latestVersion: state.currentVersion,
+                    error: `LAN Master (${lanCtx.masterUrl}) se update check nahi hua: ${state.lastError}`
+                };
+            } else {
+                const hasUpdate = isUpdateAvailable(localInfo.version, lanCandidate.version);
+                state.lastCheckedAt = new Date().toISOString();
+                state.latestVersion = lanCandidate.version;
+                state.releaseNotes = lanCandidate.notes || 'LAN ke through Master PC se update';
+                state.lastResult = hasUpdate ? 'update-available' : 'up-to-date';
+                return {
+                    success: true,
+                    hasUpdate,
+                    source: 'LAN',
+                    lanMasterUrl: lanCtx.masterUrl,
+                    lanSyncKey: lanCtx.syncKey,
+                    critical: false,
+                    currentVersion: state.currentVersion,
+                    latestVersion: lanCandidate.version,
+                    notes: state.releaseNotes,
+                    releasedAt: null
+                };
+            }
         }
 
         const vUrls = getRemoteVersionUrls();
@@ -1843,11 +2047,13 @@ async function installDependenciesToStage(archiveRoot, destination, installedRoo
         try {
             const installedLock = JSON.parse(fs.readFileSync(path.join(installedRoot, 'package-lock.json'), 'utf8'));
             if (sameLockedDependencyGraph(lock, installedLock)) {
-                fs.rmSync(destination, { recursive: true, force: true });
+                await fs.promises.rm(destination, { recursive: true, force: true });
                 fs.mkdirSync(destination, { recursive: true });
                 fs.copyFileSync(packagePath, path.join(destination, 'package.json'));
                 fs.copyFileSync(lockPath, path.join(destination, 'package-lock.json'));
-                fs.cpSync(installedModules, stagedModules, { recursive: true, force: true });
+                // Poora node_modules copy sync karne se event loop minuteon tak
+                // block hota tha; async cp rakho taaki live server chalta rahe.
+                await fs.promises.cp(installedModules, stagedModules, { recursive: true, force: true });
                 await verifyStagedDependencies(packageJson, destination);
                 setProgress('packages', 96, 'Lockfile active Master se match hua; installed runtime packages copy aur verify ho gaye.');
                 return stagedModules;
@@ -1857,7 +2063,7 @@ async function installDependenciesToStage(archiveRoot, destination, installedRoo
         }
     }
 
-    fs.rmSync(destination, { recursive: true, force: true });
+    await fs.promises.rm(destination, { recursive: true, force: true });
     fs.mkdirSync(destination, { recursive: true });
     fs.copyFileSync(packagePath, path.join(destination, 'package.json'));
     fs.copyFileSync(lockPath, path.join(destination, 'package-lock.json'));
@@ -2033,14 +2239,7 @@ async function stageLocalDevelopmentUpdate(sourceRoot, targetRoot, expectedVersi
         setProgress('download-complete', 55, `Local code bundle poora hai (${(bundle.length / (1024 * 1024)).toFixed(2)} MB); verification shuru...`);
 
         fs.mkdirSync(extractDir, { recursive: true });
-        execFileSync('powershell', [
-            '-NoProfile',
-            '-NonInteractive',
-            '-WindowStyle', 'Hidden',
-            '-ExecutionPolicy', 'Bypass',
-            '-Command',
-            `$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`
-        ], { stdio: 'ignore', timeout: 120000, windowsHide: true });
+        await expandArchiveAsync(zipPath, extractDir);
 
         const archiveCheck = validateArchiveVersion(extractDir, sourceInfo.version);
         if (!archiveCheck.ok) throw new Error(archiveCheck.reason);
@@ -2086,6 +2285,10 @@ async function stageLocalDevelopmentUpdate(sourceRoot, targetRoot, expectedVersi
 
 async function runSilentAutoUpdate(options = {}) {
     const { force = false, restartOnUpdate = true, isCli = false, forceCritical = false } = options;
+    // GUARANTEE: default hamesha stage-only hai. Live server par files kabhi
+    // seedha overwrite/restart nahi hoga — pehle poora download+verify, apply
+    // sirf user-click (applyStagedUpdate) ya PC cold restart (startup) par.
+    const stageOnlyEffective = Boolean(options.stageOnly) || !options.allowImmediateApply;
 
     if (state.updating || !acquireUpdateLock()) {
         return { success: false, skipped: true, reason: 'Update already in progress' };
@@ -2100,7 +2303,7 @@ async function runSilentAutoUpdate(options = {}) {
             return { success: true, updated: false, skipped: true, reason: 'AUTO_UPDATE_DISABLED=true in .env' };
         }
 
-        if (!options.stageOnly && !force && !forceCritical && options.requireIdle && typeof options.isIdle === 'function' && !options.isIdle()) {
+        if (!stageOnlyEffective && !force && !forceCritical && options.requireIdle && typeof options.isIdle === 'function' && !options.isIdle()) {
             state.lastResult = 'skipped-busy';
             logUpdate('Update skipped: app busy hai (request/transaction in-flight). Next idle window me try hoga.');
             return { success: true, updated: false, skipped: true, reason: 'App busy — update skipped safely' };
@@ -2110,8 +2313,13 @@ async function runSilentAutoUpdate(options = {}) {
         let dependencyRepairError = null;
         const check = await checkForUpdate();
         if (!check.success || !check.hasUpdate) {
-            if (options.stageOnly) {
-                const pending = readStagedUpdate();
+            if (stageOnlyEffective) {
+                let pending = readStagedUpdate();
+                if (pending && pending.source === 'GitHub' && getLanUpdateContext()) {
+                    logUpdate(`LAN mode: GitHub-sourced staged v${pending.version} discard kiya (update source sirf Master PC hai).`);
+                    try { fs.rmSync(STAGING_DIR, { recursive: true, force: true }); } catch (_) { }
+                    pending = null;
+                }
                 if (pending) {
                     state.stagedVersion = pending.version;
                     state.updateReady = true;
@@ -2163,13 +2371,13 @@ async function runSilentAutoUpdate(options = {}) {
         }
 
         // Re-check idle right before applying files/restarting so an in-flight txn started during manifest check isn't disrupted
-        if (!options.stageOnly && !force && !forceCritical && options.requireIdle && typeof options.isIdle === 'function' && !options.isIdle()) {
+        if (!stageOnlyEffective && !force && !forceCritical && options.requireIdle && typeof options.isIdle === 'function' && !options.isIdle()) {
             state.lastResult = 'skipped-busy';
             logUpdate('Update deferred: active request/transaction detected right before apply.');
             return { success: true, updated: false, skipped: true, reason: 'App busy — update deferred safely' };
         }
 
-        if (options.stageOnly) {
+        if (stageOnlyEffective) {
             state.backgroundStaging = true;
             state.lastResult = 'staging';
             state.currentVersion = check.currentVersion;
@@ -2204,10 +2412,12 @@ async function runSilentAutoUpdate(options = {}) {
                 state.lastError = error.message;
                 state.lastResult = 'error';
                 state.updateReady = false;
-                state.failedVersion = null;
-                state.failedAt = 0;
-                setProgress('error', 0, `Update staging failed; periodic retry hoga: ${error.message}`);
-                logUpdate(`Update staging failed and will be retried: ${error.message}`);
+                // 45-min cooldown: fail hua version har 2 min periodic check par
+                // dobara download/extract karke server ko baar-baar busy na kare.
+                state.failedVersion = check.latestVersion;
+                state.failedAt = Date.now();
+                setProgress('error', 0, `Update staging failed; 45 min cooldown ke baad retry hoga: ${error.message}`);
+                logUpdate(`Update staging failed (45 min cooldown active): ${error.message}`);
                 return { success: false, updated: false, error: error.message };
             }
         }
@@ -2336,9 +2546,9 @@ async function runSilentAutoUpdate(options = {}) {
             }
             state.lastError = err.message;
             state.lastResult = 'error';
-            state.failedVersion = options.stageOnly ? null : check.latestVersion;
-            state.failedAt = options.stageOnly ? 0 : Date.now();
-            setProgress('error', 0, `${options.stageOnly ? 'Update staging failed' : 'Update failed safely (rolled back)'}: ${err.message}`);
+            state.failedVersion = stageOnlyEffective ? null : check.latestVersion;
+            state.failedAt = stageOnlyEffective ? 0 : Date.now();
+            setProgress('error', 0, `${stageOnlyEffective ? 'Update staging failed' : 'Update failed safely (rolled back)'}: ${err.message}`);
             logUpdate(`Update failed safely (app unaffected): ${err.message}`);
             try {
                 require('./telemetryAgent').queueErrorSync({
@@ -2398,6 +2608,10 @@ function getUpdateStatus() {
     const localInfo = getLocalVersionInfo();
     const staged = readStagedUpdate();
     const { periodicTimer, onProgress, ...status } = state;
+    const latestCandidate = [state.latestVersion, staged ? staged.version : null]
+        .filter(Boolean)
+        .sort((a, b) => compareVersions(a, b))
+        .pop() || null;
     return {
         ...status,
         stage: state.stage || 'idle',
@@ -2410,14 +2624,23 @@ function getUpdateStatus() {
         stagedSource: staged ? staged.source || null : null,
         stagedNotes: staged ? staged.notes || '' : '',
         updateReady: Boolean(staged && compareVersions(staged.version, localInfo.version) > 0),
-        latestVersion: state.latestVersion || (staged ? staged.version : localInfo.version),
+        latestVersion: latestCandidate && compareVersions(latestCandidate, localInfo.version) > 0
+            ? latestCandidate
+            : localInfo.version,
         releaseNotes: state.releaseNotes || localInfo.notes || '',
         repo: `https://github.com/${REPO_OWNER}/${REPO_NAME}`,
-        autoUpdateEnabled: String(process.env.AUTO_UPDATE_DISABLED || '').toLowerCase() !== 'true'
+        autoUpdateEnabled: String(process.env.AUTO_UPDATE_DISABLED || '').toLowerCase() !== 'true',
+        deferredVersion: (() => {
+            const deferred = readDeferredUpdate();
+            return deferred && staged && deferred.version === staged.version && compareVersions(deferred.version, localInfo.version) > 0
+                ? deferred.version
+                : null;
+        })(),
+        applyPolicy: 'user-click-or-pc-restart'
     };
 }
 
-async function applyStagedUpdate() {
+async function applyStagedUpdate(options = {}) {
     if (state.updating || !acquireUpdateLock()) {
         return { success: false, skipped: true, reason: 'Update already in progress' };
     }
@@ -2434,10 +2657,25 @@ async function applyStagedUpdate() {
         if (state.latestVersion && compareVersions(pending.version, state.latestVersion) < 0) {
             return { success: false, error: 'Ek naya update mil gaya hai; pehle uska download aur verification poora hone dein.' };
         }
+        if (pending.source === 'GitHub' && getLanUpdateContext()) {
+            return { success: false, error: 'LAN mode me sirf Master PC ka update apply hota hai. Update check dobara karein.' };
+        }
+        if (typeof options.isBusy === 'function' && options.isBusy()) {
+            return { success: false, skipped: true, reason: 'Ek transaction abhi chal raha hai — data suraksha ke liye update baad me try karein' };
+        }
         await runSafeBackupBeforeUpdate();
+        // Backup ke dauran koi naya write transaction shuru ho sakta hai — restart
+        // se pehle dobara check karo taaki beech kaam me kuch adhura na chhute.
+        if (typeof options.isBusy === 'function' && options.isBusy()) {
+            return { success: false, skipped: true, reason: 'Ek transaction abhi chal raha hai — data suraksha ke liye 2 second baad dobara try karein.' };
+        }
         state.lastResult = 'applying';
         state.stagedVersion = pending.version;
         setProgress('restarting', 98, `v${pending.version} ready hai; safe restart ke baad apply hoga...`);
+        // Startup gate ko authorize karo: agla server start (yehi restart) is
+        // version ko apply karega; deferred record hat jayega.
+        authorizeStagedApply(pending.version);
+        clearDeferredUpdate();
         await triggerCleanRestart({});
         return { success: true, updated: false, applying: true, toVersion: pending.version };
     } catch (error) {
@@ -2501,6 +2739,16 @@ module.exports = {
     stageLocalDevelopmentUpdate,
     applyPendingUpdateAtStartup,
     applyStagedUpdate,
+    touchServerHeartbeat,
+    readServerHeartbeat,
+    decideStartupApply,
+    authorizeStagedApply,
+    readAuthorizedApply,
+    clearAuthorizedApply,
+    deferStagedUpdate,
+    readDeferredUpdate,
+    clearDeferredUpdate,
+    isAgentReplicaMode,
     startPeriodicCheck,
     stopPeriodicCheck,
     setBeforeRestartHandler

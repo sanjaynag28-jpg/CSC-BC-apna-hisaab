@@ -29,7 +29,7 @@
             topBtn.style.opacity = '0.85';
             topBtn.innerHTML = '<span style="display:inline-block;animation:spin 0.9s linear infinite;">⟳</span> <span>जांच हो रही है...</span>';
             if (typeof showToast === 'function') {
-                showToast('GitHub se latest update check kiya ja raha hai...', 'info', 'Check Update');
+                showToast('Latest update check kiya ja raha hai...', 'info', 'Check Update');
             }
         }
         try {
@@ -79,6 +79,17 @@
                     showToast(`Naya update v${escapeHtml(data.latestVersion || '')} available hai!`, 'success', 'Update Available');
                 }
 
+            } else if (data && data.success === false && data.error) {
+                // Check fail (jaise LAN Master offline) — galti se "up to date" na dikhe.
+                if (isUserClick && topBtn) {
+                    topBtn.innerHTML = '<span>⚠️</span> <span>Check Fail</span>';
+                    topBtn.style.pointerEvents = '';
+                    topBtn.style.opacity = '';
+                    setTimeout(() => { if (topBtn && oldBtnHtml) topBtn.innerHTML = oldBtnHtml; }, 3500);
+                }
+                if (isUserClick && typeof showToast === 'function') {
+                    showToast(String(data.error), 'warning', 'Update Check');
+                }
             } else {
                 window.__cmLastUpdateSignature = '';
                 const dbBanner = document.getElementById('dashboardUpdateNotificationBanner');
@@ -301,10 +312,21 @@
 
     window.deferLiveUpdateFromWeb = function () {
         updateBannerDismissed = true;
+        let deferredVersion = '';
         try {
             if (currentTargetUpdateInfo && currentTargetUpdateInfo.latestVersion) {
-                localStorage.setItem('cmbc_deferred_update_version', String(currentTargetUpdateInfo.latestVersion));
+                deferredVersion = String(currentTargetUpdateInfo.latestVersion);
+                localStorage.setItem('cmbc_deferred_update_version', deferredVersion);
             }
+        } catch (_) { }
+        // Server par bhi defer record rakho: status API deferredVersion dikhata
+        // hai aur apply policy wahi rehti hai (user-click ya PC restart).
+        try {
+            fetch('/api/system/defer-update', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ version: deferredVersion })
+            }).catch(function () { });
         } catch (_) { }
         const banner = document.getElementById('cmbcLiveUpdateBanner');
         const dashboard = document.getElementById('dashboardUpdateNotificationBanner');
@@ -313,7 +335,7 @@
         if (dashboard) dashboard.remove();
         if (settings) settings.remove();
         if (typeof showToast === 'function') {
-            showToast('Update poora download ho chuka hai. Yeh agle app/PC restart par apply hoga.', 'info', 'Update baad mein');
+            showToast('Update poora download ho chuka hai. Yeh agle PC restart par apply hoga; tab tak app yun hi chalta rahega.', 'info', 'Update baad mein');
         }
     };
 

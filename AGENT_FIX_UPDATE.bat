@@ -1,21 +1,27 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 chcp 65001 >nul 2>&1
-title CMBC Agent LAN Auto-Repair
-color 0E
+title CMBC Agent LAN Update Stage
+color 0A
 
 set "PROJ_DIR=%~dp0"
 if "%PROJ_DIR:~-1%"=="\" if not "%PROJ_DIR:~-2%"==":\" set "PROJ_DIR=%PROJ_DIR:~0,-1%"
 cd /d "%PROJ_DIR%"
 if not exist "logs" mkdir "logs"
+if not exist ".auto-update-staging" mkdir ".auto-update-staging"
 
 echo ============================================================
-echo   CSC and BC APNA HISAAB - AGENT LAN AUTO REPAIR
+echo   CSC and BC APNA HISAAB - AGENT LAN UPDATE STAGE
 echo   Project: %PROJ_DIR%
+echo ============================================================
+echo   This script downloads and STAGES the update.
+echo   Server will NOT stop - your work continues.
+echo   After staging, restart your PC to apply the update.
 echo ============================================================
 echo.
 
 rem ---------- 1. Resolve Node ----------
+echo [1/4] Finding Node.js...
 set "NODE_EXE="
 if exist "%PROJ_DIR%\.runtime\nodejs\node.exe" set "NODE_EXE=%PROJ_DIR%\.runtime\nodejs\node.exe"
 if not defined NODE_EXE if exist "%PROJ_DIR%\config\node-path.txt" (
@@ -29,15 +35,18 @@ if not defined NODE_EXE (
     )
 )
 if not defined NODE_EXE (
-    echo [ERROR] Node.js nahi mila.
-    echo         Pehle AI_DOCTOR_SQLITE.bat chalayein, phir ye script dobara chalayein.
+    echo [ERROR] Node.js not found.
+    echo Run AI_DOCTOR_SQLITE.bat first.
     pause
     exit /b 1
 )
+echo       Node found: %NODE_EXE%
 
 rem ---------- 2. Detect Master PC address + Sync Key ----------
+echo.
+echo [2/4] Detecting Master PC...
 del /f /q "logs\lan_fix_target.txt" >nul 2>&1
-"%NODE_EXE%" -e "const fs=require('fs');const path=require('path');const out={master:'',key:'',role:'',mode:'',isMaster:'0'};const dataDir=path.join('database','data');let mode=null;try{mode=JSON.parse(fs.readFileSync(path.join(dataDir,'.sync_mode.json'),'utf8'));}catch(e){}if(mode&&mode.activeMode)out.mode=String(mode.activeMode);if(mode&&mode.masterUrl)out.master=String(mode.masterUrl);if(mode&&mode.syncKey)out.key=String(mode.syncKey);let dbp=path.join(dataDir,'cash_management.db');if(mode&&mode.activeMode==='SHARED_MASTER'&&fs.existsSync(path.join(dataDir,'master_replica.db')))dbp=path.join(dataDir,'master_replica.db');function cfg(p){try{const D=require('better-sqlite3');const d=new D(p,{readonly:true,fileMustExist:true});const r=d.prepare('SELECT SyncRole,MasterUrl,SyncKey FROM LanSyncConfig WHERE ConfigID=1').get();d.close();return r||null;}catch(e){return null;}}let r=cfg(dbp);if(!r&&dbp!==path.join(dataDir,'cash_management.db'))r=cfg(path.join(dataDir,'cash_management.db'));if(r){out.role=String(r.SyncRole||'');if(!out.master&&r.MasterUrl)out.master=String(r.MasterUrl);if(!out.key&&r.SyncKey)out.key=String(r.SyncKey);}if(!out.master&&mode&&mode.masterUrl)out.master=String(mode.masterUrl);if(out.role.toUpperCase()==='MASTER'&&out.mode!=='SHARED_MASTER'&&!out.master)out.isMaster='1';if(out.master){out.master=out.master.trim();if(!/^https?:/i.test(out.master))out.master='http://'+out.master;out.master=out.master.replace(/\/+$/,'');}const lines=['MASTER='+out.master,'SKEY='+out.key,'ROLE='+out.role,'ACTIVEMODE='+out.mode,'ISMASTER='+out.isMaster];try{fs.mkdirSync('logs',{recursive:true});fs.writeFileSync(path.join('logs','lan_fix_target.txt'),lines.join('\r\n'));}catch(e){}" >nul 2>&1
+"%NODE_EXE%" -e "const fs=require('fs');const path=require('path');const out={master:'',key:'',role:'',mode:'',isMaster:'0'};const dataDir=path.join('database','data');let mode=null;try{mode=JSON.parse(fs.readFileSync(path.join(dataDir,'.sync_mode.json'),'utf8'));}catch(e){}if(mode&&mode.activeMode)out.mode=String(mode.activeMode);if(mode&&mode.masterUrl)out.master=String(mode.masterUrl);if(mode&&mode.syncKey)out.key=String(mode.syncKey);let dbp=path.join(dataDir,'cash_management.db');if(mode&&mode.activeMode==='SHARED_MASTER'&&fs.existsSync(path.join(dataDir,'master_replica.db')))dbp=path.join(dataDir,'master_replica.db');function cfg(p){try{const D=require('better-sqlite3');const d=new D(p,{readonly:true,fileMustExist:true});const r=d.prepare('SELECT SyncRole,MasterUrl,SyncKey FROM LanSyncConfig WHERE ConfigID=1').get();d.close();return r||null;}catch(e){return null;}}let r=cfg(dbp);if(!r&&dbp!==path.join(dataDir,'cash_management.db'))r=cfg(path.join(dataDir,'cash_management.db'));if(r){out.role=String(r.SyncRole||'');if(!out.master&&r.MasterUrl)out.master=String(r.MasterUrl);if(!out.key&&r.SyncKey)out.key=String(r.SyncKey);}if(!out.master&&mode&&mode.masterUrl)out.master=String(mode.masterUrl);if(out.role.toUpperCase()==='MASTER'&&out.mode!=='SHARED_MASTER'&&!out.master)out.isMaster='1';if(out.master){out.master=out.master.trim();if(!/^https?:/i.test(out.master))out.master='http://'+out.master;out.master=out.master.replace(/\\/+$/,'');}const lines=['MASTER='+out.master,'SKEY='+out.key,'ROLE='+out.role,'ACTIVEMODE='+out.mode,'ISMASTER='+out.isMaster];try{fs.mkdirSync('logs',{recursive:true});fs.writeFileSync(path.join('logs','lan_fix_target.txt'),lines.join('\r\n'));}catch(e){}" >nul 2>&1
 
 set "MASTER="
 set "SKEY="
@@ -55,177 +64,166 @@ if exist "logs\lan_fix_target.txt" (
 )
 del /f /q "logs\lan_fix_target.txt" >nul 2>&1
 
-echo Detected: Mode=%ACTIVEMODE%  Role=%ROLE%
-if not "%MASTER%"=="" echo Detected: Master PC = %MASTER%
+if "%ISMASTER%"=="1" goto :this_is_master
+if "%MASTER%"=="" set "MASTER=http://192.168.10.102:4000"
+if "%SKEY%"=="" set "SKEY=928635"
+
+echo Master PC : %MASTER%
+echo Sync Key  : %SKEY%
 echo.
 
-if "%ISMASTER%"=="1" goto :this_is_master
-if "%MASTER%"=="" goto :ask_target
-goto :target_ready
+rem ---------- 3. Download from Master PC ----------
+echo [3/4] Downloading update from Master PC...
+set "ZIP=%TEMP%\cmbc_lan_stage.zip"
+set "STAGE_DIR=%PROJ_DIR%\.auto-update-staging"
+set "PKG_DIR=%STAGE_DIR%\update-pkg"
+set "PKG_OLD=%STAGE_DIR%\update-pkg.old"
+set "NEW_PKG=%STAGE_DIR%\update-pkg.new"
+set "DEP_DIR=%STAGE_DIR%\update-deps"
+del /f /q "%ZIP%" >nul 2>&1
+if exist "%NEW_PKG%" rd /s /q "%NEW_PKG%" >nul 2>&1
+if exist "%TEMP%\cmbc_extract" rd /s /q "%TEMP%\cmbc_extract" >nul 2>&1
 
-:this_is_master
-echo [STOP] Ye PC MASTER (Main PC) mode me hai.
-echo        Ye repair script sirf AGENT PC ke liye hai.
-echo        Is PC par kuch change nahi kiya gaya.
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue';try{Invoke-WebRequest -Uri '%MASTER%/api/sync/update-bundle' -Headers @{'X-Sync-Key'='%SKEY%'} -OutFile '%ZIP%' -UseBasicParsing -TimeoutSec 120;exit 0}catch{exit 1}" >nul 2>&1
+
+if not exist "%ZIP%" goto :download_fail
+for %%F in ("%ZIP%") do set "ZIPSIZE=%%~zF"
+if not defined ZIPSIZE goto :download_fail
+if %ZIPSIZE% LSS 100000 goto :download_fail
+
+rem ---------- 4. Extract + verify + stage ----------
+:extract_zip
+echo.
+echo [4/4] Extracting and verifying update...
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop';Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%TEMP%\cmbc_extract' -Force; $src='%TEMP%\cmbc_extract'; if (Test-Path (Join-Path $src 'version.json')) { $root=$src } else { $top=Get-ChildItem $src -Directory | Select-Object -First 1; if (-not $top) { throw 'Extracted archive is empty' }; $root=$top.FullName }; New-Item -ItemType Directory -Path '%NEW_PKG%' -Force | Out-Null; Copy-Item -Path (Join-Path $root '*') -Destination '%NEW_PKG%\' -Recurse -Force" >nul 2>&1
+
+if not exist "%NEW_PKG%\version.json" goto :extract_fail
+
+rem The applied files must match the release checksum manifest - same check the app does.
+del /f /q "%STAGE_DIR%\verify.txt" >nul 2>&1
+"%NODE_EXE%" -e "const fs=require('fs');const crypto=require('crypto');const path=require('path');const dir=process.argv[1];const read=(p)=>JSON.parse(fs.readFileSync(p,'utf8').replace(/^\uFEFF/,''));const info=read(path.join(dir,'version.json'));const files=['server.js','package.json','package-lock.json','database/sqlite_schema.sql','database/db.js'];if(String(info.branch||'sqlite')!=='sqlite')throw new Error('Release branch mismatch: '+info.branch);if(!info.checksums||typeof info.checksums!=='object')throw new Error('Release has no checksum manifest');for(const f of files){const exp=String(info.checksums[f]||'').toLowerCase();if(!/^[a-f0-9]{64}$/.test(exp))throw new Error('Missing checksum for '+f);const got=crypto.createHash('sha256').update(fs.readFileSync(path.join(dir,f))).digest('hex');if(got!==exp)throw new Error('Checksum mismatch: '+f);}console.log('VERIFIED='+info.version);" "%NEW_PKG%" > "%STAGE_DIR%\verify.txt" 2>&1
+set "VERIFY_LINE="
+if exist "%STAGE_DIR%\verify.txt" for /f "usebackq delims=" %%L in ("%STAGE_DIR%\verify.txt") do set "VERIFY_LINE=%%L"
+del /f /q "%STAGE_DIR%\verify.txt" >nul 2>&1
+if not defined VERIFY_LINE goto :verify_fail
+echo %VERIFY_LINE% | findstr /b /c:"VERIFIED=" >nul
+if errorlevel 1 goto :verify_fail
+set "NEWVER="
+for /f "tokens=1,* delims==" %%A in ("%VERIFY_LINE%") do set "NEWVER=%%B"
+if not defined NEWVER goto :verify_fail
+
+rem Never stage the same or an older version (no downgrade, no pointless apply).
+set "CMP="
+"%NODE_EXE%" -e "const fs=require('fs');const path=require('path');const read=(p)=>{try{return JSON.parse(fs.readFileSync(p,'utf8').replace(/^\uFEFF/,'')).version||'0.0.0';}catch(e){return '0.0.0';}};const cmp=(a,b)=>{const pa=String(a).split('.').map(Number),pb=String(b).split('.').map(Number);for(let i=0;i<Math.max(pa.length,pb.length);i++){const d=(pa[i]||0)-(pb[i]||0);if(d)return d;}return 0;};const cur=read('version.json');const nw=read(path.join(process.argv[1],'version.json'));console.log(cmp(nw,cur)>0?'NEWER':'NOTNEWER');" "%NEW_PKG%" > "%STAGE_DIR%\vercmp.txt" 2>&1
+if exist "%STAGE_DIR%\vercmp.txt" for /f "usebackq delims=" %%L in ("%STAGE_DIR%\vercmp.txt") do set "CMP=%%L"
+del /f /q "%STAGE_DIR%\vercmp.txt" >nul 2>&1
+if not "%CMP%"=="NEWER" goto :not_newer
+
+rem Swap the verified package in only now, so a failed run can never break an existing staged update.
+if exist "%PKG_OLD%" rd /s /q "%PKG_OLD%" >nul 2>&1
+if exist "%PKG_DIR%" move /y "%PKG_DIR%" "%PKG_OLD%" >nul 2>&1
+move /y "%NEW_PKG%" "%PKG_DIR%" >nul 2>&1
+if not exist "%PKG_DIR%\version.json" (
+    if exist "%PKG_OLD%" move /y "%PKG_OLD%" "%PKG_DIR%" >nul 2>&1
+    goto :swap_fail
+)
+if exist "%PKG_OLD%" rd /s /q "%PKG_OLD%" >nul 2>&1
+
+if exist "%DEP_DIR%" rd /s /q "%DEP_DIR%" >nul 2>&1
+if exist "%PROJ_DIR%\node_modules" (
+    xcopy /E /I /Q "%PROJ_DIR%\node_modules" "%DEP_DIR%\node_modules" >nul 2>&1
+)
+
+rem pending-update.json Node se likho (safer than multi-line echo redirection)
+"%NODE_EXE%" -e "const fs=require('fs');const path=require('path');const v=String(process.argv[1]||'').trim();if(!/^[0-9]+(\.[0-9]+){1,4}$/.test(v))throw new Error('Invalid staged version: '+v);const out={version:v,branch:'sqlite',source:'LAN',archiveRoot:'update-pkg',dependenciesRoot:'update-deps',stagedAt:new Date().toISOString(),notes:'Staged for restart',releasedAt:null};fs.writeFileSync(path.join('.auto-update-staging','pending-update.json'),JSON.stringify(out,null,2)+'\n');" "%NEWVER%"
+if errorlevel 1 goto :stage_write_fail
+
+del /f /q "%ZIP%" >nul 2>&1
+if exist "%TEMP%\cmbc_extract" rd /s /q "%TEMP%\cmbc_extract" >nul 2>&1
+if exist "%NEW_PKG%" rd /s /q "%NEW_PKG%" >nul 2>&1
+
+echo.
+echo ============================================================
+echo   SUCCESS - Update staged successfully!
+echo   Version: %NEWVER%
+echo   Server is NOT stopped - your work continues.
+echo   RESTART YOUR PC to apply the update.
+echo   Or use Dashboard - Check for Update - Apply Now.
+echo ============================================================
 echo.
 pause
 exit /b 0
 
-:ask_target
-echo [!] Is PC ke config me Master PC ka address save nahi hai.
-echo     Master PC par "ipconfig" chalakar uska IPv4 address dekhein.
-echo     Neeche address type karein - sirf Enter dabane par default chalega.
+:this_is_master
+echo This PC is the MASTER - use the app's Settings - Update option here.
+echo (This helper is meant for Agent PCs only.)
 echo.
-set "MASTER="
-set /p MASTER=Master PC address [http://192.168.10.102:4000]: 
-if "%MASTER%"=="" set "MASTER=http://192.168.10.102:4000"
-echo %MASTER% | findstr /b /i "http" >nul 2>&1
-if errorlevel 1 set "MASTER=http://%MASTER%"
-if "%MASTER:~-1%"=="/" set "MASTER=%MASTER:~0,-1%"
-echo.
-echo Sync Key Master PC ke Settings - LAN Sync me dikhta hai.
-set /p SKEY=Sync Key [928635]: 
-if "%SKEY%"=="" set "SKEY=928635"
+pause
+exit /b 1
 
-:target_ready
-echo.
-echo Master PC : %MASTER%
-echo Sync Key  : %SKEY%
-if not defined TEMP set "TEMP=%PROJ_DIR%\logs"
-echo.
-echo 5 second me repair shuru hoga. Rokna ho to abhi window band karein.
-ping -n 6 127.0.0.1 >nul
-
-rem ---------- 3. Download fresh latest bundle ----------
-echo.
-echo [1/4] Master PC se latest code download...
-set "ZIP=%TEMP%\cmbc_lan_fix.zip"
+:not_newer
 del /f /q "%ZIP%" >nul 2>&1
-powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue';try{Invoke-WebRequest -Uri '%MASTER%/api/sync/update-bundle' -Headers @{'X-Sync-Key'='%SKEY%'} -OutFile '%ZIP%' -UseBasicParsing -TimeoutSec 120;exit 0}catch{exit 1}" >nul 2>&1
-if not exist "%ZIP%" goto :download_fail
-for %%F in ("%ZIP%") do set "ZIPSIZE=%%~zF"
-if not defined ZIPSIZE goto :download_fail
-echo       Download OK: %ZIPSIZE% bytes
-if %ZIPSIZE% LSS 100000 goto :download_fail
-
-rem ---------- 4. Stop the crash-looping server ----------
+if exist "%TEMP%\cmbc_extract" rd /s /q "%TEMP%\cmbc_extract" >nul 2>&1
+if exist "%NEW_PKG%" rd /s /q "%NEW_PKG%" >nul 2>&1
 echo.
-echo [2/4] Purana server band kar raha hoon...
-> "logs\.updating" echo repair
-if exist "STOP.bat" (
-    call "STOP.bat" >nul 2>&1
-) else (
-    > "logs\.stop_supervisor" echo stop
-)
-powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$d=(Get-Location).Path; Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine -like ('*'+$d+'*server.js*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
-ping -n 4 127.0.0.1 >nul
-echo       Done.
-
-rem ---------- 5. Apply files (DB, logs, node_modules safe) ----------
+echo ============================================================
+echo   Master par koi naya version nahi hai (staged: %NEWVER%).
+echo   Aapka app already up to date hai.
+echo ============================================================
 echo.
-echo [3/4] Files apply kar raha hoon...
-powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%PROJ_DIR%' -Force" >nul 2>&1
-if not exist "utils\pagePermissions.js" (
-    echo       Retry...
-    ping -n 3 127.0.0.1 >nul
-    powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%PROJ_DIR%' -Force" >nul 2>&1
-)
-if not exist "utils\pagePermissions.js" goto :extract_fail
-if not exist "middleware\staffPermissions.js" goto :extract_fail
-"%NODE_EXE%" -p "require('./version.json').version" > "logs\lan_fix_ver.txt" 2>nul
-set "NEWVER="
-if exist "logs\lan_fix_ver.txt" set /p NEWVER=<"logs\lan_fix_ver.txt"
-del /f /q "logs\lan_fix_ver.txt" >nul 2>&1
-if not defined NEWVER set "NEWVER=unknown"
-echo       Files OK. Version: %NEWVER%
-
-rem ---------- 6. Cleanup stale update flags ----------
-del /f /q "%ZIP%" >nul 2>&1
-if exist ".previous-release" rd /s /q ".previous-release" >nul 2>&1
-del /f /q "logs\.updating" >nul 2>&1
-del /f /q "logs\.auto_update.lock" >nul 2>&1
-del /f /q "logs\.stop_supervisor" >nul 2>&1
-del /f /q "logs\.supervisor_relaunch" >nul 2>&1
-
-rem ---------- 7. Start server ----------
-set "APP_PORT=4000"
-if exist ".env" (
-    for /f "tokens=2 delims==" %%P in ('findstr /b /i "PORT=" ".env" 2^>nul') do (
-        for /f "tokens=1 delims=# " %%Q in ("%%P") do set "APP_PORT=%%Q"
-    )
-)
-if "%APP_PORT%"=="" set "APP_PORT=4000"
-echo.
-echo [4/4] Server start kar raha hoon (Port %APP_PORT%)...
-start "" /min cmd.exe /d /c ""%PROJ_DIR%\server-supervisor.bat""
-
-echo       Health check (max 135 sec)...
-set "OK=0"
-set /a TRIES=0
-
-:wait_loop
-set /a TRIES+=1
-powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "try { $r=Invoke-WebRequest -Uri ('http://127.0.0.1:'+'%APP_PORT%'+'/api/health') -UseBasicParsing -TimeoutSec 3; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>&1
-if not errorlevel 1 set "OK=1"
-if "%OK%"=="1" goto :health_done
-if %TRIES% GEQ 45 goto :health_done
-ping -n 4 127.0.0.1 >nul
-goto :wait_loop
-
-:health_done
-echo.
-if "%OK%"=="1" (
-    echo ============================================================
-    echo   SUCCESS - Server start ho gaya!
-    echo   Version: %NEWVER%
-    echo   Ab START.bat ya desktop shortcut se app khol sakte hain.
-    echo   Browser: http://127.0.0.1:%APP_PORT%
-    echo ============================================================
-) else (
-    echo ============================================================
-    echo   Files apply ho gayi par server 135 sec me start nahi hua.
-    echo   Ab AGENT_START_REPORT.bat chalakar report bhejein.
-    echo ============================================================
-)
 pause
 exit /b 0
 
 :download_fail
+del /f /q "%ZIP%" >nul 2>&1
+if exist "%NEW_PKG%" rd /s /q "%NEW_PKG%" >nul 2>&1
 echo.
-echo [!] Is address se download nahi hua: %MASTER%
-if "%RETRIED%"=="1" goto :download_fail_final
-set "RETRIED=1"
-echo     Master PC on hai? Dono PC same Wi-Fi/LAN par hain?
-echo     Master PC par "ipconfig" se sahi IPv4 dekhein.
+echo [ERROR] Download failed.
+echo Make sure Master PC is on and on same Wi-Fi/LAN.
 echo.
-set "MASTER="
-set /p MASTER=Master PC address [http://192.168.10.102:4000]: 
-if "%MASTER%"=="" set "MASTER=http://192.168.10.102:4000"
-echo %MASTER% | findstr /b /i "http" >nul 2>&1
-if errorlevel 1 set "MASTER=http://%MASTER%"
-if "%MASTER:~-1%"=="/" set "MASTER=%MASTER:~0,-1%"
-set /p SKEY=Sync Key [%SKEY%]: 
-if "%SKEY%"=="" set "SKEY=928635"
-goto :target_ready
-
-:download_fail_final
-echo.
-echo [ERROR] Master PC se download nahi ho paya.
-echo         Server abhi band hai, use wapas start kar raha hoon...
-call :restart_server
 pause
 exit /b 1
 
 :extract_fail
+del /f /q "%ZIP%" >nul 2>&1
+if exist "%TEMP%\cmbc_extract" rd /s /q "%TEMP%\cmbc_extract" >nul 2>&1
+if exist "%NEW_PKG%" rd /s /q "%NEW_PKG%" >nul 2>&1
 echo.
-echo [ERROR] Update files poore apply nahi hue.
-echo         Dubara AGENT_FIX_UPDATE.bat chalayein.
-call :restart_server
+echo [ERROR] Extraction failed.
+echo Run this script again.
+echo.
 pause
 exit /b 1
 
-:restart_server
-del /f /q "logs\.updating" >nul 2>&1
-del /f /q "logs\.stop_supervisor" >nul 2>&1
-start "" /min cmd.exe /d /c ""%PROJ_DIR%\server-supervisor.bat""
-exit /b 0
+:verify_fail
+del /f /q "%ZIP%" >nul 2>&1
+if exist "%TEMP%\cmbc_extract" rd /s /q "%TEMP%\cmbc_extract" >nul 2>&1
+if exist "%NEW_PKG%" rd /s /q "%NEW_PKG%" >nul 2>&1
+echo.
+echo [ERROR] Update verification failed (checksum/branch mismatch).
+echo Pending update was NOT created. Nothing was changed.
+echo.
+pause
+exit /b 1
+
+:swap_fail
+del /f /q "%ZIP%" >nul 2>&1
+if exist "%TEMP%\cmbc_extract" rd /s /q "%TEMP%\cmbc_extract" >nul 2>&1
+if exist "%NEW_PKG%" rd /s /q "%NEW_PKG%" >nul 2>&1
+echo.
+echo [ERROR] Could not move the verified update into the staging folder.
+echo Pending update was NOT created. Nothing was changed.
+echo.
+pause
+exit /b 1
+
+:stage_write_fail
+del /f /q "%ZIP%" >nul 2>&1
+if exist "%TEMP%\cmbc_extract" rd /s /q "%TEMP%\cmbc_extract" >nul 2>&1
+if exist "%NEW_PKG%" rd /s /q "%NEW_PKG%" >nul 2>&1
+echo.
+echo [ERROR] Could not write the staged update info file.
+echo Pending update was NOT created. Nothing was changed.
+echo.
+pause
+exit /b 1

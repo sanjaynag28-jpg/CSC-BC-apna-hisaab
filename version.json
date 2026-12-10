@@ -1,12 +1,12 @@
 {
-  "version": "1.0.158",
+  "version": "1.0.159",
   "critical": false,
   "releasedAt": "2026-12-10",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Wait for in-flight Agent sync before assigning immediate official transaction numbers",
+  "notes": "Update safety: poora download/verify ke baad hi apply; crash/supervisor restart par apply nahi, sirf Abhi Update ya PC restart par; Baad Me defer support; LAN agents update sirf Master PC se.",
   "checksums": {
-    "server.js": "c9a2b91f628d6efa0137f9164b68a943bfb534dbe33ae933de066281574dfeee",
+    "server.js": "0034b29f59969a94221fc9e3d1d80fe0f1a0e99b2cea56b6346028ac3e409f06",
     "package.json": "c21c92768276a2a0bbd45f09260987f16f7392bb092ea2e81928c29de604da18",
     "package-lock.json": "7fc5c5903ce1f467348f5e871d087144e56f3185002ec657d20f394cfc00aaaf",
     "database/sqlite_schema.sql": "38810180cc17a4343e80c1b615c7f74c17d639c9bb3ad4da4f79d07b34ba5d3a",

@@ -69,6 +69,17 @@ if (updaterBootstrap.applyPendingUpdateAtStartup()) {
     process.exit(0);
 }
 
+// Startup-apply decision ke BAAD se heartbeat likhna shuru karo (har 10s).
+// - PC restart par purane boot ka heartbeat milta hai -> sameBoot=false -> apply.
+// - Supervisor/crash-restart par taaza heartbeat milta hai -> sameBoot=true ->
+//   staged update ready rehta hai, beech kaam me apply nahi hota.
+// - Heartbeat write fail ho jaye to update crash-restart par bhi apply nahi hoga
+//   (safe default); user "Abhi Update Karein" se kabhi bhi apply kar sakta hai.
+try {
+    updaterBootstrap.touchServerHeartbeat();
+    setInterval(() => { updaterBootstrap.touchServerHeartbeat(); }, 10000).unref();
+} catch (_) { }
+
 const express = require('express');
 const cors = require('cors');
 const compression = require('compression');
@@ -1139,9 +1150,40 @@ async function mountDeferredRoutesAndFinalize() {
                 reason: 'Ek database transaction abhi chal raha hai — data suraksha ke liye 2 second me dubara try karein.'
             });
         }
-        const result = await autoUpdater.applyStagedUpdate();
+        const result = await autoUpdater.applyStagedUpdate({ isBusy: () => getActiveTransactions() > 0 });
         if (!result.success) return res.status(result.skipped ? 409 : 400).json(result);
         res.json(result);
+    });
+
+    // "Baad Me" (defer): staged update ko bina restart ke hold karo. Ye record
+    // sirf status/UI ke liye hai; apply phir bhi user-click ya PC restart par hi
+    // hoga, taaki beech kaam me kuch na toote.
+    app.post('/api/system/defer-update', (req, res) => {
+        const isAdmin = isStrictLoopback(req) || (req.user && (req.user.Role === 'SuperAdmin' || req.user.UserID === 1 || req.user.Role === 'Admin'));
+        if (!isAdmin) {
+            return res.status(403).json({ success: false, error: 'Kripya Admin account se login karke update baad ke liye rakhein.' });
+        }
+        const staged = autoUpdater.readStagedUpdate();
+        const currentVersion = autoUpdater.getLocalVersionInfo().version;
+        if (!staged || autoUpdater.compareVersions(staged.version, currentVersion) <= 0) {
+            return res.status(400).json({ success: false, error: 'Koi verified naya update staged nahi hai.' });
+        }
+        const requested = String((req.body && req.body.version) || '').trim();
+        if (requested && requested !== staged.version) {
+            return res.status(409).json({ success: false, error: `Sirf staged version v${staged.version} ko baad ke liye rakh sakte hain.` });
+        }
+        const saved = autoUpdater.deferStagedUpdate(staged.version);
+        if (!saved) {
+            return res.status(500).json({ success: false, error: 'Defer record save nahi hua; update phir bhi agle PC restart par apply hoga.' });
+        }
+        return res.json({
+            success: true,
+            deferredVersion: staged.version,
+            stagedVersion: staged.version,
+            currentVersion,
+            applyPolicy: 'user-click-or-pc-restart',
+            message: `Update v${staged.version} poora download/verify ho chuka hai; agle PC restart par apply hoga.`
+        });
     });
 
     // Local-host helper: slip image -> Windows clipboard and WhatsApp Desktop preview.
