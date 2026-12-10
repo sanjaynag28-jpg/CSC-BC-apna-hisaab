@@ -8133,7 +8133,8 @@ function setBCServiceType(serviceType, btnEl) {
         if (portalLabel) portalLabel.innerHTML = '🏦 CSP / Portal Account (Customer A/c me Gaya 🔻) <span class="req">*</span>';
     } else if (serviceType === 'Money Transfer') {
         document.getElementById('bcModalTitle').textContent = '💸 Money Transfer (DMT / IMPS)';
-        if (groupAadhaar) groupAadhaar.style.display = 'none';
+        // DMT me bhi Cash Withdrawal jaisa Aadhaar field (auto-fill + linking).
+        if (groupAadhaar) groupAadhaar.style.display = 'block';
         if (groupBank) groupBank.style.display = 'block';
         if (groupAccount) groupAccount.style.display = 'block';
         if (groupAccountBalance) groupAccountBalance.style.display = 'none';
@@ -8158,7 +8159,8 @@ function setBCServiceType(serviceType, btnEl) {
         if (cashLabel) cashLabel.innerHTML = '<span>💵 Cash Galla (Shulk agar liya ho)</span> <span class="pbadge green" style="font-size: 10px;">Auto-Selected</span>';
         if (portalLabel) portalLabel.innerHTML = '🏦 CSP / Portal Account (AEPS Portal) <span class="req">*</span>';
     } else if (serviceType === 'QR Pay') {
-        if (groupAadhaar) groupAadhaar.style.display = 'none';
+        // QR Send/Receive dono me customer Aadhaar dikhe (optional, auto-fill ke saath).
+        if (groupAadhaar) groupAadhaar.style.display = 'block';
         if (groupBank) groupBank.style.display = 'none';
         if (groupAccount) groupAccount.style.display = 'none';
         if (groupAccountBalance) groupAccountBalance.style.display = 'none';
