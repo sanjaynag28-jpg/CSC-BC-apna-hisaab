@@ -839,14 +839,19 @@ function serveIndexHtml(req, res) {
 
 app.get(['/', '/index.html'], serveIndexHtml);
 
-// Static assets with ETag support for instant 304 Not Modified revalidation
+// Static assets served with strict zero-cache headers (no-store) so browsers
+// never keep a local copy — every asset is re-fetched from the live server.
 const staticOptions = {
     etag: true,
     lastModified: true,
     maxAge: 0,
     setHeaders: (res, filePath) => {
-        // no-cache allows browser to cache locally, but revalidate ETag with server -> 304 Not Modified (0 bytes)
-        res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+        // ZERO browser cache for static assets: no-store means browsers never store a local copy.
+        // Every asset is re-fetched from the live server so stale JS/CSS can never be served.
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+        res.removeHeader('ETag');
     }
 };
 // Block direct HTTP serving of installer/repair batch/script files if any exist under public/

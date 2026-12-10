@@ -1,29 +1,27 @@
 // ============================================================================
 // CSC & BC Apna Hisaab — Offline Splash Guard Service Worker
-// Caches ONLY /startup-wait.html (ZERO caching of app.js / style.css / APIs).
-// Whenever localhost:4000 is booting/restarting and Chrome hits ERR_CONNECTION_REFUSED,
-// navigation requests seamlessly display the animated loading splash screen
-// instead of "This site can't be reached" and auto-reload the exact page once ready!
+// ZERO browser cache: this Service Worker does NOT use the Cache API. It never
+// stores any file locally. When localhost:4000 is booting/restarting and Chrome
+// hits ERR_CONNECTION_REFUSED, navigation requests display an inline offline
+// splash screen instead of "This site can't be reached" and auto-reload once ready!
 // ============================================================================
 
-const SPLASH_CACHE = 'cmbc-offline-splash-v2';
 const SPLASH_URL = '/startup-wait.html';
 
+// ZERO browser cache: this Service Worker intentionally does NOT use the Cache API.
+// It never stores any file locally. When the server is unreachable it simply
+// returns an inline offline-splash HTML so the browser never shows ERR_CONNECTION_REFUSED.
+
 self.addEventListener('install', (event) => {
-    event.waitUntil(
-        caches.open(SPLASH_CACHE)
-            .then((cache) => cache.add(new Request(SPLASH_URL, { cache: 'reload' })))
-            .catch(() => { })
-            .then(() => self.skipWaiting())
-    );
+    // Nothing to cache. Skip waiting and take control immediately.
+    event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', (event) => {
+    // Clean up any legacy caches left by older versions so no cached copy survives.
     event.waitUntil(
         caches.keys()
-            .then((keys) => Promise.all(
-                keys.filter((k) => k !== SPLASH_CACHE).map((k) => caches.delete(k))
-            ))
+            .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
             .then(() => self.clients.claim())
     );
 });
@@ -36,8 +34,7 @@ self.addEventListener('fetch', (event) => {
 
     event.respondWith(
         fetch(req).catch(async () => {
-            const cached = await caches.match(SPLASH_URL);
-            if (cached) return cached;
+            // Network failed — return inline offline-splash HTML (never read from cache).
             return new Response(
                 `<!doctype html>
                 <html lang="hi">

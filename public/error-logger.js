@@ -40,15 +40,11 @@
         }
     }
 
+    // ZERO browser cache: error logs are sent directly to the server and are
+    // never written to localStorage. Offline errors are simply dropped rather
+    // than cached in the browser.
     function cacheErrorLocally(payload) {
-        try {
-            var raw = localStorage.getItem('cm_cached_error_logs');
-            var list = raw ? JSON.parse(raw) : [];
-            if (!Array.isArray(list)) list = [];
-            list.unshift(payload);
-            if (list.length > 50) list = list.slice(0, 50);
-            localStorage.setItem('cm_cached_error_logs', JSON.stringify(list));
-        } catch(e) {}
+        // Intentionally no-op — no browser storage of error logs.
     }
 
     function showClientErrorToast(payload) {
@@ -282,50 +278,24 @@
         } catch (e) {}
     };
 
-    // 5. Expose getters for inspection
+    // 5. Expose getters for inspection (always empty — no browser cache)
     window.getCachedErrorLogs = function() {
-        try {
-            var raw = localStorage.getItem('cm_cached_error_logs');
-            return raw ? JSON.parse(raw) : [];
-        } catch(e) {
-            return [];
-        }
+        return [];
     };
 
     window.clearCachedErrorLogs = function() {
-        try {
-            localStorage.removeItem('cm_cached_error_logs');
-        } catch(e) {}
+        // Nothing cached in browser — nothing to clear.
     };
 
-    // 6. Auto-sync offline error logs when network/server recovers
+    // 6. Offline error sync removed — no localStorage cache exists, so there is
+    // nothing to flush. Errors are only sent to the server while online.
     function flushCachedErrors() {
-        try {
-            var raw = localStorage.getItem('cm_cached_error_logs');
-            if (!raw) return;
-            var list = JSON.parse(raw);
-            if (!Array.isArray(list) || list.length === 0) return;
-
-            var headers = { 'Content-Type': 'application/json' };
-            var token = localStorage.getItem('token');
-            if (token) headers['Authorization'] = 'Bearer ' + token;
-
-            fetch('/api/logs/client-error', {
-                method: 'POST',
-                headers: headers,
-                body: JSON.stringify(list)
-            }).then(function(res) {
-                if (res.ok) {
-                    localStorage.removeItem('cm_cached_error_logs');
-                    console.log('✅ [ErrorLogger] Synced ' + list.length + ' offline error log(s) to server');
-                }
-            }).catch(function() {});
-        } catch(e) {}
+        // Intentionally no-op — browser never caches error logs.
     }
 
     window.addEventListener('online', flushCachedErrors);
     setTimeout(flushCachedErrors, 5000);
     setInterval(flushCachedErrors, 30000);
 
-    console.log('🛡️ [Cash Management] Auto error telemetry active. All errors will auto-log with toast notification.');
+    console.log('🛡️ [Cash Management] Auto error telemetry active. Errors go straight to server; nothing is cached in browser.');
 })();
