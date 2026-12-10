@@ -1,14 +1,14 @@
 {
-  "version": "1.0.156",
+  "version": "1.0.157",
   "critical": false,
   "releasedAt": "2026-12-10",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Shared transaction numbering, offline Master sync reconciliation, and Tolls opens in a new tab",
+  "notes": "Prevent duplicate active-screen refreshes from same-tab sync events",
   "checksums": {
     "server.js": "c9a2b91f628d6efa0137f9164b68a943bfb534dbe33ae933de066281574dfeee",
-    "package.json": "7166a6e53baed9d72bbfe963a5f4403cbba9fd109df055a2c2b4df8d3655177a",
-    "package-lock.json": "6c27009f49c96df79f6fd116b8e2aa89668e6195351149f6a3fa490e39f6f0c6",
+    "package.json": "0adaa01df62e271d82280f9e463dce6181f04841ec24cc63dc5678cd01ddd793",
+    "package-lock.json": "9905179c8555d724b15569684c3b9daa1956e62f758755d4165dc073ff0d89a3",
     "database/sqlite_schema.sql": "38810180cc17a4343e80c1b615c7f74c17d639c9bb3ad4da4f79d07b34ba5d3a",
     "database/db.js": "4c328bbc16d403d5c00d9f1f77c8da07803438a98fe8c33b98246b7971c81f87"
   }

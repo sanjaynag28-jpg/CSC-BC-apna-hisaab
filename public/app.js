@@ -763,7 +763,7 @@ function triggerRealTimeSync(source = 'local_action') {
     if (typeof BroadcastChannel !== 'undefined') {
         try {
             const bc = new BroadcastChannel('cash_mgmt_realtime_sync');
-            bc.postMessage({ type: 'DATA_CHANGED', timestamp: Date.now(), source });
+            bc.postMessage({ type: 'DATA_CHANGED', timestamp: Date.now(), source, clientId: CM_CLIENT_ID });
             setTimeout(() => bc.close(), 500);
         } catch (e) { }
     }
@@ -829,6 +829,7 @@ if (typeof BroadcastChannel !== 'undefined') {
         const listenBc = new BroadcastChannel('cash_mgmt_realtime_sync');
         listenBc.onmessage = (ev) => {
             if (ev.data && ev.data.type === 'DATA_CHANGED') {
+                if (ev.data.clientId && ev.data.clientId === CM_CLIENT_ID) return;
                 scheduleRemoteRefresh('multi_tab_sync');
             }
         };

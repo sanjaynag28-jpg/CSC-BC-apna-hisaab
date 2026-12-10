@@ -22,6 +22,12 @@ test('main page loads complete app shell and modular feature scripts', () => {
     assert.match(html, /<\/body>\s*<\/html>\s*$/);
 });
 
+test('real-time refresh ignores the current tab BroadcastChannel echo', () => {
+    const source = read('public/app.js');
+    assert.match(source, /bc\.postMessage\(\{\s*type: 'DATA_CHANGED'[\s\S]*?clientId: CM_CLIENT_ID\s*\}\)/);
+    assert.match(source, /ev\.data\.clientId && ev\.data\.clientId === CM_CLIENT_ID/);
+});
+
 test('license cloud-config save rejects broken replacement characters before writing', () => {
     const { findReplacementChar } = require('../routes/license');
     assert.equal(findReplacementChar({ announcement: { title: 'सिस्टम मेंटेनेंस' } }), null);
