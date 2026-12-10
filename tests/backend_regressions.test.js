@@ -12,6 +12,10 @@ const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 test('main page loads complete app shell and modular feature scripts', () => {
     const html = read('public/index.html');
     assert.match(html, /<script src="app\.js\?v=/);
+    const tollsNav = html.match(/<a\b[^>]*id="nav-tolls"[^>]*>/)?.[0] || '';
+    assert.match(tollsNav, /href="\/tolls\.html"/);
+    assert.match(tollsNav, /target="_blank"/);
+    assert.doesNotMatch(tollsNav, /onclick=/);
     for (const script of ['update-wizard', 'license-ui', 'lan-sync', 'ucl-pac']) {
         assert.match(html, new RegExp(`<script src="js/${script}\\.js\\?v=`));
     }

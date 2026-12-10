@@ -4062,9 +4062,9 @@ async function loadTransactions(page = 1) {
                         <button type="button" 
                                 class="csc-sn-pill uni-sn-pill" 
                                 onclick="openUniversalRecordDetail('Cashbook', ${t.TransactionID}, '${escapeInlineArg(t.SNCode || '')}')" 
-                                title="Universal Serial No: ${escapeHtml(t.SNCode || ('SN-' + t.GlobalSerialNo))} (Click karke Poori Detail Dekhein)">
+                                title="Universal Serial No: ${escapeHtml(t.SNCode || (t.GlobalSerialNo ? 'SN-' + t.GlobalSerialNo : 'Pending'))} (Click karke Poori Detail Dekhein)">
                             <i data-lucide="file-text" width="12" height="12"></i>
-                            <span>${escapeHtml(t.SNCode || (t.GlobalSerialNo ? 'SN-' + t.GlobalSerialNo : ('#' + rowIdx)))}</span>
+                            <span>${escapeHtml(t.SNCode || (t.GlobalSerialNo ? 'SN-' + t.GlobalSerialNo : 'Pending'))}</span>
                         </button>
                     </td>
                     <td>
@@ -7648,7 +7648,7 @@ async function loadBCTransactions(page = 1) {
             const settleTag = item.PortalAccountName ? `<span style="font-size: 11px; background: rgba(100, 116, 139, 0.08); border: 1px solid var(--border-row, #cbd5e1); color: var(--text-secondary); padding: 2px 6px; border-radius: 5px; white-space: nowrap; flex-shrink: 0; font-weight: 600;" title="Settlement Account: ${escapeHtml(item.PortalAccountName)}">🏦 ${escapeHtml(item.PortalAccountName)}</span>` : '';
 
             // RRN code
-            const rrnCode = item.RRN_UTR || ('TXN-' + item.BCID);
+            const rrnCode = item.RRN_UTR || '-';
 
             html += `
                 <tr class="bc-table-row">
@@ -7671,7 +7671,7 @@ async function loadBCTransactions(page = 1) {
                             </span>
                         </div>
                         <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px; font-family: monospace;">
-                            BC-${item.BCID}
+                            ${escapeHtml(item.ModuleCode || item.SNCode || 'Pending')}
                         </div>
                     </td>
 
@@ -7823,7 +7823,7 @@ function toggleBCActionMenu(e, bcId) {
     activeBcDropdownId = bcId;
 
     const safeName = escapeHtml(item.CustomerName || 'Customer');
-    const rrn = escapeHtml(item.RRN_UTR || 'TXN-' + item.BCID);
+    const rrn = escapeHtml(item.RRN_UTR || '-');
     const amount = Number(item.Amount || 0);
     const serviceType = escapeHtml(item.ServiceType || 'BC Transaction');
     const itemJson = escapeHtml(encodeURIComponent(JSON.stringify(item)));
@@ -7908,7 +7908,7 @@ function toggleBCActionMenu(e, bcId) {
         const sName = currentShopSettings.ShopName || 'CUSTOMER SERVICE POINT (CSP)';
         const dateStr = item.TransDate ? (parseApiDate(item.TransDate)?.toLocaleDateString('en-IN') || '') : '';
         const snStr = item.SNCode || (item.GlobalSerialNo ? 'SN-' + item.GlobalSerialNo : '');
-        const msg = `Namaste ${item.CustomerName || ''}, aapka ${item.ServiceType} ₹${amount} safaltapoorvak poora hua (RRN: ${item.RRN_UTR || item.BCID}). Shubh din!`;
+        const msg = `Namaste ${item.CustomerName || ''}, aapka ${item.ServiceType} ₹${amount} safaltapoorvak poora hua (RRN: ${item.RRN_UTR || '-'}). Shubh din!`;
         if (typeof shareSlipImageOnWhatsApp === 'function') {
             shareSlipImageOnWhatsApp(item.CustomerPhone, {
                 badge: 'BC / AEPS TRANSACTION SLIP',
@@ -7919,7 +7919,7 @@ function toggleBCActionMenu(e, bcId) {
                 rows: [
                     { label: 'Universal SN', value: snStr },
                     { label: 'Date / Time', value: `${dateStr} ${item.TransTime || ''}`.trim() },
-                    { label: 'Receipt No', value: `BC-${item.BCID || '0001'}` },
+                    { label: 'Receipt No', value: item.ModuleCode || item.SNCode || 'Pending' },
                     { label: 'Service', value: item.ServiceType, bold: true },
                     { label: 'Customer', value: item.CustomerName, bold: true },
                     { label: 'Mobile', value: item.CustomerPhone },
@@ -8815,7 +8815,7 @@ function openSlipFromData(encodedJson, isPrint, bcId) {
         if (headerServiceEl) headerServiceEl.textContent = serviceName;
 
         document.getElementById('slipDateTime').textContent = `${dateStr} ${timeStr}`;
-        document.getElementById('slipReceiptNo').textContent = 'BC-' + new Date().getFullYear() + '-' + String(trans.BCID || 'NEW').padStart(4, '0');
+        document.getElementById('slipReceiptNo').textContent = trans.ModuleCode || trans.SNCode || 'Pending';
         document.getElementById('slipService').textContent = serviceName;
         if (trans.CustomerID) {
             document.getElementById('slipCustomer').innerHTML = `${escapeHtml(trans.CustomerName)} <button type="button" class="btn-copy-mini" tabindex="-1" onclick="openCustomerDocsModal(${trans.CustomerID}, '${escapeInlineArg(trans.CustomerName)}')" title="Dastavej (Documents) dekhein" style="color: #0284c7; padding: 1px 6px; font-size: 10.5px; margin-left: 6px; border-radius: 4px; border: 1px solid rgba(2, 132, 199, 0.3); display: inline-flex; align-items: center; gap: 3px;"><i data-lucide="paperclip" width="10" height="10"></i> Docs</button>`;
@@ -10376,7 +10376,7 @@ function shareReceiptWhatsApp() {
         : NaN;
     const balStr = !isNaN(wBalNum) ? `₹${wBalNum.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '';
     const snStr = (t.SNCode || t.GlobalSerialNo) ? (t.SNCode || ('SN-' + t.GlobalSerialNo)) : '';
-    const receiptNoStr = document.getElementById('slipReceiptNo')?.textContent || ('BC-' + new Date().getFullYear() + '-' + String(t.BCID || '0001').padStart(4, '0'));
+    const receiptNoStr = document.getElementById('slipReceiptNo')?.textContent || t.ModuleCode || t.SNCode || 'Pending';
     const portalStr = (() => { const p = (t.PortalName && String(t.PortalName).trim()) || t.PortalNameDisplay || (t.Notes ? String(t.Notes).split('|')[0].trim() : ''); return /Lite|Technology|Unified/i.test(p) ? 'Digipay Lite' : (/Digipay/i.test(p) ? 'Digipay' : 'Manual / Dashboard'); })();
     const phone = t.LinkedCustomerPhone || t.CustomerPhone || '';
     const amtWords = (typeof numberToWordsINR === 'function') ? numberToWordsINR(t.Amount || 0) : '';
@@ -14173,7 +14173,7 @@ function toggleInvoiceActionMenu(e, invoiceId) {
     menu.querySelector('#invOptWhatsApp')?.addEventListener('click', () => {
         closeInvoiceActionMenu();
         const sName = currentShopSettings.ShopName || 'AAPKI DUKAAN / HISAB BC';
-        const snStr = inv.SNCode || (inv.GlobalSerialNo ? 'SN-' + inv.GlobalSerialNo : ('SN-' + inv.InvoiceID));
+        const snStr = inv.SNCode || (inv.GlobalSerialNo ? 'SN-' + inv.GlobalSerialNo : 'Pending');
         const msg = `Namaste ${inv.CustomerName || ''}, aapke Bill #${inv.InvoiceNumber} ki kul rakam ₹${totalAmt} hai.`;
         if (typeof shareSlipImageOnWhatsApp === 'function') {
             shareSlipImageOnWhatsApp(inv.CustomerPhone, {
@@ -14607,7 +14607,7 @@ async function viewInvoiceDoc(id) {
                     <div class="inv-meta-strip">
                         <div class="inv-strip-col">
                             <span class="inv-strip-label">Universal SN:</span>
-                            <span class="inv-strip-val font-mono blue-val">${escapeHtml(inv.SNCode || (inv.GlobalSerialNo ? 'SN-' + inv.GlobalSerialNo : ('SN-' + inv.InvoiceID)))}</span>
+                            <span class="inv-strip-val font-mono blue-val">${escapeHtml(inv.SNCode || (inv.GlobalSerialNo ? 'SN-' + inv.GlobalSerialNo : 'Pending'))}</span>
                         </div>
                         <div class="inv-strip-divider"></div>
                         <div class="inv-strip-col">
@@ -14771,7 +14771,7 @@ function shareInvoiceWhatsApp() {
     const inv = currentInvoiceDoc;
     const sName = currentShopSettings.ShopName || 'AAPKI DUKAAN / HISAB BC';
     const dateStr = formatDate(inv.InvoiceDate);
-    const snStr = inv.SNCode || (inv.GlobalSerialNo ? 'SN-' + inv.GlobalSerialNo : ('SN-' + inv.InvoiceID));
+    const snStr = inv.SNCode || (inv.GlobalSerialNo ? 'SN-' + inv.GlobalSerialNo : 'Pending');
     const items = (inv.Items || []).map(it => ({
         name: it.ItemName,
         qty: `${it.Quantity} ${it.Unit || 'Pcs'}`,
@@ -15298,10 +15298,10 @@ async function openKhataHistoryModal(customerId) {
                             <div class="cell-title" style="color:var(--text-primary); font-size:13px;">${escapeHtml(row.Description || '—')}</div>
                             <div style="display: flex; gap: 5px; align-items: center; flex-wrap: wrap; margin-top: 3px;">
                                 ${row.ReferenceNo ? `<span style="font-size: 10.5px; color: var(--text-muted);" title="Reference No">Ref: ${escapeHtml(row.ReferenceNo)}</span>` : ''}
-                                ${row.BCID ? `<span class="badge font-mono" style="font-size: 10px; background: rgba(139, 92, 246, 0.15); color: #a78bfa; padding: 1px 5px; border-radius: 3px; cursor: pointer;" onclick="openBcSlipById(${row.BCID})" title="BC Transaction Linked">🏦 #BC-${row.BCID}</span>` : ''}
-                                ${row.CSCAppID ? `<span class="badge font-mono" style="font-size: 10px; background: rgba(16, 185, 129, 0.15); color: #34d399; padding: 1px 5px; border-radius: 3px; cursor: pointer;" onclick="openCSCDetailModal(${row.CSCAppID})" title="CSC Aavedan Linked">📋 #CSC-${row.CSCAppID}</span>` : ''}
+                                ${row.BCID ? `<span class="badge font-mono" style="font-size: 10px; background: rgba(139, 92, 246, 0.15); color: #a78bfa; padding: 1px 5px; border-radius: 3px; cursor: pointer;" onclick="openBcSlipById(${row.BCID})" title="BC Transaction Linked">🏦 ${escapeHtml(row.BCModuleCode || row.BCSNCode || 'Pending')}</span>` : ''}
+                                ${row.CSCAppID ? `<span class="badge font-mono" style="font-size: 10px; background: rgba(16, 185, 129, 0.15); color: #34d399; padding: 1px 5px; border-radius: 3px; cursor: pointer;" onclick="openCSCDetailModal(${row.CSCAppID})" title="CSC Aavedan Linked">📋 ${escapeHtml(row.CSCModuleCode || row.CSCSNCode || 'Pending')}</span>` : ''}
                                 ${row.InvoiceNumber ? `<button class="pbtn-sm blue" onclick="viewInvoiceDoc(${row.InvoiceID})" style="padding: 2px 7px; font-size: 10.5px;"><i data-lucide="file-text" style="width:10px; height:10px;"></i> Bill #${escapeHtml(row.InvoiceNumber)}</button>` : ''}
-                                ${(row.PaymentID || (row.ReferenceNo && String(row.ReferenceNo).startsWith('BP-'))) ? `<button type="button" class="badge font-mono" style="font-size: 10px; background: rgba(234, 179, 8, 0.15); color: #facc15; border: 1px solid rgba(234, 179, 8, 0.3); padding: 1px 6px; border-radius: 4px; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" onclick="openBillReceiptModal(${row.PaymentID || parseInt(String(row.ReferenceNo).replace(/\\D/g, '')) || 0})" title="⚡ Bill Payment Raseed Dekhein"><i data-lucide="zap" style="width:10px; height:10px;"></i> <span>#BP-${row.PaymentID || parseInt(String(row.ReferenceNo).replace(/\\D/g, '')) || ''}</span></button>` : ''}
+                                ${(row.PaymentID || (row.ReferenceNo && String(row.ReferenceNo).startsWith('BP-'))) ? `<button type="button" class="badge font-mono" style="font-size: 10px; background: rgba(234, 179, 8, 0.15); color: #facc15; border: 1px solid rgba(234, 179, 8, 0.3); padding: 1px 6px; border-radius: 4px; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" onclick="openBillReceiptModal(${row.PaymentID || parseInt(String(row.ReferenceNo).replace(/\\D/g, '')) || 0})" title="⚡ Bill Payment Raseed Dekhein"><i data-lucide="zap" style="width:10px; height:10px;"></i> <span>${escapeHtml(row.BillPayModuleCode || row.BillPaySNCode || 'Pending')}</span></button>` : ''}
                             </div>
                         </td>
                         <td class="cell-nowrap"><span class="${modePillCls}">${escapeHtml(row.PaymentMode || 'Cash')}</span></td>
@@ -16411,7 +16411,7 @@ function renderUniversalSearchResults(json, q) {
                         <div class="usd-item-info">
                             <div class="usd-item-title">
                                 ${b.SNCode ? `<span class="badge" style="background: rgba(56, 189, 248, 0.2); color: #38bdf8; font-weight: 800; font-size: 11px; padding: 2px 6px; border-radius: 4px;">${escapeHtml(b.SNCode)}</span>` : ''}
-                                <span class="pbadge purple font-mono" style="font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 5px;">#BC-${b.BCID}</span>
+                                <span class="pbadge purple font-mono" style="font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 5px;">${escapeHtml(b.ModuleCode || b.SNCode || 'Pending')}</span>
                                 <span style="font-size: 14.5px; font-weight: 700;">${escapeHtml(b.CustomerName || 'Walk-in Customer')}</span>
                                 <span class="badge" style="font-size: 11px; background: rgba(59, 130, 246, 0.2); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.35);">${escapeHtml(b.ServiceType)}</span>
                                 ${b.Status ? `<span class="badge" style="font-size: 10.5px; background: rgba(16, 185, 129, 0.15); color: #34d399;">${escapeHtml(b.Status)}</span>` : ''}
@@ -16582,7 +16582,7 @@ function renderUniversalSearchResults(json, q) {
                         <div class="usd-item-info">
                             <div class="usd-item-title">
                                 ${app.SNCode ? `<span class="badge" style="background: rgba(56, 189, 248, 0.2); color: #38bdf8; font-weight: 800; font-size: 11px; padding: 2px 6px; border-radius: 4px;">${escapeHtml(app.SNCode)}</span>` : ''}
-                                <span class="pbadge green font-mono" style="font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 5px;">#CSC-${app.AppID}</span>
+                                <span class="pbadge green font-mono" style="font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 5px;">${escapeHtml(app.ModuleCode || app.SNCode || 'Pending')}</span>
                                 <span style="font-size: 14.5px; font-weight: 700;">${escapeHtml(app.CustomerName || 'Citizen')}</span>
                                 <span class="badge" style="font-size: 11px; background: rgba(59, 130, 246, 0.2); color: #60a5fa;">${escapeHtml(app.ServiceType)}</span>
                                 <span class="badge" style="font-size: 10.5px; background: rgba(16, 185, 129, 0.15); color: #34d399;">${escapeHtml(app.Status || 'Pending')}</span>
@@ -17322,8 +17322,8 @@ function renderC360KhataTable(entries, cust) {
                     <div>${escapeHtml(row.Description || '-')}</div>
                     <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap; margin-top: 2px;">
                         ${row.ReferenceNo ? `<span style="font-size: 10px; color: var(--text-muted);">Ref: ${escapeHtml(row.ReferenceNo)}</span>` : ''}
-                        ${row.BCID ? `<span class="badge font-mono" style="font-size: 9.5px; background: rgba(139, 92, 246, 0.15); color: #a78bfa; padding: 1px 4px; border-radius: 3px;">🏦 #BC-${row.BCID}</span>` : ''}
-                        ${row.CSCAppID ? `<span class="badge font-mono" style="font-size: 9.5px; background: rgba(16, 185, 129, 0.15); color: #34d399; padding: 1px 4px; border-radius: 3px;">📋 #CSC-${row.CSCAppID}</span>` : ''}
+                        ${row.BCID ? `<span class="badge font-mono" style="font-size: 9.5px; background: rgba(139, 92, 246, 0.15); color: #a78bfa; padding: 1px 4px; border-radius: 3px;">🏦 ${escapeHtml(row.BCModuleCode || row.BCSNCode || 'Pending')}</span>` : ''}
+                        ${row.CSCAppID ? `<span class="badge font-mono" style="font-size: 9.5px; background: rgba(16, 185, 129, 0.15); color: #34d399; padding: 1px 4px; border-radius: 3px;">📋 ${escapeHtml(row.CSCModuleCode || row.CSCSNCode || 'Pending')}</span>` : ''}
                     </div>
                 </td>
                 <td><span class="${modePillCls}">${escapeHtml(row.PaymentMode || 'Cash')}</span></td>
@@ -21910,7 +21910,7 @@ async function openCSCDetailModal(appId) {
                 </div>
             </div>
             <div style="font-size: 12px; color: var(--text-muted); font-weight: 600;">
-                System Module Code: <b style="color: var(--text-primary); font-size: 13px;">${escapeHtml(app.ModuleCode || ('CSC-' + app.AppID))}</b>
+                System Module Code: <b style="color: var(--text-primary); font-size: 13px;">${escapeHtml(app.ModuleCode || 'Pending')}</b>
             </div>
         </div>
         ` : ''}
@@ -24312,8 +24312,11 @@ async function openBillReceiptModal(paymentId) {
                     ${shopContact ? `<div style="font-size: 10px; font-weight: 600; color: #000; margin-top: 1px;">${escapeHtml(shopContact)}</div>` : ''}
                     <div style="font-size: 10.5px; font-weight: 800; color: #000; margin-top: 2px; letter-spacing: 0.5px;">⚡ BILL & EMI PAYMENT COUNTER</div>
                     <div style="display: flex; justify-content: space-between; font-size: 10px; font-weight: 700; color: #000; margin-top: 3px;">
-                        <span><b>SN:</b> ${escapeHtml(r.SNCode || ('BP-' + r.PaymentID))}</span>
+                        <span><b>SN:</b> ${escapeHtml(r.SNCode || (r.GlobalSerialNo ? `SN-${r.GlobalSerialNo}` : 'PENDING'))}</span>
                         <span><b>Tarikh:</b> ${escapeHtml(pDate)} ${escapeHtml(pTime)}</span>
+                    </div>
+                    <div style="font-size: 10px; font-weight: 700; color: #000; margin-top: 2px;">
+                        <b>BillPay No:</b> ${escapeHtml(r.ModuleCode || 'PENDING')}
                     </div>
                 </div>
 
@@ -24443,7 +24446,7 @@ function shareBillReceiptWhatsApp() {
                 { label: 'Sewa / Provider', value: r.ProviderName || r.BillCategory, bold: true },
                 { label: 'Khata / Consumer No', value: r.ConsumerNumber },
                 { label: 'Tarikh', value: pDate },
-                { label: 'Ref No', value: r.TxnReference || r.PaymentID },
+                { label: 'Ref No', value: r.TxnReference || r.ModuleCode || r.SNCode || '' },
                 { label: 'Bill Rashi', value: `₹${billAmt}` },
                 { label: 'Suvidha Shulk', value: `₹${feeAmt}` }
             ],
@@ -24481,7 +24484,7 @@ function exportBillPaymentsExcel() {
 
     const headers = ['SN', 'PaymentDate', 'Category', 'Provider', 'ConsumerNo', 'CustomerName', 'Phone', 'BillAmount', 'CustomerCharge', 'TotalCollected', 'Commission', 'NetProfit', 'RefNo'];
     const rows = allBillPayments.map(r => [
-        r.GlobalSerialNo || r.PaymentID,
+        r.SNCode || (r.GlobalSerialNo ? `SN-${r.GlobalSerialNo}` : ''),
         r.PaymentDate ? String(r.PaymentDate).split('T')[0] : '',
         `"${r.BillCategory || ''}"`,
         `"${r.ProviderName || ''}"`,

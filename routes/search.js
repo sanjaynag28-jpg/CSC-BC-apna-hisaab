@@ -312,12 +312,18 @@ router.get('/customer-360/:id', async (req, res) => {
 
         // C. Khatabook Ledger Entries (Chronologically ordered with Running Balance)
         const khataRes = await query(`
-            SELECT k.*, 
-                   i.InvoiceNumber, i.TotalAmount as InvoiceTotal,
-                   a.AccountName
+        SELECT k.*,
+               i.InvoiceNumber, i.TotalAmount as InvoiceTotal,
+               a.AccountName,
+               bc.ModuleCode AS BCModuleCode, bc.SNCode AS BCSNCode,
+               csc.ModuleCode AS CSCModuleCode, csc.SNCode AS CSCSNCode,
+               bp.ModuleCode AS BillPayModuleCode, bp.SNCode AS BillPaySNCode
             FROM KhataEntries k
             LEFT JOIN Invoices i ON k.InvoiceID = i.InvoiceID
             LEFT JOIN Accounts a ON k.AccountID = a.AccountID
+        LEFT JOIN BCTransactions bc ON k.BCID = bc.BCID AND bc.UserID = k.UserID
+        LEFT JOIN CSCApplications csc ON k.CSCAppID = csc.AppID AND csc.UserID = k.UserID
+        LEFT JOIN BillPayments bp ON k.PaymentID = bp.PaymentID AND bp.UserID = k.UserID
             WHERE k.CustomerID = @id AND k.UserID = @userId
             ORDER BY k.EntryDate ASC, ISNULL(k.EntryTime, CAST(k.CreatedAt AS TIME)) ASC, k.KhataID ASC
         `, { id: custId, userId });

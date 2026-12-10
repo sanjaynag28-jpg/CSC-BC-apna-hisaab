@@ -16,13 +16,6 @@ const SYNC_TABLES = [
     { table: 'Accounts', pk: 'AccountID', fks: [] },
     { table: 'Parties', pk: 'PartyID', fks: [] },
     { table: 'Customers', pk: 'CustomerID', fks: [] },
-    { table: 'Transactions', pk: 'TransactionID', fks: [
-        { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' },
-        { col: 'ToAccountID', ref: 'Accounts', refPk: 'AccountID' },
-        { col: 'CategoryID', ref: 'Categories', refPk: 'CategoryID' },
-        { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' },
-        { col: 'PartyID', ref: 'Parties', refPk: 'PartyID' }
-    ] },
     { table: 'BCTransactions', pk: 'BCID', fks: [
         { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' },
         { col: 'CashAccountID', ref: 'Accounts', refPk: 'AccountID' },
@@ -59,7 +52,15 @@ const SYNC_TABLES = [
         { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' },
         { col: 'BCID', ref: 'BCTransactions', refPk: 'BCID' },
         { col: 'CSCAppID', ref: 'CSCApplications', refPk: 'AppID' },
-        { col: 'InvoiceID', ref: 'Invoices', refPk: 'InvoiceID' }
+        { col: 'InvoiceID', ref: 'Invoices', refPk: 'InvoiceID' },
+        { col: 'PaymentID', ref: 'BillPayments', refPk: 'PaymentID' }
+    ] },
+    { table: 'Transactions', pk: 'TransactionID', fks: [
+        { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' },
+        { col: 'ToAccountID', ref: 'Accounts', refPk: 'AccountID' },
+        { col: 'CategoryID', ref: 'Categories', refPk: 'CategoryID' },
+        { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' },
+        { col: 'PartyID', ref: 'Parties', refPk: 'PartyID' }
     ] },
     { table: 'PACEntries', pk: 'PACID', fks: [] },
     { table: 'UniversalTxnRegistry', pk: 'GlobalSerialNo', fks: [] }
@@ -144,6 +145,7 @@ function ensureSyncSchema(db) {
     const existingTables = new Set(
         db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name)
     );
+    let registrySerialColumnAdded = false;
 
     for (const def of SYNC_TABLES) {
         const tbl = def.table;
@@ -162,6 +164,10 @@ function ensureSyncSchema(db) {
         }
         if (!cols.includes('updatedat')) {
             try { db.exec(`ALTER TABLE "${tbl}" ADD COLUMN "UpdatedAt" TEXT`); } catch (_) { }
+        }
+        if (tbl === 'UniversalTxnRegistry' && !cols.includes('masterglobalserialno')) {
+            db.exec(`ALTER TABLE "${tbl}" ADD COLUMN "MasterGlobalSerialNo" INTEGER`);
+            registrySerialColumnAdded = true;
         }
         if (!cols.includes('syncdirty')) {
             try { db.exec(`ALTER TABLE "${tbl}" ADD COLUMN "SyncDirty" INTEGER NOT NULL DEFAULT 1`); } catch (_) { }
@@ -251,6 +257,10 @@ function ensureSyncSchema(db) {
                 `);
             } catch (_) { }
         }
+    }
+
+    if (registrySerialColumnAdded) {
+        db.prepare(`UPDATE "LanSyncConfig" SET "LastSyncAt" = NULL WHERE "SyncRole" = 'AGENT'`).run();
     }
 }
 

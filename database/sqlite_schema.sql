@@ -724,6 +724,7 @@ CREATE TABLE IF NOT EXISTS "UCLUpdates" (
 
 CREATE TABLE IF NOT EXISTS "UniversalTxnRegistry" (
     "GlobalSerialNo" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "MasterGlobalSerialNo" INTEGER,
     "SNCode" TEXT,
     "SourceModule" TEXT,
     "RecordID" INTEGER,

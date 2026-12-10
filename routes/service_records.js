@@ -22,6 +22,7 @@ const { query } = require('../database/db');
 const { listModules, upsertModule, resolveModule } = require('../database/moduleRegistry');
 const { createServiceRecord, updateServiceRecord, deleteServiceRecord } = require('../database/recordEngine');
 const { logAudit } = require('../utils/auditLogger');
+const { syncAndRefreshSn } = require('../utils/lanSync');
 
 function userIdOf(req) {
     return req.user.UserID;
@@ -373,6 +374,7 @@ router.post('/records', async (req, res) => {
     try {
         const userId = userIdOf(req);
         const out = await createServiceRecord(req.body, userId);
+        await syncAndRefreshSn('ServiceRecords', 'RecordID', out.recordID, out);
 
         try {
             await logAudit({

@@ -50,13 +50,117 @@ function getNowLocalSql(db) {
 
 const SOURCE_MODULE_PARENT_MAP = {
     BillPay: { table: 'BillPayments', pk: 'PaymentID' },
+    BillPayments: { table: 'BillPayments', pk: 'PaymentID' },
     CSC: { table: 'CSCApplications', pk: 'AppID' },
     Invoices: { table: 'Invoices', pk: 'InvoiceID' },
     BC: { table: 'BCTransactions', pk: 'BCID' },
     UCL: { table: 'UCLUpdates', pk: 'UCLID' },
     Khata: { table: 'KhataEntries', pk: 'KhataID' },
-    Bills: { table: 'Bills', pk: 'BillID' }
+    Bills: { table: 'Bills', pk: 'BillID' },
+    PAC: { table: 'PACEntries', pk: 'PACID' }
 };
+
+function findSourceParent(db, sourceModule, sourceId, sourceSyncUUID, targetUserId = null) {
+    let parent = SOURCE_MODULE_PARENT_MAP[String(sourceModule || '').trim()] || null;
+    if (!parent && sourceModule && getExistingTablesSet(db).has('ServiceRecords')) {
+        parent = { table: 'ServiceRecords', pk: 'RecordID' };
+    }
+    if (!parent || !getExistingTablesSet(db).has(parent.table)) return null;
+
+    const cols = new Set(getTableColumns(db, parent.table));
+    const selectedSerialCols = ['GlobalSerialNo', 'SNCode', 'ModuleCode', 'DocCode', 'ModuleCodeSerial']
+        .filter(col => cols.has(col))
+        .map(col => `"${col}"`)
+        .join(', ');
+    const userSql = targetUserId && cols.has('UserID') ? ' AND "UserID" = ?' : '';
+    const params = sourceSyncUUID
+        ? [String(sourceSyncUUID), ...(userSql ? [Number(targetUserId)] : [])]
+        : [Number(sourceId), ...(userSql ? [Number(targetUserId)] : [])];
+    const where = sourceSyncUUID ? '"SyncUUID" = ?' : `"${parent.pk}" = ?`;
+    if (!sourceSyncUUID && parent.table === 'ServiceRecords') {
+        params.splice(1, 0, String(sourceModule));
+        const row = db.prepare(`
+            SELECT "${parent.pk}" AS id, "SyncUUID"${selectedSerialCols ? `, ${selectedSerialCols}` : ''}
+            FROM "${parent.table}"
+            WHERE "${parent.pk}" = ? AND "ModuleCode" = ?${userSql}
+            LIMIT 1
+        `).get(...params);
+        return row ? { ...row, __parentTable: parent.table } : null;
+    }
+    const row = db.prepare(`
+        SELECT "${parent.pk}" AS id, "SyncUUID"${selectedSerialCols ? `, ${selectedSerialCols}` : ''}
+        FROM "${parent.table}"
+        WHERE ${where}${userSql}
+        LIMIT 1
+    `).get(...params);
+    return row ? { ...row, __parentTable: parent.table } : null;
+}
+
+function findParentByTableSyncUUID(db, table, syncUUID, targetUserId = null) {
+    const def = SYNC_TABLES.find(item => item.table === table);
+    if (!def || !syncUUID || !getExistingTablesSet(db).has(table)) return null;
+    const cols = new Set(getTableColumns(db, table));
+    const serialCols = ['GlobalSerialNo', 'SNCode', 'ModuleCode', 'DocCode', 'ModuleCodeSerial']
+        .filter(col => cols.has(col))
+        .map(col => `"${col}"`)
+        .join(', ');
+    const userSql = targetUserId && cols.has('UserID') ? ' AND "UserID" = ?' : '';
+    const params = [String(syncUUID)];
+    if (userSql) params.push(Number(targetUserId));
+    const row = db.prepare(`
+        SELECT "${def.pk}" AS id, "SyncUUID"${serialCols ? `, ${serialCols}` : ''}
+        FROM "${table}"
+        WHERE "SyncUUID" = ?${userSql}
+        LIMIT 1
+    `).get(...params);
+    return row ? { ...row, __parentTable: table } : null;
+}
+
+function getLinkedParentForRow(db, table, row, targetUserId = null) {
+    const sourceModule = String(row.SourceModule || '').trim();
+    const sourceId = row.SourceID;
+    if (sourceModule && sourceId) {
+        const parent = findSourceParent(
+            db,
+            sourceModule,
+            sourceId,
+            row.__sourceSyncUUID,
+            targetUserId
+        );
+        if (parent) return parent;
+    }
+
+    if (table === 'KhataEntries') {
+        const linkedParents = [
+            ['BCID', 'BCTransactions', 'BCID'],
+            ['CSCAppID', 'CSCApplications', 'AppID'],
+            ['InvoiceID', 'Invoices', 'InvoiceID'],
+            ['PaymentID', 'BillPayments', 'PaymentID']
+        ];
+        for (const [col, parentTable, parentPk] of linkedParents) {
+            const fkUuid = row.__fkSyncUUIDs?.[col];
+            const fkValue = row[col];
+            if (!fkUuid && !fkValue) continue;
+            const cols = new Set(getTableColumns(db, parentTable));
+            const userSql = targetUserId && cols.has('UserID') ? ' AND "UserID" = ?' : '';
+            const where = fkUuid ? '"SyncUUID" = ?' : `"${parentPk}" = ?`;
+            const params = fkUuid ? [String(fkUuid)] : [Number(fkValue)];
+            if (userSql) params.push(Number(targetUserId));
+            const serialCols = ['GlobalSerialNo', 'SNCode', 'ModuleCode', 'DocCode', 'ModuleCodeSerial']
+                .filter(name => cols.has(name))
+                .map(name => `"${name}"`)
+                .join(', ');
+            const parent = db.prepare(`
+                SELECT "${parentPk}" AS id, "SyncUUID"${serialCols ? `, ${serialCols}` : ''}
+                FROM "${parentTable}"
+                WHERE ${where}${userSql}
+                LIMIT 1
+            `).get(...params);
+            if (parent) return { ...parent, __parentTable: parentTable };
+        }
+    }
+    return null;
+}
 
 function attachFkSyncUUIDs(db, def, row, existing) {
     const fkMap = {};
@@ -67,15 +171,105 @@ function attachFkSyncUUIDs(db, def, row, existing) {
             if (refRow && refRow.SyncUUID) fkMap[fk.col] = refRow.SyncUUID;
         }
     }
-    if (def.table === 'Transactions' && row.SourceModule && row.SourceID) {
-        const pInfo = SOURCE_MODULE_PARENT_MAP[row.SourceModule];
-        if (pInfo && existing.has(pInfo.table)) {
-            const pRow = db.prepare(`SELECT "SyncUUID" FROM "${pInfo.table}" WHERE "${pInfo.pk}" = ?`).get(row.SourceID);
-            if (pRow && pRow.SyncUUID) row.__sourceSyncUUID = pRow.SyncUUID;
+    if ((def.table === 'Transactions' || def.table === 'KhataEntries') && row.SourceModule && row.SourceID) {
+        const pRow = findSourceParent(db, row.SourceModule, row.SourceID);
+        if (pRow && pRow.SyncUUID) {
+            row.__sourceSyncUUID = pRow.SyncUUID;
+            row.__sourceTable = pRow.__parentTable || SOURCE_MODULE_PARENT_MAP[row.SourceModule]?.table || 'ServiceRecords';
         }
     }
     row.__fkSyncUUIDs = fkMap;
+    if (def.table === 'KhataEntries' && !row.__sourceSyncUUID) {
+        const linked = getLinkedParentForRow(db, def.table, { ...row, __fkSyncUUIDs: fkMap });
+        if (linked?.SyncUUID) {
+            row.__sourceSyncUUID = linked.SyncUUID;
+            row.__sourceTable = linked.__parentTable || null;
+        }
+    }
     return row;
+}
+
+function collectLinkedNumberMirrors(db, incomingMap, targetUserId) {
+    const incomingByUuid = new Map();
+    for (const [table, rows] of Object.entries(incomingMap || {})) {
+        if (!Array.isArray(rows)) continue;
+        for (const row of rows) {
+            if (row?.SyncUUID) incomingByUuid.set(`${table}:${row.SyncUUID}`, row);
+        }
+    }
+
+    const mirrors = new Map();
+    for (const table of ['Transactions', 'KhataEntries']) {
+        for (const row of incomingMap?.[table] || []) {
+            if (!row?.SyncUUID || !row.__sourceSyncUUID) continue;
+            const parentTable = row.__sourceTable
+                || SOURCE_MODULE_PARENT_MAP[String(row.SourceModule || '').trim()]?.table
+                || 'ServiceRecords';
+            const parent = incomingByUuid.get(`${parentTable}:${row.__sourceSyncUUID}`)
+                || findParentByTableSyncUUID(db, parentTable, row.__sourceSyncUUID, targetUserId)
+                || findSourceParent(db, row.SourceModule, row.SourceID, row.__sourceSyncUUID, targetUserId);
+            if (!parent?.SNCode) continue;
+            if (table !== 'Transactions' && row.SNCode && parent.SNCode !== row.SNCode) continue;
+            mirrors.set(`${table}:${row.SyncUUID}`, {
+                table,
+                syncUUID: row.SyncUUID,
+                parentTable,
+                parentSyncUUID: row.__sourceSyncUUID
+            });
+        }
+    }
+    return mirrors;
+}
+
+function applyLinkedNumberMirrors(db, mirrors, targetUserId) {
+    for (const mirror of mirrors.values()) {
+        const childDef = SYNC_TABLES.find(def => def.table === mirror.table);
+        const parentDef = SYNC_TABLES.find(def => def.table === mirror.parentTable);
+        if (!childDef || !parentDef) continue;
+        const childCols = new Set(getTableColumns(db, childDef.table));
+        const parentCols = new Set(getTableColumns(db, parentDef.table));
+        const userSql = childCols.has('UserID') ? ' AND "UserID" = ?' : '';
+        const childParams = childCols.has('UserID')
+            ? [mirror.syncUUID, Number(targetUserId)]
+            : [mirror.syncUUID];
+        const child = db.prepare(`
+            SELECT "${childDef.pk}" AS id
+            FROM "${childDef.table}"
+            WHERE "SyncUUID" = ?${userSql}
+            LIMIT 1
+        `).get(...childParams);
+        const parentUserSql = parentCols.has('UserID') ? ' AND "UserID" = ?' : '';
+        const parentParams = parentCols.has('UserID')
+            ? [mirror.parentSyncUUID, Number(targetUserId)]
+            : [mirror.parentSyncUUID];
+        const parent = db.prepare(`
+            SELECT "GlobalSerialNo", "SNCode",
+                   ${mirror.parentTable === 'ServiceRecords'
+                       ? 'COALESCE("DocCode", "ModuleCodeSerial") AS "ModuleCode"'
+                       : '"ModuleCode"'}
+            FROM "${parentDef.table}"
+            WHERE "SyncUUID" = ?${parentUserSql}
+            LIMIT 1
+        `).get(...parentParams);
+        if (!child || !parent?.SNCode) continue;
+
+        const sets = [];
+        const values = [];
+        if (childCols.has('GlobalSerialNo')) { sets.push('"GlobalSerialNo" = ?'); values.push(parent.GlobalSerialNo); }
+        if (childCols.has('SNCode')) { sets.push('"SNCode" = ?'); values.push(parent.SNCode); }
+        if (childCols.has('ModuleCode')) { sets.push('"ModuleCode" = ?'); values.push(parent.ModuleCode); }
+        if (childCols.has('SyncStatus')) { sets.push('"SyncStatus" = ?'); values.push('SYNCED'); }
+        values.push(child.id);
+        db.prepare(`UPDATE "${childDef.table}" SET ${sets.join(', ')} WHERE "${childDef.pk}" = ?`).run(...values);
+
+        if (mirror.table === 'KhataEntries') {
+            db.prepare(`
+                UPDATE "UniversalTxnRegistry"
+                SET "IsActive" = 0
+                WHERE "SourceModule" = 'Khata' AND "RecordID" = ?
+            `).run(child.id);
+        }
+    }
 }
 
 function collectDeltaRows(db, since, scopeUserId = 1, includePendingOnly = false, allowedTables = null, dirtyOnly = false) {
@@ -119,6 +313,106 @@ function collectDeltaRows(db, since, scopeUserId = 1, includePendingOnly = false
     return out;
 }
 
+function mirrorOfficialRegistryRows(db, incomingMap, targetUserId) {
+    const linkedMirrors = collectLinkedNumberMirrors(db, incomingMap, targetUserId);
+    const registry = db.prepare(`
+        SELECT "GlobalSerialNo", "SourceModule", "RecordID"
+        FROM "UniversalTxnRegistry"
+        WHERE "SourceModule" = ? AND "RecordID" = ?
+        LIMIT 1
+    `);
+    const registryBySn = db.prepare(`
+        SELECT "GlobalSerialNo", "SourceModule", "RecordID"
+        FROM "UniversalTxnRegistry"
+        WHERE "SNCode" = ?
+        LIMIT 1
+    `);
+    const update = db.prepare(`
+        UPDATE "UniversalTxnRegistry"
+        SET "MasterGlobalSerialNo" = ?, "SNCode" = ?, "ModuleSerialNo" = ?,
+            "ModuleCode" = ?, "EntityName" = ?, "Amount" = ?, "TransDate" = ?,
+            "UserID" = ?, "AgentCode" = COALESCE(?, "AgentCode"),
+            "SyncStatus" = 'SYNCED', "IsActive" = 1
+        WHERE "GlobalSerialNo" = ?
+    `);
+    const insert = db.prepare(`
+        INSERT INTO "UniversalTxnRegistry" (
+            "MasterGlobalSerialNo", "SNCode", "SourceModule", "RecordID",
+            "ModuleSerialNo", "ModuleCode", "EntityName", "Amount", "TransDate",
+            "CreatedAt", "UserID", "IsActive", "AgentCode", "SyncStatus"
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now', 'localtime')), ?, 1, ?, 'SYNCED')
+    `);
+
+    for (const def of SYNC_TABLES) {
+        const meta = MODULE_PREFIXES[def.table];
+        if (!meta) continue;
+        const cols = new Set(getTableColumns(db, def.table));
+        for (const incoming of incomingMap?.[def.table] || []) {
+            if (!incoming?.SyncUUID || linkedMirrors.has(`${def.table}:${incoming.SyncUUID}`)) continue;
+            const userSql = cols.has('UserID') ? ' AND "UserID" = ?' : '';
+            const params = cols.has('UserID')
+                ? [String(incoming.SyncUUID), Number(targetUserId)]
+                : [String(incoming.SyncUUID)];
+            const row = db.prepare(`
+                SELECT *
+                FROM "${def.table}"
+                WHERE "SyncUUID" = ?${userSql}
+                LIMIT 1
+            `).get(...params);
+            if (!row || !Number(row.GlobalSerialNo) || !row.SNCode || String(row.SNCode).startsWith('PENDING-')) continue;
+
+            const sourceModule = def.table === 'ServiceRecords'
+                ? (String(row.ModuleCode || meta.mod).trim() || meta.mod)
+                : meta.mod;
+            const moduleCode = def.table === 'ServiceRecords'
+                ? row.DocCode || row.ModuleCodeSerial
+                : row.ModuleCode;
+            if (!moduleCode) continue;
+
+            const isInactive = Number(row.IsDeleted || 0) === 1
+                || (row.IsActive !== undefined && Number(row.IsActive) === 0)
+                || String(row.Status || '').toLowerCase() === 'cancelled';
+            const recordId = Number(row[def.pk]);
+            if (isInactive) {
+                db.prepare(`
+                    UPDATE "UniversalTxnRegistry" SET "IsActive" = 0
+                    WHERE "SourceModule" = ? AND "RecordID" = ?
+                `).run(sourceModule, recordId);
+                continue;
+            }
+
+            const entityName = String(
+                row.CustomerName || row.ApplicantName || row.ConsumerName ||
+                row.PartyName || row.ServiceName || row.Description || row.PACCode || ''
+            ).slice(0, 150);
+            const amount = Number(row.Amount || row.TotalAmount || row.NetAmount || row.WalletDeduction || 0) || 0;
+            const transDate = String(
+                row.TransDate || row.EntryDate || row.PaymentDate || row.InvoiceDate ||
+                row.RecordDate || row.ApplyDate || row.UpdateDate || row.GenerationDate ||
+                row.CreatedAt || getNowLocalSql(db)
+            );
+            const moduleSerial = Number(String(moduleCode).match(/-(\d+)$/)?.[1]) || null;
+            const existing = registry.get(sourceModule, recordId);
+            const sameSn = registryBySn.get(String(row.SNCode));
+            if (sameSn && (sameSn.SourceModule !== sourceModule || Number(sameSn.RecordID) !== recordId)) continue;
+
+            if (existing) {
+                update.run(
+                    Number(row.GlobalSerialNo), String(row.SNCode), moduleSerial,
+                    String(moduleCode), entityName, amount, transDate,
+                    Number(targetUserId), row.AgentCode || null, existing.GlobalSerialNo
+                );
+            } else {
+                insert.run(
+                    Number(row.GlobalSerialNo), String(row.SNCode), sourceModule, recordId,
+                    moduleSerial, String(moduleCode), entityName, amount, transDate,
+                    row.CreatedAt || null, Number(targetUserId), row.AgentCode || null
+                );
+            }
+        }
+    }
+}
+
 function findNaturalMatch(db, table, row, colsSet, targetUserId) {
     const hasUid = colsSet.has('UserID');
     const uidSql = hasUid ? ' AND "UserID" = ?' : '';
@@ -151,9 +445,31 @@ function allocateOfficialSnOnMaster(db, table, localId, row) {
     const meta = MODULE_PREFIXES[table];
     if (!meta) return null;
 
-    const maxRes = db.prepare('SELECT COALESCE(MAX("ModuleSerialNo"), 0) + 1 AS nextMod FROM "UniversalTxnRegistry" WHERE "SourceModule" = ?').get(meta.mod);
+    const sourceModule = table === 'ServiceRecords'
+        ? (String(row.ModuleCode || meta.mod).trim() || meta.mod)
+        : meta.mod;
+    let prefix = meta.prefix;
+    if (table === 'ServiceRecords') {
+        let hasRegisteredPrefix = false;
+        const moduleTable = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'TxnModules'`).get();
+        if (moduleTable) {
+            const module = db.prepare(`
+                SELECT "Prefix", "DocPrefix" FROM "TxnModules" WHERE "ModuleCode" = ? LIMIT 1
+            `).get(sourceModule);
+            const registeredPrefix = String(module?.DocPrefix || module?.Prefix || '').trim();
+            if (registeredPrefix) {
+                prefix = registeredPrefix;
+                hasRegisteredPrefix = true;
+            }
+        }
+        if (sourceModule !== meta.mod && !hasRegisteredPrefix) {
+            prefix = sourceModule.replace(/[^A-Za-z0-9]/g, '').substring(0, 4).toUpperCase() || meta.prefix;
+        }
+    }
+
+    const maxRes = db.prepare('SELECT COALESCE(MAX("ModuleSerialNo"), 0) + 1 AS nextMod FROM "UniversalTxnRegistry" WHERE "SourceModule" = ?').get(sourceModule);
     const nextMod = maxRes?.nextMod || 1;
-    const moduleCode = `${meta.prefix}-${nextMod}`;
+    const moduleCode = `${prefix}-${nextMod}`;
 
     const entityName = (row.CustomerName || row.ApplicantName || row.ConsumerName || row.PartyName || row.ServiceName || row.Description || row.PACCode || '').toString().slice(0, 150);
     const amount = parseFloat(row.Amount || row.TotalAmount || row.NetAmount || row.WalletDeduction || 0) || 0;
@@ -166,7 +482,7 @@ function allocateOfficialSnOnMaster(db, table, localId, row) {
             "EntityName", "Amount", "TransDate", "CreatedAt", "UserID", "IsActive",
             "AgentCode", "SyncStatus"
         ) VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now', 'localtime')), ?, 1, ?, 'SYNCED')
-    `).run(meta.mod, localId, nextMod, moduleCode, entityName, amount, String(transDate), row.CreatedAt || null, row.UserID || 1, agentCode);
+    `).run(sourceModule, localId, nextMod, moduleCode, entityName, amount, String(transDate), row.CreatedAt || null, row.UserID || 1, agentCode);
 
     const gsn = Number(ins.lastInsertRowid);
     const snCode = `SN-${gsn}`;
@@ -177,7 +493,7 @@ function allocateOfficialSnOnMaster(db, table, localId, row) {
     const vals = [];
     if (tblCols.has('GlobalSerialNo')) { sets.push('"GlobalSerialNo" = ?'); vals.push(gsn); }
     if (tblCols.has('SNCode')) { sets.push('"SNCode" = ?'); vals.push(snCode); }
-    if (tblCols.has('ModuleCode')) { sets.push('"ModuleCode" = ?'); vals.push(moduleCode); }
+    if (tblCols.has('ModuleCode') && table !== 'ServiceRecords') { sets.push('"ModuleCode" = ?'); vals.push(moduleCode); }
     if (tblCols.has('DocCode')) { sets.push('"DocCode" = ?'); vals.push(moduleCode); }
     if (tblCols.has('ModuleCodeSerial')) { sets.push('"ModuleCodeSerial" = ?'); vals.push(moduleCode); }
     if (tblCols.has('SerialNo') && table === 'UCLUpdates') { sets.push('"SerialNo" = ?'); vals.push(snCode); }
@@ -195,6 +511,7 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1, stampUp
     const existing = getExistingTablesSet(db);
     const confirmedNumbers = [];
     const rejected = {};
+    const linkedMirrors = collectLinkedNumberMirrors(db, incomingMap, targetUserId);
     let appliedCount = 0;
 
     for (const def of SYNC_TABLES) {
@@ -233,13 +550,23 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1, stampUp
                     }
                 }
             }
-            if (def.table === 'Transactions' && row.__sourceSyncUUID && mapped.SourceModule) {
-                const pInfo = SOURCE_MODULE_PARENT_MAP[mapped.SourceModule];
-                if (pInfo && existing.has(pInfo.table)) {
-                    const pCols = new Set(getTableColumns(db, pInfo.table));
-                    const pMatch = pCols.has('UserID')
-                        ? db.prepare(`SELECT "${pInfo.pk}" AS id FROM "${pInfo.table}" WHERE "SyncUUID" = ? AND "UserID" = ? LIMIT 1`).get(row.__sourceSyncUUID, targetUserId)
-                        : db.prepare(`SELECT "${pInfo.pk}" AS id FROM "${pInfo.table}" WHERE "SyncUUID" = ? LIMIT 1`).get(row.__sourceSyncUUID);
+            if ((def.table === 'Transactions' || def.table === 'KhataEntries') && row.__sourceSyncUUID) {
+                const parentTable = row.__sourceTable
+                    || SOURCE_MODULE_PARENT_MAP[String(mapped.SourceModule || '').trim()]?.table
+                    || 'ServiceRecords';
+                const parentDef = SYNC_TABLES.find(parent => parent.table === parentTable);
+                if (parentDef && existing.has(parentTable)) {
+                    const pCols = new Set(getTableColumns(db, parentTable));
+                    const userSql = pCols.has('UserID') ? ' AND "UserID" = ?' : '';
+                    const pParams = pCols.has('UserID')
+                        ? [String(row.__sourceSyncUUID), Number(targetUserId)]
+                        : [String(row.__sourceSyncUUID)];
+                    const pMatch = db.prepare(`
+                        SELECT "${parentDef.pk}" AS id
+                        FROM "${parentTable}"
+                        WHERE "SyncUUID" = ?${userSql}
+                        LIMIT 1
+                    `).get(...pParams);
                     if (pMatch) mapped.SourceID = pMatch.id;
                 }
             }
@@ -287,7 +614,9 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1, stampUp
                 const newId = Number(res.lastInsertRowid);
                 appliedCount++;
 
-                if (isMaster && (mapped.SyncStatus === 'PENDING_SN' || String(mapped.SNCode || '').startsWith('PENDING-'))) {
+                if (isMaster
+                    && !linkedMirrors.has(`${def.table}:${syncUUID}`)
+                    && (mapped.SyncStatus === 'PENDING_SN' || String(mapped.SNCode || '').startsWith('PENDING-'))) {
                     const conf = allocateOfficialSnOnMaster(db, def.table, newId, { ...mapped, SyncUUID: syncUUID });
                     if (conf) confirmedNumbers.push(conf);
                 }
@@ -296,7 +625,7 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1, stampUp
                 const localUpd = String(existingRow.UpdatedAt || '');
                 const isPendingOnMaster = isMaster && (mapped.SyncStatus === 'PENDING_SN' || String(mapped.SNCode || '').startsWith('PENDING-'));
 
-                if (isPendingOnMaster && existingRow.SyncStatus === 'SYNCED') {
+                if (isPendingOnMaster && existingRow.SyncStatus === 'SYNCED' && !linkedMirrors.has(`${def.table}:${syncUUID}`)) {
                     // Master already allocated an official SN for this row (e.g. retried Agent push).
                     // Never overwrite Master's SYNCED row with PENDING_SN; echo confirmed SN back to Agent.
                     try {
@@ -325,7 +654,9 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1, stampUp
                         db.prepare(`UPDATE "${def.table}" SET ${setSql} WHERE "${def.pk}" = ?`).run(...vals);
                         appliedCount++;
                     }
-                    if (isPendingOnMaster && existingRow.SyncStatus !== 'SYNCED') {
+                    if (isPendingOnMaster
+                        && existingRow.SyncStatus !== 'SYNCED'
+                        && !linkedMirrors.has(`${def.table}:${syncUUID}`)) {
                         const conf = allocateOfficialSnOnMaster(db, def.table, existingRow.id, { ...mapped, SyncUUID: syncUUID });
                         if (conf) confirmedNumbers.push(conf);
                     }
@@ -347,6 +678,7 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1, stampUp
         }
     }
 
+    applyLinkedNumberMirrors(db, linkedMirrors, targetUserId);
     return { appliedCount, confirmedNumbers, rejected };
 }
 
@@ -394,7 +726,30 @@ function applyIncomingTombstones(db, tombstones, targetUserId = 1, isMaster = fa
     const valid = list.filter(t => t.TableName !== 'UniversalTxnRegistry' && existing.has(t.TableName) && defs.has(t.TableName));
     if (!valid.length) return 0;
 
+    const registrySources = new Map();
+    for (const t of valid) {
+        const def = defs.get(t.TableName);
+        const meta = MODULE_PREFIXES[t.TableName];
+        if (!def || !meta) continue;
+        const row = db.prepare(`
+            SELECT "${def.pk}" AS id${t.TableName === 'ServiceRecords' ? ', "ModuleCode"' : ''}
+            FROM "${t.TableName}" WHERE "SyncUUID" = ? LIMIT 1
+        `).get(String(t.SyncUUID).trim());
+        if (!row) continue;
+        const sourceModule = t.TableName === 'ServiceRecords'
+            ? String(row.ModuleCode || meta.mod).trim() || meta.mod
+            : meta.mod;
+        registrySources.set(`${t.TableName}:${String(t.SyncUUID).trim()}`, {
+            sourceModule,
+            recordId: Number(row.id)
+        });
+    }
+
     let deleted = 0;
+    const deactivateRegistry = db.prepare(`
+        UPDATE "UniversalTxnRegistry" SET "IsActive" = 0
+        WHERE "SourceModule" = ? AND "RecordID" = ?
+    `);
     // Suppress the AFTER DELETE trigger while replaying peer deletions, otherwise
     // the two PCs would keep echoing the same tombstone forever.
     let prevSuppress = 0;
@@ -411,7 +766,11 @@ function applyIncomingTombstones(db, tombstones, targetUserId = 1, isMaster = fa
                 if (!uuid) continue;
                 try {
                     const res = db.prepare(`DELETE FROM "${t.TableName}" WHERE "SyncUUID" = ?`).run(uuid);
-                    if (res.changes) deleted++;
+                    if (res.changes) {
+                        deleted++;
+                        const source = registrySources.get(`${t.TableName}:${uuid}`);
+                        if (source) deactivateRegistry.run(source.sourceModule, source.recordId);
+                    }
                 } catch (_) {
                     // Most likely a foreign-key child still exists; retry after siblings.
                     retry.push(t);
@@ -753,15 +1112,18 @@ function applyConfirmedNumbersOnAgent(db, confirmedNumbers) {
     for (const item of confirmedNumbers) {
         const def = SYNC_TABLES.find(d => d.table === item.table);
         if (!def || !item.syncUUID) continue;
-        const row = db.prepare(`SELECT "${def.pk}" AS id FROM "${def.table}" WHERE "SyncUUID" = ? LIMIT 1`).get(item.syncUUID);
+        const cols = new Set(getTableColumns(db, def.table));
+        const sourceModuleSelect = def.table === 'ServiceRecords' && cols.has('ModuleCode')
+            ? ', "ModuleCode" AS "sourceModule"'
+            : '';
+        const row = db.prepare(`SELECT "${def.pk}" AS id${sourceModuleSelect} FROM "${def.table}" WHERE "SyncUUID" = ? LIMIT 1`).get(item.syncUUID);
         if (!row) continue;
 
-        const cols = new Set(getTableColumns(db, def.table));
         const sets = [];
         const vals = [];
         if (cols.has('GlobalSerialNo')) { sets.push('"GlobalSerialNo" = ?'); vals.push(item.globalSerialNo); }
         if (cols.has('SNCode')) { sets.push('"SNCode" = ?'); vals.push(item.snCode); }
-        if (cols.has('ModuleCode')) { sets.push('"ModuleCode" = ?'); vals.push(item.moduleCode); }
+        if (cols.has('ModuleCode') && def.table !== 'ServiceRecords') { sets.push('"ModuleCode" = ?'); vals.push(item.moduleCode); }
         if (cols.has('DocCode')) { sets.push('"DocCode" = ?'); vals.push(item.moduleCode); }
         if (cols.has('ModuleCodeSerial')) { sets.push('"ModuleCodeSerial" = ?'); vals.push(item.moduleCode); }
         if (cols.has('SerialNo') && def.table === 'UCLUpdates') { sets.push('"SerialNo" = ?'); vals.push(item.snCode); }
@@ -774,13 +1136,21 @@ function applyConfirmedNumbersOnAgent(db, confirmedNumbers) {
 
         const meta = MODULE_PREFIXES[def.table];
         if (meta) {
-            try {
-                db.prepare(`
-                    UPDATE "UniversalTxnRegistry"
-                    SET "SNCode" = ?, "ModuleCode" = ?, "SyncStatus" = 'SYNCED'
-                    WHERE "SourceModule" = ? AND "RecordID" = ?
-                `).run(item.snCode, item.moduleCode, meta.mod, row.id);
-            } catch (_) { }
+            const sourceModule = def.table === 'ServiceRecords'
+                ? (String(row.sourceModule || meta.mod).trim() || meta.mod)
+                : meta.mod;
+            const registryCols = new Set(getTableColumns(db, 'UniversalTxnRegistry'));
+            const officialSerialSet = registryCols.has('MasterGlobalSerialNo')
+                ? ', "MasterGlobalSerialNo" = ?'
+                : '';
+            const registryParams = [item.snCode, item.moduleCode];
+            if (officialSerialSet) registryParams.push(item.globalSerialNo);
+            registryParams.push(sourceModule, row.id);
+            db.prepare(`
+                UPDATE "UniversalTxnRegistry"
+                SET "SNCode" = ?, "ModuleCode" = ?, "SyncStatus" = 'SYNCED'${officialSerialSet}
+                WHERE "SourceModule" = ? AND "RecordID" = ?
+            `).run(...registryParams);
         }
     }
     return updated;
@@ -921,6 +1291,7 @@ async function runAgentSyncCycle(options = {}) {
                 try {
                     const confirmedCount = applyConfirmedNumbersOnAgent(db, payload.confirmedNumbers || []);
                     const { appliedCount } = upsertIncomingRows(db, payload.serverRows || {}, false, agentUserId);
+                    mirrorOfficialRegistryRows(db, payload.serverRows || {}, agentUserId);
                     const deletedCount = applyIncomingTombstones(db, payload.tombstones || [], agentUserId, false);
                     const repairedLinks = repairAgentCrossUserAccountLinks(db, agentUserId);
                     recalculateBalancesAfterSync(db, payload.serverRows || {}, deletedCount, repairedLinks > 0);
@@ -1124,7 +1495,9 @@ async function syncAndRefreshSn(table, pkCol, pkVal, targetObj, options = {}) {
         const row = db.prepare(`SELECT ${selectCols.join(', ')} FROM "${table}" WHERE "${pkCol}" = ? LIMIT 1`).get(pkVal);
         if (!row) return syncRes;
 
-        const modCode = row.ModuleCode || row.DocCode || row.ModuleCodeSerial || null;
+        const modCode = table === 'ServiceRecords'
+            ? row.DocCode || row.ModuleCodeSerial || null
+            : row.ModuleCode || row.DocCode || row.ModuleCodeSerial || null;
         if ('GlobalSerialNo' in targetObj || row.GlobalSerialNo != null) targetObj.GlobalSerialNo = row.GlobalSerialNo;
         if ('SNCode' in targetObj || row.SNCode != null) targetObj.SNCode = row.SNCode;
         if ('ModuleCode' in targetObj || modCode != null) targetObj.ModuleCode = modCode;
@@ -1133,7 +1506,8 @@ async function syncAndRefreshSn(table, pkCol, pkVal, targetObj, options = {}) {
 
         if ('globalSerialNo' in targetObj) targetObj.globalSerialNo = row.GlobalSerialNo ?? targetObj.globalSerialNo;
         if ('snCode' in targetObj) targetObj.snCode = row.SNCode ?? targetObj.snCode;
-        if ('moduleCode' in targetObj) targetObj.moduleCode = modCode ?? targetObj.moduleCode;
+        if ('moduleCode' in targetObj && table !== 'ServiceRecords') targetObj.moduleCode = modCode ?? targetObj.moduleCode;
+        if ('moduleSerialCode' in targetObj) targetObj.moduleSerialCode = modCode ?? targetObj.moduleSerialCode;
         if ('serialNo' in targetObj) targetObj.serialNo = (row.SNCode || row.SerialNo) ?? targetObj.serialNo;
     } catch (_) { }
     return syncRes;

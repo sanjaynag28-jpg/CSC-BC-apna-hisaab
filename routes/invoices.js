@@ -1,12 +1,48 @@
 const express = require('express');
 const router = express.Router();
-const { query, withTransaction } = require('../database/db');
+const { query, withTransaction, getDb } = require('../database/db');
 const { processKhataAfterChange } = require('../database/khataEngine');
 const { logAudit } = require('../utils/auditLogger');
 const { todayLocal, assertOwnedAccount } = require('../utils/helpers');
 const { resolveOrCreateCustomer } = require('../database/customerAutoRegister');
 const { registerGlobalTransaction, deactivateGlobalTransaction } = require('../database/globalTxnRegistry');
 const { syncAndRefreshSn } = require('../utils/lanSync');
+const { getSyncConfigSync } = require('../database/syncSchema');
+
+function getSharedAgentCode(userId) {
+    const cfg = getSyncConfigSync(getDb());
+    if (!cfg.syncEnabled || cfg.syncRole !== 'AGENT' || Number(cfg.syncUserId || 1) !== Number(userId)) return null;
+    const code = String(cfg.agentCode || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    if (!code) throw new Error('Shared Agent ka AgentCode set nahi hai; invoice number safe tareeke se allot nahi ho sakta');
+    return code;
+}
+
+function qualifyAgentInvoiceNumber(value, year, agentCode) {
+    const input = String(value || '').trim();
+    if (!input) return '';
+    const yearText = String(year);
+    const currentAgentPattern = new RegExp(`^INV-${yearText}-${agentCode}-(\\d+)$`, 'i');
+    const currentAgentMatch = input.match(currentAgentPattern);
+    if (currentAgentMatch) {
+        return `INV-${yearText}-${agentCode}-${currentAgentMatch[1].padStart(4, '0')}`;
+    }
+
+    const oldStandardPattern = new RegExp(`^INV-${yearText}-(\\d+)$`, 'i');
+    const oldStandard = input.match(oldStandardPattern);
+    if (oldStandard) return `INV-${yearText}-${agentCode}-${oldStandard[1].padStart(4, '0')}`;
+
+    const error = new Error(`Shared Agent invoice number ka format INV-${yearText}-${agentCode}-0001 hona chahiye`);
+    error.code = 'INVALID_SHARED_INVOICE_NUMBER';
+    error.status = 400;
+    throw error;
+}
+
+function getInvoiceSuffix(number, prefix) {
+    const value = String(number || '');
+    if (!value.toUpperCase().startsWith(prefix.toUpperCase())) return 0;
+    const suffix = value.slice(prefix.length);
+    return /^\d+$/.test(suffix) ? parseInt(suffix, 10) : 0;
+}
 
 // GET all invoices (Billing list)
 router.get('/', async (req, res) => {
@@ -88,13 +124,15 @@ router.get('/next-number', async (req, res) => {
         const qYear = req.query.year ? parseInt(req.query.year, 10) : null;
         const year = qYear || ((qDate && /^\d{4}/.test(String(qDate))) ? parseInt(String(qDate).slice(0, 4), 10) : new Date().getFullYear());
         const prefix = `INV-${year}-`;
+        const agentCode = getSharedAgentCode(userId);
+        const numberPrefix = agentCode ? `${prefix}${agentCode}-` : prefix;
 
         // 1. Check active Invoices for this year
         const invRows = await query(`
             SELECT InvoiceNumber 
             FROM Invoices 
             WHERE InvoiceNumber LIKE @prefix AND UserID = @userId
-        `, { prefix: `${prefix}%`, userId });
+        `, { prefix: `${numberPrefix}%`, userId });
 
         // 2. Check deleted Invoices in AuditLogs (protects custom high numbers like INV-2026-0020 from reuse)
         const delRows = await query(`
@@ -103,7 +141,7 @@ router.get('/next-number', async (req, res) => {
             WHERE TableName = 'Invoices' AND Action = 'DELETE' 
               AND JSON_VALUE(OldData, '$.InvoiceNumber') LIKE @prefix 
               AND UserID = @userId
-        `, { prefix: `${prefix}%`, userId });
+        `, { prefix: `${numberPrefix}%`, userId });
 
         // 3. Check UniversalTxnRegistry for past sequence in this year
         const regRow = await query(`
@@ -113,23 +151,21 @@ router.get('/next-number', async (req, res) => {
               AND (YEAR(TransDate) = @year OR YEAR(CreatedAt) = @year)
         `, { userId, year });
 
-        let maxSeq = regRow.recordset[0]?.countInYear || 0;
+        let maxSeq = agentCode ? 0 : (regRow.recordset[0]?.countInYear || 0);
         for (const r of invRows.recordset) {
-            const parts = (r.InvoiceNumber || '').split('-');
-            if (parts.length >= 3) {
-                const parsed = parseInt(parts[2], 10);
-                if (!isNaN(parsed) && parsed > maxSeq) maxSeq = parsed;
-            }
+            const parsed = agentCode
+                ? getInvoiceSuffix(r.InvoiceNumber, numberPrefix)
+                : parseInt((r.InvoiceNumber || '').split('-')[2], 10) || 0;
+            if (parsed > maxSeq) maxSeq = parsed;
         }
         for (const r of delRows.recordset) {
-            const parts = (r.DelInvNum || '').split('-');
-            if (parts.length >= 3) {
-                const parsed = parseInt(parts[2], 10);
-                if (!isNaN(parsed) && parsed > maxSeq) maxSeq = parsed;
-            }
+            const parsed = agentCode
+                ? getInvoiceSuffix(r.DelInvNum, numberPrefix)
+                : parseInt((r.DelInvNum || '').split('-')[2], 10) || 0;
+            if (parsed > maxSeq) maxSeq = parsed;
         }
 
-        const nextInvoiceNumber = `${prefix}${String(maxSeq + 1).padStart(4, '0')}`;
+        const nextInvoiceNumber = `${numberPrefix}${String(maxSeq + 1).padStart(4, '0')}`;
         res.json({ success: true, nextInvoiceNumber });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -258,23 +294,52 @@ router.post('/', async (req, res) => {
             const effDate = InvoiceDate || todayLocal();
             const year = (effDate && /^\d{4}/.test(String(effDate))) ? parseInt(String(effDate).slice(0, 4), 10) : new Date().getFullYear();
             const prefix = `INV-${year}-`;
+            const agentCode = getSharedAgentCode(userId);
 
-            // If empty or already exists in active Invoices, resolve the next safe unique number
-            let checkExisting = invNumber ? await tQuery(`SELECT TOP 1 InvoiceID FROM Invoices WHERE InvoiceNumber = @chkNum AND UserID = @userId`, { chkNum: invNumber, userId }) : { recordset: [] };
+            if (agentCode) {
+                const agentPrefix = `${prefix}${agentCode}-`;
+                invNumber = qualifyAgentInvoiceNumber(invNumber, year, agentCode);
 
-            // Check if this number was previously used and deleted (AuditLogs permanent trail - prevents reusing deleted numbers like INV-2026-0020)
-            let checkDeleted = invNumber ? await tQuery(`
-                SELECT TOP 1 LogID FROM AuditLogs 
-                WHERE TableName = 'Invoices' AND Action = 'DELETE' 
-                  AND JSON_VALUE(OldData, '$.InvoiceNumber') = @chkNum 
-                  AND UserID = @userId
-            `, { chkNum: invNumber, userId }) : { recordset: [] };
+                const usedRows = await tQuery(`
+                    SELECT InvoiceNumber FROM Invoices
+                    WHERE InvoiceNumber LIKE @prefix AND UserID = @userId
+                `, { prefix: `${agentPrefix}%`, userId });
+                const deletedRows = await tQuery(`
+                    SELECT JSON_VALUE(OldData, '$.InvoiceNumber') AS InvoiceNumber
+                    FROM AuditLogs
+                    WHERE TableName = 'Invoices' AND Action = 'DELETE'
+                      AND JSON_VALUE(OldData, '$.InvoiceNumber') LIKE @prefix
+                      AND UserID = @userId
+                `, { prefix: `${agentPrefix}%`, userId });
 
-            // Client ne jo number bheja hai wo pehle use ho chuka hai ya registry sequence se chhota hai?
-            if (invNumber) {
-                if (checkDeleted.recordset.length > 0) {
-                    invNumber = ''; // Pehle delete kiya gaya number reuse mat hone do
-                } else {
+                const allUsed = [
+                    ...usedRows.recordset.map(row => row.InvoiceNumber),
+                    ...deletedRows.recordset.map(row => row.InvoiceNumber)
+                ];
+                let maxAgentSeq = 0;
+                for (const number of allUsed) {
+                    maxAgentSeq = Math.max(maxAgentSeq, getInvoiceSuffix(number, agentPrefix));
+                }
+                const requestedSeq = getInvoiceSuffix(invNumber, agentPrefix);
+                const requestedAlreadyUsed = allUsed.some(number => String(number || '').toUpperCase() === invNumber.toUpperCase());
+                if (!requestedSeq || requestedSeq <= maxAgentSeq || requestedAlreadyUsed) {
+                    invNumber = `${agentPrefix}${String(maxAgentSeq + 1).padStart(4, '0')}`;
+                }
+            } else {
+                // If empty or already exists in active Invoices, resolve the next safe unique number
+                const checkExisting = invNumber ? await tQuery(`SELECT TOP 1 InvoiceID FROM Invoices WHERE InvoiceNumber = @chkNum AND UserID = @userId`, { chkNum: invNumber, userId }) : { recordset: [] };
+
+                // Check if this number was previously used and deleted (AuditLogs permanent trail).
+                const checkDeleted = invNumber ? await tQuery(`
+                    SELECT TOP 1 LogID FROM AuditLogs
+                    WHERE TableName = 'Invoices' AND Action = 'DELETE'
+                      AND JSON_VALUE(OldData, '$.InvoiceNumber') = @chkNum
+                      AND UserID = @userId
+                `, { chkNum: invNumber, userId }) : { recordset: [] };
+
+                if (invNumber && (checkDeleted.recordset.length > 0 || checkExisting.recordset.length > 0)) {
+                    invNumber = '';
+                } else if (invNumber) {
                     const regCheck = await tQuery(`
                         SELECT ISNULL(COUNT(*), 0) AS countInYear
                         FROM UniversalTxnRegistry WITH (UPDLOCK, HOLDLOCK)
@@ -282,60 +347,43 @@ router.post('/', async (req, res) => {
                           AND (YEAR(TransDate) = @year OR YEAR(CreatedAt) = @year)
                     `, { userId, year });
                     const maxRegSeq = regCheck.recordset[0]?.countInYear || 0;
-                    const parts = invNumber.split('-');
-                    if (parts.length >= 3 && invNumber.startsWith(prefix)) {
-                        const seqPart = parseInt(parts[2], 10);
-                        if (!isNaN(seqPart) && seqPart <= maxRegSeq) {
-                            invNumber = ''; // Purana sequence number recycle mat hone do
-                        }
+                    const requestedSeq = getInvoiceSuffix(invNumber, prefix);
+                    if (requestedSeq && requestedSeq <= maxRegSeq) invNumber = '';
+                }
+
+                if (!invNumber) {
+                    // Find highest sequence from Invoices, AuditLogs, AND UniversalTxnRegistry
+                    const allInvRes = await tQuery(`
+                        SELECT InvoiceNumber FROM Invoices WITH (UPDLOCK, HOLDLOCK)
+                        WHERE InvoiceNumber LIKE @pfx AND UserID = @userId
+                    `, { pfx: `${prefix}%`, userId });
+                    let maxSeq = 0;
+                    for (const r of allInvRes.recordset) {
+                        maxSeq = Math.max(maxSeq, getInvoiceSuffix(r.InvoiceNumber, prefix));
                     }
-                }
-            }
 
-            if (!invNumber || checkExisting.recordset.length > 0) {
-                // Find highest sequence from Invoices, AuditLogs, AND UniversalTxnRegistry
-                const allInvRes = await tQuery(`
-                    SELECT InvoiceNumber FROM Invoices WITH (UPDLOCK, HOLDLOCK) 
-                    WHERE InvoiceNumber LIKE @pfx AND UserID = @userId
-                `, { pfx: `${prefix}%`, userId });
-                let maxSeq = 0;
-                for (const r of allInvRes.recordset) {
-                    const parts = (r.InvoiceNumber || '').split('-');
-                    if (parts.length >= 3) {
-                        const num = parseInt(parts[2], 10);
-                        if (!isNaN(num) && num > maxSeq) maxSeq = num;
+                    const delRes = await tQuery(`
+                        SELECT JSON_VALUE(OldData, '$.InvoiceNumber') AS DelInvNum
+                        FROM AuditLogs WITH (UPDLOCK, HOLDLOCK)
+                        WHERE TableName = 'Invoices' AND Action = 'DELETE'
+                          AND JSON_VALUE(OldData, '$.InvoiceNumber') LIKE @pfx
+                          AND UserID = @userId
+                    `, { pfx: `${prefix}%`, userId });
+                    for (const r of delRes.recordset) {
+                        maxSeq = Math.max(maxSeq, getInvoiceSuffix(r.DelInvNum, prefix));
                     }
-                }
 
-                // Check deleted Invoices in AuditLogs
-                const delRes = await tQuery(`
-                    SELECT JSON_VALUE(OldData, '$.InvoiceNumber') AS DelInvNum 
-                    FROM AuditLogs WITH (UPDLOCK, HOLDLOCK)
-                    WHERE TableName = 'Invoices' AND Action = 'DELETE' 
-                      AND JSON_VALUE(OldData, '$.InvoiceNumber') LIKE @pfx 
-                      AND UserID = @userId
-                `, { pfx: `${prefix}%`, userId });
-                for (const r of delRes.recordset) {
-                    const parts = (r.DelInvNum || '').split('-');
-                    if (parts.length >= 3) {
-                        const num = parseInt(parts[2], 10);
-                        if (!isNaN(num) && num > maxSeq) maxSeq = num;
-                    }
-                }
+                    const regSeqRes = await tQuery(`
+                        SELECT ISNULL(COUNT(*), 0) AS countInYear
+                        FROM UniversalTxnRegistry WITH (UPDLOCK, HOLDLOCK)
+                        WHERE SourceModule = 'Invoices' AND UserID = @userId
+                          AND (YEAR(TransDate) = @year OR YEAR(CreatedAt) = @year)
+                    `, { userId, year });
+                    const regSeq = regSeqRes.recordset[0]?.countInYear || 0;
+                    if (regSeq > maxSeq) maxSeq = regSeq;
 
-                // Check UniversalTxnRegistry for past sequence in this year
-                const regSeqRes = await tQuery(`
-                    SELECT ISNULL(COUNT(*), 0) AS countInYear
-                    FROM UniversalTxnRegistry WITH (UPDLOCK, HOLDLOCK)
-                    WHERE SourceModule = 'Invoices' AND UserID = @userId
-                      AND (YEAR(TransDate) = @year OR YEAR(CreatedAt) = @year)
-                `, { userId, year });
-                const regSeq = regSeqRes.recordset[0]?.countInYear || 0;
-                if (regSeq > maxSeq) {
-                    maxSeq = regSeq;
+                    invNumber = `${prefix}${String(maxSeq + 1).padStart(4, '0')}`;
                 }
-
-                invNumber = `${prefix}${String(maxSeq + 1).padStart(4, '0')}`;
             }
 
             const invInsert = await tQuery(`
@@ -558,7 +606,7 @@ router.post('/', async (req, res) => {
         });
     } catch (err) {
         console.error('Error creating invoice:', err);
-        res.status(500).json({ success: false, error: err.message });
+        res.status(err.status || 500).json({ success: false, error: err.message });
     }
 });
 

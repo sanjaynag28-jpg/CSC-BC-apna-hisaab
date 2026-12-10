@@ -29,6 +29,65 @@ const MODULE_TABLES = {
     PAC: { table: 'PACEntries', pk: 'PACID' }
 };
 
+const KHATA_LINK_COLUMNS = {
+    CSC: 'CSCAppID',
+    BC: 'BCID',
+    Invoices: 'InvoiceID',
+    BillPay: 'PaymentID',
+    BillPayments: 'PaymentID'
+};
+
+async function propagateLinkedNumbers(tQ, { sourceModule, recordId, userId, globalSerialNo, snCode, moduleCode }) {
+    const txns = await tQ(`
+        SELECT TransactionID, SNCode
+        FROM Transactions
+        WHERE SourceModule = @sourceModule AND SourceID = @recordId
+          AND UserID = @userId AND IsDeleted = 0
+    `, { sourceModule, recordId, userId });
+
+    for (const row of txns.recordset || []) {
+        const registry = await tQ(`
+            SELECT SNCode FROM UniversalTxnRegistry
+            WHERE SourceModule = 'Cashbook' AND RecordID = @recordId AND IsActive = 1
+        `, { recordId: row.TransactionID });
+        if (row.SNCode && row.SNCode !== snCode) continue;
+        if (registry.recordset?.[0]?.SNCode && registry.recordset[0].SNCode !== snCode) continue;
+        await tQ(`
+            UPDATE Transactions
+            SET GlobalSerialNo = @globalSerialNo, SNCode = @snCode, ModuleCode = @moduleCode
+            WHERE TransactionID = @recordId
+        `, {
+            globalSerialNo, snCode, moduleCode, recordId: row.TransactionID
+        });
+    }
+
+    const khataLinkColumn = KHATA_LINK_COLUMNS[sourceModule];
+    const khataLinkPredicate = khataLinkColumn
+        ? `"${khataLinkColumn}" = @recordId OR ("SourceModule" = @sourceModule AND "SourceID" = @recordId)`
+        : `"SourceModule" = @sourceModule AND "SourceID" = @recordId`;
+
+    const khataRows = await tQ(`
+        SELECT KhataID, SNCode
+        FROM KhataEntries
+        WHERE (${khataLinkPredicate}) AND UserID = @userId
+    `, { recordId, sourceModule, userId });
+    for (const row of khataRows.recordset || []) {
+        const registry = await tQ(`
+            SELECT SNCode FROM UniversalTxnRegistry
+            WHERE SourceModule = 'Khata' AND RecordID = @recordId AND IsActive = 1
+        `, { recordId: row.KhataID });
+        if (row.SNCode && row.SNCode !== snCode) continue;
+        if (registry.recordset?.[0]?.SNCode && registry.recordset[0].SNCode !== snCode) continue;
+        await tQ(`
+            UPDATE KhataEntries
+            SET GlobalSerialNo = @globalSerialNo, SNCode = @snCode, ModuleCode = @moduleCode
+            WHERE KhataID = @recordId
+        `, {
+            globalSerialNo, snCode, moduleCode, recordId: row.KhataID
+        });
+    }
+}
+
 /**
  * Register a newly created transaction into UniversalTxnRegistry and update source table.
  * @param {Object} txn
@@ -159,6 +218,11 @@ async function registerGlobalTransaction({ sourceModule, recordId, entityName, a
             }
         }
 
+        await propagateLinkedNumbers(tQ, {
+            sourceModule, recordId, userId: cleanUser,
+            globalSerialNo: GlobalSerialNo, snCode: SNCode, moduleCode: ModuleCode
+        });
+
         return {
             globalSerialNo: GlobalSerialNo,
             snCode: SNCode,
@@ -184,19 +248,22 @@ async function lookupBySN(queryText, userId = null) {
     const q = queryText.trim().toUpperCase();
 
     let sqlWhere = '';
+    let sqlOrder = '';
     let params = {};
 
     // Pure number (e.g. "45")
     if (/^\d+$/.test(q)) {
         const num = parseInt(q, 10);
-        sqlWhere = 'GlobalSerialNo = @num OR SNCode = @snCode';
+        sqlWhere = 'MasterGlobalSerialNo = @num OR (MasterGlobalSerialNo IS NULL AND GlobalSerialNo = @num) OR SNCode = @snCode';
+        sqlOrder = 'ORDER BY CASE WHEN MasterGlobalSerialNo = @num THEN 0 WHEN SNCode = @snCode THEN 1 ELSE 2 END, GlobalSerialNo DESC';
         params = { num, snCode: `SN-${num}` };
     }
     // "SN-45", "SN 45", or "SN45"
     else if (/^SN[-\s]?(\d+)$/i.test(q)) {
         const m = q.match(/^SN[-\s]?(\d+)$/i);
         const num = parseInt(m[1], 10);
-        sqlWhere = 'SNCode = @snCode OR GlobalSerialNo = @num';
+        sqlWhere = 'SNCode = @snCode OR MasterGlobalSerialNo = @num OR (MasterGlobalSerialNo IS NULL AND GlobalSerialNo = @num)';
+        sqlOrder = 'ORDER BY CASE WHEN SNCode = @snCode THEN 0 WHEN MasterGlobalSerialNo = @num THEN 1 ELSE 2 END, GlobalSerialNo DESC';
         params = { snCode: `SN-${num}`, num };
     }
     // Module code (e.g. "CSC-10", "CSC 10", "CSC10", "BC-5", "CB-1", "KH-20", "INV-1", "INSUR-7")
@@ -211,11 +278,13 @@ async function lookupBySN(queryText, userId = null) {
 
     const res = await query(`
         SELECT TOP 1 
-            GlobalSerialNo, SNCode, ModuleCode, SourceModule, RecordID,
+            COALESCE(MasterGlobalSerialNo, GlobalSerialNo) AS GlobalSerialNo,
+            SNCode, ModuleCode, SourceModule, RecordID,
             EntityName, Amount, TransDate, CreatedAt, UserID, IsActive
         FROM UniversalTxnRegistry
         WHERE (${sqlWhere}) AND IsActive = 1
         ${userId ? 'AND UserID = @userId' : ''}
+        ${sqlOrder}
     `, userId ? { ...params, userId } : params);
 
     if (!res.recordset || res.recordset.length === 0) return null;

@@ -655,6 +655,7 @@ IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'UniversalTxnRegistry')
 BEGIN
     CREATE TABLE [dbo].[UniversalTxnRegistry] (
         [GlobalSerialNo] INT IDENTITY(1,1) NOT NULL,
+        [MasterGlobalSerialNo] INT NULL,
         [SNCode] VARCHAR(23) NULL,
         [SourceModule] VARCHAR(30) NOT NULL,
         [RecordID] INT NOT NULL,
@@ -668,6 +669,11 @@ BEGIN
         [IsActive] BIT NOT NULL DEFAULT ((1)),
         CONSTRAINT [PK_UniversalTxnRegistry] PRIMARY KEY CLUSTERED ([GlobalSerialNo])
     );
+END
+GO
+IF COL_LENGTH('dbo.UniversalTxnRegistry', 'MasterGlobalSerialNo') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[UniversalTxnRegistry] ADD [MasterGlobalSerialNo] INT NULL;
 END
 GO
 

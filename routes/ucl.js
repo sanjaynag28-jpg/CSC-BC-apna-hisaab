@@ -664,23 +664,18 @@ router.post('/', async (req, res) => {
             const uclId = insertRes.recordset[0].UCLID;
 
             // 2. Register Global Transaction (Generates SNCode e.g. UCL-1)
-            let effGlobSN = null;
-            let effSNCode = `UCL-${uclId}`;
-            try {
-                const regRes = await registerGlobalTransaction({
-                    sourceModule: 'UCL',
-                    recordId: uclId,
-                    entityName: customerName,
-                    amount: totalAmount,
-                    transDate: safeDate,
-                    userId
-                }, tQuery);
-                if (regRes) {
-                    effGlobSN = parseInt(regRes.globalSerialNo || regRes.GlobalSerialNo, 10) || null;
-                    effSNCode = regRes.snCode || regRes.SNCode || effSNCode;
-                }
-            } catch (regErr) {
-                console.warn('[UCL Global Registry Warning]:', regErr.message);
+            const regRes = await registerGlobalTransaction({
+                sourceModule: 'UCL',
+                recordId: uclId,
+                entityName: customerName,
+                amount: totalAmount,
+                transDate: safeDate,
+                userId
+            }, tQuery);
+            const effGlobSN = parseInt(regRes?.globalSerialNo || regRes?.GlobalSerialNo, 10) || null;
+            const effSNCode = regRes?.snCode || regRes?.SNCode || null;
+            if (!effGlobSN || !effSNCode) {
+                throw new Error('UCL ke liye universal serial number register nahi hua');
             }
 
             // Update UCL SerialNo
