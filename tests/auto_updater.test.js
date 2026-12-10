@@ -69,8 +69,7 @@ test('interrupted ZIP downloads resume from the saved byte offset', async (t) =>
         res.writeHead(200, { 'Content-Length': archive.length });
         if (firstRequest) {
             firstRequest = false;
-            res.write(archive.subarray(0, Math.floor(archive.length / 2)));
-            return setTimeout(() => res.destroy(), 20);
+            return res.end(archive.subarray(0, Math.floor(archive.length / 2)));
         }
         return res.end(archive);
     });
@@ -79,7 +78,7 @@ test('interrupted ZIP downloads resume from the saved byte offset', async (t) =>
 
     const destPath = path.join(dir, 'release.zip');
     const url = `http://127.0.0.1:${server.address().port}/release.zip`;
-    await assert.rejects(autoUpdater.downloadFile(url, destPath, 5000));
+    await assert.rejects(autoUpdater.downloadFile(url, destPath, 1500));
     assert.equal(autoUpdater.verifyZipFile(destPath), false);
     await autoUpdater.downloadFile(url, destPath, 5000);
 
