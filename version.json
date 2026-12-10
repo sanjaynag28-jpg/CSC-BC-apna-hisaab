@@ -1,12 +1,12 @@
 {
-  "version": "1.0.161",
+  "version": "1.0.162",
   "critical": false,
   "releasedAt": "2026-12-10",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Money Transfer (DMT/IMPS) aur QR Pay (Send/Receive) me bhi Aadhaar field — 12-digit format, auto-fill aur customer linking; Cash Deposit parity included from 1.0.160.",
+  "notes": "Zero browser cache for static assets, service worker, and error logger; includes 1.0.160-1.0.161 Aadhaar field updates.",
   "checksums": {
-    "server.js": "0034b29f59969a94221fc9e3d1d80fe0f1a0e99b2cea56b6346028ac3e409f06",
+    "server.js": "3cdb993e026b8ebc4fa58a84aea397b133276b6132c5224299c2ab3597a357c3",
     "package.json": "c21c92768276a2a0bbd45f09260987f16f7392bb092ea2e81928c29de604da18",
     "package-lock.json": "7fc5c5903ce1f467348f5e871d087144e56f3185002ec657d20f394cfc00aaaf",
     "database/sqlite_schema.sql": "38810180cc17a4343e80c1b615c7f74c17d639c9bb3ad4da4f79d07b34ba5d3a",
