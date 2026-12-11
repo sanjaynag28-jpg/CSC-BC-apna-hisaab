@@ -1600,6 +1600,26 @@
     if (e.key === "Escape") closeAddCustomerPopup();
   }
 
+  // Add Customer ke success/error ke liye chhota toast (auto-hide)
+  function showAddCustomerToast(kind, title, message) {
+    document.getElementById("csp-addcust-toast")?.remove();
+    const wrap = document.createElement("div");
+    wrap.id = "csp-addcust-toast";
+    wrap.className = `csp-addcust-toast ${kind || "info"}`;
+    const t = document.createElement("div");
+    t.className = "csp-addcust-toast-title";
+    t.textContent = title || "";
+    const m = document.createElement("div");
+    m.className = "csp-addcust-toast-msg";
+    m.textContent = message || "";
+    wrap.append(t, m);
+    document.body.appendChild(wrap);
+    setTimeout(() => {
+      wrap.classList.add("csp-addcust-toast-out");
+      setTimeout(() => wrap.remove(), 240);
+    }, 3400);
+  }
+
   function findAddCustomerNameValue() {
     try {
       const fields = visibleTextInputs().filter(el => !inPanel(el) && !isAmountField(el) && !isPasswordField(el));
@@ -1806,6 +1826,9 @@
       el.className = `csp-addcust-check ${kind}`;
       el.innerHTML = html;
       el.style.display = html ? "block" : "none";
+      el.querySelectorAll("[data-csp-addcust-close]").forEach((btn) => {
+        btn.addEventListener("click", () => closeAddCustomerPopup());
+      });
     };
 
     const refreshSaveState = () => {
@@ -1873,8 +1896,8 @@
       if (data.isExactDuplicate) {
         const dup = data.duplicateMember || {};
         setCheck(phoneFeedbackEl, "error", `
-          <div><b>🚫 Duplicate Entry Roki Gayi:</b></div>
-          <div><b>"${esc(dup.CustomerName || name)}"</b> is mobile number (${esc(data.cleanPhone || phone)}) par pehle se registered hain! Duplicate customer add nahi ho sakta.</div>
+          <div><b>🚫 Duplicate Entry Roki Gayi:</b> <b>"${esc(dup.CustomerName || name)}"</b> is mobile number (${esc(data.cleanPhone || phone)}) par pehle se registered hain! Duplicate customer add nahi ho sakta.</div>
+          <div class="csp-addcust-check-actions"><button type="button" class="csp-addcust-btn cancel" data-csp-addcust-close>✕ Close</button></div>
         `);
         closeFamilySection();
         phoneBlocked = true;
@@ -1938,9 +1961,20 @@
       const data = res.data;
       if (data.exists) {
         const dup = data.customer || {};
+        const bal = parseFloat(dup.CurrentBalance);
+        const balTxt = Number.isFinite(bal)
+          ? `₹${Math.abs(bal).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${bal >= 0 ? "(Lena Hai)" : "(Dena Hai)"}`
+          : "—";
         setCheck(aadhaarFeedbackEl, "error", `
-          <div><b>🚫 Duplicate Aadhaar Roka Gaya:</b></div>
-          <div>Yeh Aadhaar (**** **** ${esc(digits.slice(-4))}) pehle se <b>"${esc(dup.CustomerName || "kisi customer")}"</b> (ID: #${esc(dup.CustomerID ?? "?")}, Mobile: ${esc(dup.Phone || "N/A")}) ke paas darj hai. Ek Aadhaar sirf ek grahak ke saath jud sakta hai.</div>
+          <div><b>🚫 Yeh Aadhaar pehle se registered hai:</b></div>
+          <div class="csp-addcust-dup-card">
+            <div><span>Naam</span><b>${esc(dup.CustomerName || "—")}</b></div>
+            <div><span>Customer ID</span><b>#${esc(dup.CustomerID ?? "—")}</b></div>
+            <div><span>Mobile</span><b>${esc(dup.Phone || "—")}</b></div>
+            <div><span>Balance</span><b>${esc(balTxt)}</b></div>
+          </div>
+          <div>Ek Aadhaar sirf ek grahak ke saath jud sakta hai. Naya customer add nahi hoga.</div>
+          <div class="csp-addcust-check-actions"><button type="button" class="csp-addcust-btn cancel" data-csp-addcust-close>✕ Close</button></div>
         `);
         aadhaarBlocked = true;
         refreshSaveState();
@@ -1974,7 +2008,8 @@
     mobileInput?.addEventListener("blur", schedulePhoneCheck);
     aadhaarInput?.addEventListener("input", () => {
       formatAadhaarForInput(aadhaarInput);
-      scheduleAadhaarCheck();
+      // 12 digit complete hote hi TURANT project se customer fetch / duplicate check
+      runAadhaarCheck();
     });
     aadhaarInput?.addEventListener("blur", () => {
       formatAadhaarForInput(aadhaarInput);
@@ -2097,6 +2132,7 @@
         const custId = cust.CustomerID || cust.CustomerId || "";
         const custName = cust.CustomerName || name;
         showFeedback("success", `✅ Grahak save ho gaya!${custId ? ` ID: #${custId} ·` : ""} <b>${custName}</b> ka khata project database me ban gaya.`);
+        showAddCustomerToast("success", "✅ Customer Save Ho Gaya", `${custName}${custId ? ` (ID #${custId})` : ""} project CRM me add ho gaya.`);
         logEvent("INFO", "addCustomer:success", { customerId: custId });
         await saveData({
           ...(phone ? { mobile: phone } : {}),
@@ -2108,6 +2144,8 @@
           saveBtn.disabled = true;
           saveBtn.textContent = "✓ Save Ho Gaya";
         }
+        // Toast dikhne ke baad popup khud band ho jaaye
+        setTimeout(() => closeAddCustomerPopup(), 1200);
       } else {
         const errMsg = res?.error || "Customer save nahi ho paya.";
         showFeedback("error", `⚠ ${String(errMsg).replace(/</g, "&lt;")}${res?.needLogin ? "<br><small>Local CRM me login karein ya extension Options me API Token set karein.</small>" : ""}`);

@@ -36,6 +36,11 @@
   .demo-note { margin: 18px 0 0; padding: 12px 14px; background: #ffffff; border: 1.5px dashed #94a3b8; border-radius: 10px; font-size: 12.5px; color: #334155; line-height: 1.6; }
   .demo-note b { color: #0f766e; }
   .demo-tip { margin-top: 8px; font-size: 12px; color: #64748b; }
+  .demo-mini {
+    border: 1.5px solid #64748b; background: #f8fafc; color: #334155; border-radius: 7px;
+    padding: 5px 10px; font-size: 11.5px; font-weight: 800; cursor: pointer;
+  }
+  .demo-mini:hover { background: #e2e8f0; }
   @media (max-width: 700px) { body { padding: 16px 10px; } .demo-head h1 { font-size: 17px; } }
 </style>
 </head>
@@ -77,6 +82,10 @@
     <div class="demo-note">
       <b>Note:</b> Yeh visual demo preview hai. Real extension me mobile/Aadhaar typing par project ke hi <b>/api/customers/check-phone</b> aur <b>/api/customers/check-aadhaar</b> chalte hain, aur save <b>POST /api/customers</b> se hota hai — isliye duplicate block, family detection/linking, khata mode, DOB sab project ke rules ke hisaab se.
       <div class="demo-tip">Aage kya add karna hai (bank auto-select, slip, doc upload, etc.) — bataiye, uske hisaab se final kar denge.</div>
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="demo-mini" id="demoDupBtn" type="button">🔎 Preview: Aadhaar Already Registered</button>
+        <button class="demo-mini" id="demoResetBtn" type="button">↺ Reset Preview (Unique Aadhaar)</button>
+      </div>
     </div>
   </div>
 
@@ -212,17 +221,84 @@
   <script>
     (function () {
       const overlay = document.getElementById('csp-addcust-overlay');
+      const aadFb = document.getElementById('csp-addcust-aadhaar-feedback');
       const open = () => { overlay.style.display = 'flex'; };
       const close = () => { overlay.style.display = 'none'; };
+
+      function bindCloseButtons(root) {
+        root.querySelectorAll('[data-csp-addcust-close]').forEach((btn) => {
+          btn.addEventListener('click', close);
+        });
+      }
+
+      function setDemoSave(enabled) {
+        const btn = document.getElementById('csp-addcust-save');
+        if (!btn) return;
+        btn.disabled = !enabled;
+        btn.style.opacity = enabled ? '1' : '0.55';
+        btn.style.cursor = enabled ? 'pointer' : 'not-allowed';
+      }
+
+      function showUniqueAadhaar() {
+        aadFb.className = 'csp-addcust-check success';
+        aadFb.innerHTML = '<div><b>12-Digit Aadhaar Verified:</b> Yeh Aadhaar card number bilkul unique aur valid hai.</div>';
+        setDemoSave(true);
+      }
+
+      function showRegisteredAadhaar() {
+        aadFb.className = 'csp-addcust-check error';
+        aadFb.innerHTML = `
+          <div><b>🚫 Yeh Aadhaar pehle se registered hai:</b></div>
+          <div class="csp-addcust-dup-card">
+            <div><span>Naam</span><b>Ramesh Kumar</b></div>
+            <div><span>Customer ID</span><b>#31</b></div>
+            <div><span>Mobile</span><b>9400000000</b></div>
+            <div><span>Balance</span><b>₹2,450.00 (Lena Hai)</b></div>
+          </div>
+          <div>Ek Aadhaar sirf ek grahak ke saath jud sakta hai. Naya customer add nahi hoga.</div>
+          <div class="csp-addcust-check-actions"><button type="button" class="csp-addcust-btn cancel" data-csp-addcust-close>✕ Close</button></div>
+        `;
+        bindCloseButtons(aadFb);
+        setDemoSave(false);
+      }
+
+      function showToast(title, message) {
+        document.getElementById('csp-addcust-toast')?.remove();
+        const wrap = document.createElement('div');
+        wrap.id = 'csp-addcust-toast';
+        wrap.className = 'csp-addcust-toast success';
+        const t = document.createElement('div');
+        t.className = 'csp-addcust-toast-title';
+        t.textContent = title;
+        const m = document.createElement('div');
+        m.className = 'csp-addcust-toast-msg';
+        m.textContent = message;
+        wrap.append(t, m);
+        document.body.appendChild(wrap);
+        setTimeout(() => {
+          wrap.classList.add('csp-addcust-toast-out');
+          setTimeout(() => wrap.remove(), 240);
+        }, 3400);
+      }
+
       document.getElementById('demoOpenAdd').addEventListener('click', open);
       document.getElementById('csp-addcust-close-btn').addEventListener('click', close);
       document.getElementById('csp-addcust-cancel').addEventListener('click', close);
       overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+
       document.getElementById('csp-addcust-save').addEventListener('click', () => {
-        const fb = document.getElementById('csp-addcust-feedback');
-        fb.className = 'csp-addcust-feedback success';
-        fb.innerHTML = '✅ Demo preview: real extension me yahan project API se customer save hoga.';
+        showToast('✅ Customer Save Ho Gaya', 'Nasreen (ID #57) project CRM me add ho gaya.');
+        setTimeout(close, 1200);
+      });
+
+      document.getElementById('demoDupBtn').addEventListener('click', () => {
+        showRegisteredAadhaar();
+        open();
+      });
+      document.getElementById('demoResetBtn').addEventListener('click', () => {
+        showUniqueAadhaar();
+        open();
       });
 
       const help = document.getElementById('csp-addcust-khata-help');
@@ -234,6 +310,9 @@
             : '👤 <b>Separate Khata:</b> Inka udhaar aur jama inke naam par darz hoga, par ye ek hi parivar aur mobile se jude rahenge.';
         });
       });
+
+      // Preview buttons ke liye close binding + initial state
+      bindCloseButtons(aadFb);
 
       // Screenshot / review ke liye popup by default khula rakha hai.
       open();
