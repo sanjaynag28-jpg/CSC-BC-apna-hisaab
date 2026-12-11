@@ -299,9 +299,9 @@
   display:none;margin:10px 18px 0;padding:9px 12px;border-radius:9px;
   font-size:12.5px;font-weight:700;line-height:1.5;
 }
-.csp-addcust-feedback.error{display:block;background:#fef2f2;border:1.5px solid #fecaca;color:#b91c1c;}
-.csp-addcust-feedback.success{display:block;background:#f0fdf4;border:1.5px solid #bbf7d0;color:#15803d;}
-.csp-addcust-feedback.info{display:block;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1d4ed8;}
+.csp-addcust-feedback.csp-addcust-error{display:block;background:#fef2f2;border:1.5px solid #fecaca;color:#b91c1c;}
+.csp-addcust-feedback.csp-addcust-success{display:block;background:#f0fdf4;border:1.5px solid #bbf7d0;color:#15803d;}
+.csp-addcust-feedback.csp-addcust-info{display:block;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1d4ed8;}
 .csp-addcust-foot{
   display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
   padding:12px 18px;border-top:1px solid #e2e8f0;background:#f8fafc;
@@ -322,9 +322,9 @@
   display:none;margin-top:2px;padding:7px 10px;border-radius:8px;
   font-size:11.5px;font-weight:600;line-height:1.45;
 }
-.csp-addcust-check.error{display:block;background:#fef2f2;border:1.5px solid #fecaca;color:#b91c1c;}
-.csp-addcust-check.success{display:block;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1e3a8a;}
-.csp-addcust-check.info{display:block;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1d4ed8;}
+.csp-addcust-check.csp-addcust-error{display:block;background:#fef2f2;border:1.5px solid #fecaca;color:#b91c1c;}
+.csp-addcust-check.csp-addcust-success{display:block;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1e3a8a;}
+.csp-addcust-check.csp-addcust-info{display:block;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1d4ed8;}
 .csp-addcust-pill{
   display:inline-block;margin-left:4px;background:#dbeafe;color:#1e40af;
   border:1px solid #bfdbfe;border-radius:12px;padding:1px 8px;font-size:10.5px;font-weight:800;
@@ -355,16 +355,32 @@
   font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
   animation:cspNotifPop .18s ease-out;
 }
-.csp-addcust-toast.error{border-color:#dc2626;}
-.csp-addcust-toast.info{border-color:#2563eb;}
+.csp-addcust-toast.csp-addcust-error{border-color:#dc2626;}
+.csp-addcust-toast.csp-addcust-info{border-color:#2563eb;}
 .csp-addcust-toast-title{
   padding:9px 13px;font-size:13px;font-weight:800;color:#166534;background:#f0fdf4;
   border-bottom:1px solid #bbf7d0;
 }
-.csp-addcust-toast.error .csp-addcust-toast-title{color:#991b1b;background:#fef2f2;border-bottom-color:#fecaca;}
-.csp-addcust-toast.info .csp-addcust-toast-title{color:#1e40af;background:#eff6ff;border-bottom-color:#bfdbfe;}
+.csp-addcust-toast.csp-addcust-error .csp-addcust-toast-title{color:#991b1b;background:#fef2f2;border-bottom-color:#fecaca;}
+.csp-addcust-toast.csp-addcust-info .csp-addcust-toast-title{color:#1e40af;background:#eff6ff;border-bottom-color:#bfdbfe;}
 .csp-addcust-toast-msg{padding:10px 13px;font-size:12.5px;font-weight:600;color:#1f2937;line-height:1.45;}
 .csp-addcust-toast-out{opacity:0;transform:translateY(-6px);transition:all .22s ease;}
+
+/* Host CSP page ke global CSS (jaise generic .error/.success rules) se bachne ke liye hard reset */
+#csp-addcust-modal{font-size:13px!important;line-height:1.4!important;}
+#csp-addcust-modal .csp-addcust-check,
+#csp-addcust-modal .csp-addcust-check div,
+#csp-addcust-modal .csp-addcust-check b,
+#csp-addcust-modal .csp-addcust-check span,
+#csp-addcust-modal .csp-addcust-check button{
+  font-family:inherit!important;font-size:11.5px!important;line-height:1.45!important;
+  letter-spacing:normal!important;text-transform:none!important;
+}
+#csp-addcust-modal .csp-addcust-check .csp-addcust-pill{font-size:10.5px!important;}
+#csp-addcust-modal .csp-addcust-check .csp-addcust-btn{font-size:11.5px!important;}
+#csp-addcust-modal .csp-addcust-dup-card div,
+#csp-addcust-modal .csp-addcust-dup-card span,
+#csp-addcust-modal .csp-addcust-dup-card b{font-size:11.5px!important;line-height:1.4!important;}
 
 /* Family plan section — project ke custFamilySection jaisa */
 .csp-addcust-family{

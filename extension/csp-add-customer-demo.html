@@ -116,7 +116,7 @@
             <label>Mobile / Phone Number <span class="opt">(optional)</span></label>
             <input type="tel" id="csp-addcust-mobile" placeholder="e.g. 9876543210" maxlength="15" inputmode="numeric" autocomplete="off" value="9400000000">
             <span class="hint">10 digit mobile — same mobile par project ka family logic chalega.</span>
-            <div class="csp-addcust-check success" id="csp-addcust-phone-feedback">
+            <div class="csp-addcust-check csp-addcust-success" id="csp-addcust-phone-feedback">
               <div><b>👨‍👩‍👧‍👦 Parivar / Kutumb Detected:</b> <span class="csp-addcust-pill">3 Members Linked</span></div>
               <div>Yeh mobile number <b>Ramesh Kumar</b> (Self) ke parivar se linked hai. Naya sadasya is parivar me add hoga.</div>
             </div>
@@ -125,7 +125,7 @@
             <label>Aadhaar Number (12 Digit) <span class="opt">(optional)</span></label>
             <input type="text" id="csp-addcust-aadhaar" placeholder="1234 5678 9012" maxlength="14" inputmode="numeric" autocomplete="off" value="9113 4435 3982">
             <span class="hint">12 digit Aadhaar — project duplicate Aadhaar block karega.</span>
-            <div class="csp-addcust-check success" id="csp-addcust-aadhaar-feedback">
+            <div class="csp-addcust-check csp-addcust-success" id="csp-addcust-aadhaar-feedback">
               <div><b>12-Digit Aadhaar Verified:</b> Yeh Aadhaar card number bilkul unique aur valid hai.</div>
             </div>
           </div>
@@ -251,14 +251,14 @@
       }
 
       function showUniqueAadhaar() {
-        aadFb.className = 'csp-addcust-check success';
+        aadFb.className = 'csp-addcust-check csp-addcust-success';
         aadFb.innerHTML = '<div><b>12-Digit Aadhaar Verified:</b> Yeh Aadhaar card number bilkul unique aur valid hai.</div>';
         setDemoSave(true);
         setDemoAddBtn(false);
       }
 
       function showRegisteredAadhaar() {
-        aadFb.className = 'csp-addcust-check error';
+        aadFb.className = 'csp-addcust-check csp-addcust-error';
         aadFb.innerHTML = `
           <div><b>🚫 Yeh Aadhaar pehle se registered hai:</b></div>
           <div class="csp-addcust-dup-card">
@@ -279,7 +279,7 @@
         document.getElementById('csp-addcust-toast')?.remove();
         const wrap = document.createElement('div');
         wrap.id = 'csp-addcust-toast';
-        wrap.className = 'csp-addcust-toast success';
+        wrap.className = 'csp-addcust-toast csp-addcust-success';
         const t = document.createElement('div');
         t.className = 'csp-addcust-toast-title';
         t.textContent = title;

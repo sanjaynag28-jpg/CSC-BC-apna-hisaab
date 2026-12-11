@@ -1605,7 +1605,7 @@
     document.getElementById("csp-addcust-toast")?.remove();
     const wrap = document.createElement("div");
     wrap.id = "csp-addcust-toast";
-    wrap.className = `csp-addcust-toast ${kind || "info"}`;
+    wrap.className = `csp-addcust-toast csp-addcust-${kind || "info"}`;
     const t = document.createElement("div");
     t.className = "csp-addcust-toast-title";
     t.textContent = title || "";
@@ -1814,7 +1814,7 @@
 
     const showFeedback = (kind, html) => {
       if (!feedbackEl) return;
-      feedbackEl.className = `csp-addcust-feedback ${kind}`;
+      feedbackEl.className = `csp-addcust-feedback csp-addcust-${kind}`;
       feedbackEl.innerHTML = html;
     };
 
@@ -1824,7 +1824,7 @@
 
     const setCheck = (el, kind, html) => {
       if (!el) return;
-      el.className = `csp-addcust-check ${kind}`;
+      el.className = `csp-addcust-check csp-addcust-${kind}`;
       el.innerHTML = html;
       el.style.display = html ? "block" : "none";
       el.querySelectorAll("[data-csp-addcust-close]").forEach((btn) => {
