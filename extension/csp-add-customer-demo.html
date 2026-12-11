@@ -333,6 +333,19 @@
         });
       });
 
+      // Project jaisa naam auto-capitalize: pehla akshar + space ke baad pehla akshar
+      const nameField = document.getElementById('csp-addcust-name');
+      nameField?.addEventListener('input', () => {
+        const val = nameField.value || '';
+        const titleCased = val.replace(/(^|[\s\(\[\{])\p{L}/gu, (m) => m.toUpperCase());
+        if (titleCased !== val) {
+          const start = nameField.selectionStart;
+          const end = nameField.selectionEnd;
+          nameField.value = titleCased;
+          try { nameField.setSelectionRange(start, end); } catch (_) { }
+        }
+      });
+
       // Preview buttons ke liye close binding + initial state
       bindCloseButtons(aadFb);
 

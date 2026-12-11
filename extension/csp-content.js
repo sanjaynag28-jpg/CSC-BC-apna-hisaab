@@ -554,13 +554,16 @@
 
   // CSP form me jo Aadhaar hai (masked ho to liveAadhaarDigits buffer se) 12 digit nikalo
   function readLiveAadhaarDigits() {
-    let raw = String(liveAadhaarDigits || "").replace(/\D/g, "");
-    if (raw.length < 12) {
-      const mobileEl = findField("mobile");
-      const aadhaarEl = findField("aadhaar", mobileEl);
-      raw = String(aadhaarEl?.value || "").replace(/\D/g, "");
-    }
-    return raw.length >= 12 ? raw.slice(-12) : "";
+    const mobileEl = findField("mobile");
+    const aadhaarEl = findField("aadhaar", mobileEl);
+    const fieldDigits = String(aadhaarEl?.value || "").replace(/\D/g, "");
+    const buf = String(liveAadhaarDigits || "").replace(/\D/g, "");
+    // Field me poora 12 digit saaf dikh raha ho to wahi sach hai
+    if (fieldDigits.length >= 12) return fieldDigits.slice(-12);
+    // Masked field: buffer sirf tab use karo jab uska tail field ke visible digits se match kare
+    const visibleTail = fieldDigits.slice(-4);
+    if (buf.length >= 12 && (!visibleTail || buf.endsWith(visibleTail))) return buf.slice(-12);
+    return "";
   }
 
   function checkAadhaarFromDom() {
@@ -571,18 +574,20 @@
 
   async function checkAadhaarForToolbar(rawAadhaar, opts) {
     const notify = !!opts?.notify;
+    const force = !!opts?.force;
     const digits = String(rawAadhaar || "").replace(/\D/g, "").slice(-12);
-    const seq = ++toolbarAadhaarCheckSeq;
     if (digits.length !== 12) {
+      ++toolbarAadhaarCheckSeq; // chalu request ka purana response ignore ho
       lastToolbarAadhaarChecked = "";
       setAddCustomerBtnState(false);
       return;
     }
-    if (digits === lastToolbarAadhaarChecked) {
+    if (digits === lastToolbarAadhaarChecked && !force) {
       // Panel dobara bana ho to bhi red/lock state wapas lagao
       setAddCustomerBtnState(addCustomerExists, toolbarCustomerInfo);
       return;
     }
+    const seq = ++toolbarAadhaarCheckSeq;
     lastToolbarAadhaarChecked = digits;
 
     let res = null;
@@ -637,6 +642,25 @@
     // Project ke formatAadhaarDisplay jaisa: 1234 5678 9012 (space, dash nahi)
     if (digits.length === 12) return `${digits.slice(0, 4)} ${digits.slice(4, 8)} ${digits.slice(8, 12)}`;
     return digits;
+  }
+
+  // Project ke app.js toTitleCaseWords() jaisa: pehla akshar + space/bracket ke baad pehla akshar capital
+  function toTitleCaseWords(str) {
+    if (!str) return "";
+    return str.replace(/(^|[\s\(\[\{])\p{L}/gu, (m) => m.toUpperCase());
+  }
+
+  function applyTitleCaseToInput(el) {
+    if (!el) return;
+    const val = String(el.value || "");
+    const titleCased = toTitleCaseWords(val);
+    if (titleCased === val) return;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    el.value = titleCased;
+    try {
+      if (start !== null && end !== null) el.setSelectionRange(start, end);
+    } catch (_) { }
   }
 
   function pickValidMobile(raw, fallback) {
@@ -734,8 +758,9 @@
       }
       // Aadhaar 12 digit complete hote hi TURANT toolbar button ke liye DB check
       if (e.target === aadhaarEl) {
-        const raw = String(liveAadhaarDigits || e.target.value || "").replace(/\D/g, "");
-        if (raw.length >= 12) checkAadhaarForToolbar(raw.slice(-12), { notify: true });
+        const raw = readLiveAadhaarDigits();
+        // Har naye capture par force re-fetch (same Aadhaar dobara type kiya ho to bhi)
+        if (raw.length >= 12) checkAadhaarForToolbar(raw.slice(-12), { notify: true, force: true });
         else checkAadhaarForToolbar("");
       }
       scheduleAutoSave(autoSaveDelayMs, true);
@@ -2077,7 +2102,11 @@
       clearTimeout(aadhaarCheckTimer);
       aadhaarCheckTimer = setTimeout(runAadhaarCheck, 250);
     };
-    nameInput?.addEventListener("input", schedulePhoneCheck);
+    nameInput?.addEventListener("input", () => {
+      applyTitleCaseToInput(nameInput);
+      schedulePhoneCheck();
+    });
+    nameInput?.addEventListener("blur", () => applyTitleCaseToInput(nameInput));
 
     overlay.addEventListener("click", (e) => {
       if (e.target === overlay) closeAddCustomerPopup();
@@ -2127,6 +2156,7 @@
 
         if (nameInput && !nameInput.value.trim()) {
           nameInput.value = pageNameValue;
+          applyTitleCaseToInput(nameInput);
         }
         if (mobileInput && !mobileInput.value.trim() && mobile) mobileInput.value = mobile;
         if (aadhaarInput && !aadhaarInput.value.trim() && aadDigits.length === 12) {
@@ -2149,7 +2179,7 @@
     }, 40);
 
     saveBtn?.addEventListener("click", async () => {
-      const name = String(nameInput?.value || "").trim();
+      const name = toTitleCaseWords(String(nameInput?.value || "").trim());
       const cleanAadhaar = String(aadhaarInput?.value || "").replace(/\D/g, "");
       let phone = String(mobileInput?.value || "").replace(/\D/g, "");
       if (phone.length > 10) phone = phone.slice(-10);
@@ -2219,6 +2249,12 @@
         showFeedback("success", `✅ Grahak save ho gaya!${custId ? ` ID: #${custId} ·` : ""} <b>${custName}</b> ka khata project database me ban gaya.`);
         showAddCustomerToast("success", "✅ Customer Save Ho Gaya", `${custName}${custId ? ` (ID #${custId})` : ""} project CRM me add ho gaya.`);
         logEvent("INFO", "addCustomer:success", { customerId: custId });
+        // Turant lock (saved data se), phir DB se force re-fetch karke confirm
+        if (cleanAadhaar.length === 12) {
+          setAddCustomerBtnState(true, { ...cust, CustomerID: custId, CustomerName: custName, Phone: phone });
+          lastToolbarAadhaarChecked = "";
+          checkAadhaarForToolbar(cleanAadhaar, { force: true });
+        }
         await saveData({
           ...(phone ? { mobile: phone } : {}),
           ...(cleanAadhaar ? { aadhaar: formatAadhaarDigits(cleanAadhaar) } : {})
