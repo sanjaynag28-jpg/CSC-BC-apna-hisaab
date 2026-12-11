@@ -971,7 +971,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         'CSP_SESSION_SAVE', 'CSP_SESSION_GET', 'CSP_SESSION_CLEAR',
         'CSP_LOG_PUSH', 'CSP_LOG_EXPORT_NOW', 'CSP_LOG_CLEAR',
         'CSP_LICENSE_GET', 'CSP_LICENSE_SET_KEY', 'CSP_LICENSE_CHECK_NOW', 'CSP_LICENSE_CLEAR_KEY', 'CSP_LICENSE_SET_CSCID',
-        'CSP_FILL_AADHAAR_MAIN', 'CRM_SEARCH_CUSTOMER'
+        'CSP_FILL_AADHAAR_MAIN', 'CRM_SEARCH_CUSTOMER', 'CRM_ADD_CUSTOMER'
     ];
     if (!handled.includes(msg?.type)) return false;
 
@@ -1113,6 +1113,61 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 }
             }
             sendResponse({ ok: false, error: lastErr });
+        } else if (msg.type === 'CRM_ADD_CUSTOMER') {
+            const payload = (msg.data && msg.data.payload) || {};
+            const cfg = await chrome.storage.local.get(['cm_server_url', 'cm_api_token']);
+            const bases = [];
+            if (cfg?.cm_server_url) bases.push(String(cfg.cm_server_url).replace(/\/+$/, ''));
+            for (const h of ['http://127.0.0.1:4000', 'http://localhost:4000', 'http://127.0.0.1:3000', 'http://localhost:3000']) {
+                if (!bases.includes(h)) bases.push(h);
+            }
+
+            let lastErr = 'Local CRM server (http://localhost:4000) se connect nahi ho saka';
+            let needLogin = false;
+            for (const base of bases) {
+                const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+                if (cfg?.cm_api_token) headers['X-Api-Token'] = cfg.cm_api_token;
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 4500);
+                try {
+                    const resp = await fetch(`${base}/api/customers`, {
+                        method: 'POST',
+                        headers,
+                        credentials: 'include',
+                        cache: 'no-store',
+                        body: JSON.stringify(payload),
+                        signal: ctrl.signal
+                    });
+                    clearTimeout(timer);
+                    const json = await resp.json().catch(() => null);
+                    if (resp.ok && json && json.success) {
+                        return sendResponse({
+                            ok: true,
+                            customer: json.customer || json.data || null,
+                            message: json.message || '',
+                            base
+                        });
+                    }
+                    if (resp.status === 401 || resp.status === 403) {
+                        needLogin = true;
+                        lastErr = (json && json.error) || 'Local CRM login / API Token required';
+                        continue;
+                    }
+                    if (resp.status === 400 || resp.status === 409 || resp.status === 422) {
+                        // Validation / duplicate Aadhaar / duplicate mobile — project ka hi message dikhao
+                        return sendResponse({
+                            ok: false,
+                            status: resp.status,
+                            error: (json && json.error) || `HTTP ${resp.status}`
+                        });
+                    }
+                    lastErr = (json && json.error) || `HTTP ${resp.status}`;
+                } catch (e) {
+                    clearTimeout(timer);
+                    lastErr = String(e?.message || e);
+                }
+            }
+            sendResponse({ ok: false, error: lastErr, needLogin });
         }
     })().catch(err => sendResponse({ ok: false, error: String(err?.message || err) }));
     return true;

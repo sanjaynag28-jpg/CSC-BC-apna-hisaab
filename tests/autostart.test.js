@@ -59,7 +59,8 @@ test('startup-wait.html polls live health and local startup-status.js without ol
 
 test('service-worker offline fallback shows startup progress, retry count, and elapsed time', () => {
     const sw = fs.readFileSync(path.join(root, 'public', 'sw.js'), 'utf8');
-    assert.match(sw, /cmbc-offline-splash-v2/);
+    assert.match(sw, /const SPLASH_URL/);
+    assert.doesNotMatch(sw, /caches\.open\(/);
     assert.match(sw, /id="progressText"/);
     assert.match(sw, /id="attemptText"/);
     assert.match(sw, /id="elapsedText"/);
@@ -161,7 +162,10 @@ test('Offline-Splash Service Worker intercepts only failed navigations without c
     const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
     const splash = fs.readFileSync(path.join(root, 'public', 'startup-wait.html'), 'utf8');
     assert.match(sw, /if\s*\(req\.mode\s*!==\s*'navigate'\)\s*return;/);
-    assert.match(sw, /caches\.match\(SPLASH_URL\)/);
+    // Zero-cache policy: koi Cache API storage nahi, sirf legacy cache cleanup + inline splash.
+    assert.doesNotMatch(sw, /caches\.match\(|cache\.add\(|cache\.put\(/);
+    assert.match(sw, /caches\.keys\(\)/);
+    assert.match(sw, /Cache-Control': 'no-store'/);
     assert.match(html, /serviceWorker\.register\('\/sw\.js'/);
     assert.match(splash, /window\.location\.reload\(\)/);
 });

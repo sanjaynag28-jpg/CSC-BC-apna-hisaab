@@ -235,3 +235,89 @@
   background:#f3e8ff;color:#6b21a8;border:1.5px solid #d8b4fe;
   padding:6px 14px;border-radius:9px;font-size:16px;font-weight:800;letter-spacing:0.05em;
 }
+
+/* ==========================================================================
+   Add Customer Shortcut Popup (Demo)
+   Aadhaar/Mobile auto-save ke paas se khulta hai. Save project ke existing
+   POST /api/customers endpoint se hota hai (same validation + family logic).
+   ========================================================================== */
+#csp-addcust-overlay{
+  position:fixed;inset:0;z-index:2147483647;
+  background:rgba(15,23,42,.55);backdrop-filter:blur(4px);
+  display:flex;align-items:flex-start;justify-content:center;
+  padding:28px 16px 24px;overflow-y:auto;
+  font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+}
+#csp-addcust-modal{
+  width:100%;max-width:800px;max-height:calc(100vh - 52px);
+  background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:16px;
+  box-shadow:0 24px 64px rgba(15,23,42,.3);overflow:hidden;
+  display:flex;flex-direction:column;animation:cspNotifPop .15s ease-out;
+}
+.csp-addcust-head{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:13px 18px;background:linear-gradient(135deg,#0f766e 0%,#2563eb 100%);color:#ffffff;
+}
+.csp-addcust-head-left{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.csp-addcust-head strong{font-size:15.5px;font-weight:800;color:#ffffff;display:flex;align-items:center;gap:6px;}
+.csp-addcust-sub{font-size:11.5px;font-weight:700;color:#d1fae5;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.28);padding:3px 9px;border-radius:999px;}
+.csp-addcust-close{
+  background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.3);color:#ffffff;
+  width:30px;height:30px;border-radius:8px;cursor:pointer;font-weight:800;font-size:14px;
+}
+.csp-addcust-close:hover{background:rgba(255,255,255,.35);}
+.csp-addcust-autofill{
+  margin:12px 18px 0;padding:9px 12px;border:1.5px dashed #5eead4;border-radius:10px;
+  background:#f0fdfa;color:#0f766e;font-size:12px;font-weight:700;line-height:1.5;
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+}
+.csp-addcust-chip{
+  display:inline-flex;align-items:center;gap:4px;
+  background:#ccfbf1;border:1.5px solid #99f6e4;color:#115e59;
+  padding:3px 9px;border-radius:999px;font-family:ui-monospace,Consolas,monospace;
+  font-size:12.5px;font-weight:800;letter-spacing:.03em;
+}
+.csp-addcust-chip.aad{background:#ede9fe;border-color:#c4b5fd;color:#5b21b6;}
+.csp-addcust-body{padding:14px 18px 8px;overflow-y:auto;}
+.csp-addcust-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px;}
+.csp-addcust-field{display:flex;flex-direction:column;gap:4px;min-width:0;}
+.csp-addcust-field.full{grid-column:1/-1;}
+.csp-addcust-field label{font-size:12px;font-weight:800;color:#334155;line-height:1.3;}
+.csp-addcust-field label .req{color:#dc2626;}
+.csp-addcust-field label .opt{color:#94a3b8;font-weight:600;}
+.csp-addcust-field input,.csp-addcust-field select{
+  width:100%;box-sizing:border-box;padding:9px 11px;border:1.5px solid #cbd5e1;border-radius:8px;
+  font-size:13.5px;font-weight:600;color:#0f172a;background:#ffffff;outline:none;
+  box-shadow:0 1px 3px rgba(15,23,42,.04);
+}
+.csp-addcust-field input:focus,.csp-addcust-field select:focus{
+  border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.14);
+}
+.csp-addcust-field input::placeholder{color:#94a3b8;font-weight:500;}
+.csp-addcust-field .hint{font-size:10.5px;font-weight:600;color:#64748b;line-height:1.35;}
+.csp-addcust-feedback{
+  display:none;margin:10px 18px 0;padding:9px 12px;border-radius:9px;
+  font-size:12.5px;font-weight:700;line-height:1.5;
+}
+.csp-addcust-feedback.error{display:block;background:#fef2f2;border:1.5px solid #fecaca;color:#b91c1c;}
+.csp-addcust-feedback.success{display:block;background:#f0fdf4;border:1.5px solid #bbf7d0;color:#15803d;}
+.csp-addcust-feedback.info{display:block;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1d4ed8;}
+.csp-addcust-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:12px 18px;border-top:1px solid #e2e8f0;background:#f8fafc;
+}
+.csp-addcust-foot small{font-size:11px;font-weight:600;color:#64748b;line-height:1.4;max-width:420px;}
+.csp-addcust-actions{display:flex;align-items:center;gap:8px;margin-left:auto;}
+.csp-addcust-btn{
+  padding:9px 16px;border-radius:9px;font-size:13px;font-weight:800;cursor:pointer;
+  border:none;transition:filter .12s,opacity .12s;white-space:nowrap;
+}
+.csp-addcust-btn:hover{filter:brightness(1.06);}
+.csp-addcust-btn:disabled{opacity:.55;cursor:not-allowed;filter:none;}
+.csp-addcust-btn.cancel{background:#ffffff;border:1.5px solid #cbd5e1;color:#334155;}
+.csp-addcust-btn.save{background:linear-gradient(135deg,#0d9488,#2563eb);color:#ffffff;box-shadow:0 4px 14px rgba(37,99,235,.28);}
+@media (max-width:640px){
+  .csp-addcust-grid{grid-template-columns:1fr;}
+  #csp-addcust-modal{max-height:calc(100vh - 24px);}
+  #csp-addcust-overlay{padding:12px 10px;}
+}

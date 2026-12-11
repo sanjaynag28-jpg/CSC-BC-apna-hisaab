@@ -1584,6 +1584,290 @@
     runSearch("");
   }
 
+  // -------------------------------------------------------------------------
+  // ADD CUSTOMER SHORTCUT (DEMO)
+  // Aadhaar/Mobile auto-save ke bilkul paas se khulta hai. Captured details
+  // prefilled aate hain; user verify karke project ke hi POST /api/customers
+  // endpoint se customer add karta hai (same validation + family logic).
+  // -------------------------------------------------------------------------
+  function closeAddCustomerPopup() {
+    document.getElementById("csp-addcust-overlay")?.remove();
+    document.removeEventListener("keydown", onAddCustomerKey);
+  }
+
+  function onAddCustomerKey(e) {
+    if (e.key === "Escape") closeAddCustomerPopup();
+  }
+
+  function findAddCustomerNameValue() {
+    try {
+      const fields = visibleTextInputs().filter(el => !inPanel(el) && !isAmountField(el) && !isPasswordField(el));
+      const el = fields.find(f => {
+        const t = ownFieldText(f) + " " + nearbyText(f);
+        if (/aadhaar|aadhar|\buid\b|mobile|phone|bank|account|ifsc|search|otp|pin|amount|आधार|मोबाइल|बैंक/i.test(t)) return false;
+        return /customer\s*name|grahak\s*ka\s*naam|ग्राहक|नाम|\bname\b/i.test(t);
+      });
+      return el ? String(el.value || "").trim() : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function formatAadhaarForInput(el) {
+    if (!el) return;
+    const digits = String(el.value || "").replace(/\D/g, "").slice(0, 12);
+    let next = digits;
+    if (digits.length > 8) next = `${digits.slice(0, 4)}-${digits.slice(4, 8)}-${digits.slice(8)}`;
+    else if (digits.length > 4) next = `${digits.slice(0, 4)}-${digits.slice(4)}`;
+    if (el.value !== next) {
+      el.value = next;
+      try { el.setSelectionRange(next.length, next.length); } catch (_) { }
+    }
+  }
+
+  function openAddCustomerPopup() {
+    closeAddCustomerPopup();
+    // Popup append se PEHLE page ke fields pakad lein, warna apne hi inputs
+    // match ho sakte hain (name/mobile/aadhaar).
+    const pageMobileEl = findField("mobile");
+    const pageAadhaarEl = findField("aadhaar", pageMobileEl);
+    const pageNameValue = findAddCustomerNameValue();
+    const overlay = document.createElement("div");
+    overlay.id = "csp-addcust-overlay";
+    overlay.innerHTML = `
+      <div id="csp-addcust-modal" role="dialog" aria-modal="true" aria-label="Naya Grahak Add Karein">
+        <div class="csp-addcust-head">
+          <div class="csp-addcust-head-left">
+            <strong>➕ नया ग्राहक जोड़ें</strong>
+            <span class="csp-addcust-sub">CSP Auto-Fill · DEMO</span>
+          </div>
+          <button type="button" class="csp-addcust-close" id="csp-addcust-close-btn" title="Band Karein (Esc)">✕</button>
+        </div>
+        <div class="csp-addcust-autofill" id="csp-addcust-autofill">
+          <span>⏳ CSP form se mobile / Aadhaar le rahe hain…</span>
+        </div>
+        <div class="csp-addcust-body">
+          <div class="csp-addcust-grid">
+            <div class="csp-addcust-field full">
+              <label>Customer Name (ग्राहक का पूरा नाम) <span class="req">*</span></label>
+              <input type="text" id="csp-addcust-name" placeholder="Grahak ka poora naam" autocomplete="off">
+            </div>
+            <div class="csp-addcust-field">
+              <label>Mobile / Phone Number <span class="opt">(optional)</span></label>
+              <input type="tel" id="csp-addcust-mobile" placeholder="e.g. 9876543210" maxlength="10" inputmode="numeric" autocomplete="off">
+              <span class="hint">10 digit mobile — same mobile par project ka family logic chalega.</span>
+            </div>
+            <div class="csp-addcust-field">
+              <label>Aadhaar Number <span class="opt">(optional)</span></label>
+              <input type="text" id="csp-addcust-aadhaar" placeholder="1234-5678-9012" maxlength="14" inputmode="numeric" autocomplete="off">
+              <span class="hint">12 digit Aadhaar — project duplicate Aadhaar block karega.</span>
+            </div>
+            <div class="csp-addcust-field">
+              <label>🎂 Date of Birth <span class="opt">(optional)</span></label>
+              <input type="date" id="csp-addcust-dob" autocomplete="off">
+            </div>
+            <div class="csp-addcust-field">
+              <label>Email Address <span class="opt">(optional)</span></label>
+              <input type="email" id="csp-addcust-email" placeholder="customer@email.com" autocomplete="off">
+            </div>
+            <div class="csp-addcust-field full">
+              <label>Pata (Address / City) <span class="opt">(optional)</span></label>
+              <input type="text" id="csp-addcust-address" placeholder="Ghar / Dukaan ka pata" autocomplete="off">
+            </div>
+            <div class="csp-addcust-field">
+              <label>GSTIN <span class="opt">(optional)</span></label>
+              <input type="text" id="csp-addcust-gstin" placeholder="22AAAAA0000A1Z5" autocomplete="off">
+            </div>
+            <div class="csp-addcust-field">
+              <label>Credit Limit (₹) <span class="opt">(optional)</span></label>
+              <input type="number" id="csp-addcust-credit" placeholder="0.00" step="0.01" min="0">
+            </div>
+            <div class="csp-addcust-field">
+              <label>Opening Balance (₹) <span class="opt">(optional)</span></label>
+              <input type="number" id="csp-addcust-opening" placeholder="0.00" step="0.01">
+            </div>
+            <div class="csp-addcust-field">
+              <label>Opening Balance Type</label>
+              <select id="csp-addcust-baltype">
+                <option value="ToReceive">Aapko Lena Hai (Udhaar / Debit)</option>
+                <option value="ToPay">Aapko Dena Hai (Advance / Credit)</option>
+              </select>
+            </div>
+            <div class="csp-addcust-field full">
+              <label>Notes / Remarks <span class="opt">(optional)</span></label>
+              <input type="text" id="csp-addcust-notes" placeholder="Koi vishesh note..." autocomplete="off">
+            </div>
+          </div>
+        </div>
+        <div class="csp-addcust-feedback" id="csp-addcust-feedback"></div>
+        <div class="csp-addcust-foot">
+          <small>DEMO: Yeh form project ke <b>Add Customer</b> fields par bana hai. Save project API se hoga — duplicate Aadhaar/mobile aur family linking sab project rules ke hisaab se.</small>
+          <div class="csp-addcust-actions">
+            <button type="button" class="csp-addcust-btn cancel" id="csp-addcust-cancel">Cancel</button>
+            <button type="button" class="csp-addcust-btn save" id="csp-addcust-save">✓ Customer Save Karein</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    document.addEventListener("keydown", onAddCustomerKey);
+
+    const $ = (id) => overlay.querySelector(`#${id}`);
+    const nameInput = $("csp-addcust-name");
+    const mobileInput = $("csp-addcust-mobile");
+    const aadhaarInput = $("csp-addcust-aadhaar");
+    const dobInput = $("csp-addcust-dob");
+    const emailInput = $("csp-addcust-email");
+    const addressInput = $("csp-addcust-address");
+    const gstinInput = $("csp-addcust-gstin");
+    const creditInput = $("csp-addcust-credit");
+    const openingInput = $("csp-addcust-opening");
+    const balTypeInput = $("csp-addcust-baltype");
+    const notesInput = $("csp-addcust-notes");
+    const feedbackEl = $("csp-addcust-feedback");
+    const saveBtn = $("csp-addcust-save");
+    const autofillEl = $("csp-addcust-autofill");
+
+    const showFeedback = (kind, html) => {
+      if (!feedbackEl) return;
+      feedbackEl.className = `csp-addcust-feedback ${kind}`;
+      feedbackEl.innerHTML = html;
+    };
+
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) closeAddCustomerPopup();
+    });
+    $("csp-addcust-close-btn")?.addEventListener("click", closeAddCustomerPopup);
+    $("csp-addcust-cancel")?.addEventListener("click", closeAddCustomerPopup);
+
+    mobileInput?.addEventListener("input", () => {
+      const digits = String(mobileInput.value || "").replace(/\D/g, "").slice(0, 10);
+      if (mobileInput.value !== digits) mobileInput.value = digits;
+    });
+    aadhaarInput?.addEventListener("input", () => formatAadhaarForInput(aadhaarInput));
+    aadhaarInput?.addEventListener("blur", () => formatAadhaarForInput(aadhaarInput));
+
+    // Auto-fill current CSP form / remembered data (async, popup turant khulta hai)
+    setTimeout(async () => {
+      try {
+        const stored = (await getData()) || {};
+        const mobileEl = pageMobileEl;
+        const aadhaarEl = pageAadhaarEl;
+
+        let mobile = String(mobileEl?.value || "").replace(/\D/g, "");
+        if (isMaskedValue(mobileEl?.value || "") || mobile.length !== 10) {
+          mobile = String(stored.mobile || "").replace(/\D/g, "");
+        }
+        mobile = mobile.slice(-10);
+
+        let aadDigits = String(liveAadhaarDigits || "").replace(/\D/g, "");
+        if (aadDigits.length > 12) aadDigits = aadDigits.slice(-12);
+        if (aadDigits.length !== 12) {
+          const picked = String(pickValidAadhaar(aadhaarEl?.value || "", stored.aadhaar || "")).replace(/\D/g, "");
+          if (picked.length === 12) aadDigits = picked;
+        }
+        if (aadDigits.length !== 12) {
+          const fromMemory = String(stored.aadhaar || "").replace(/\D/g, "");
+          if (fromMemory.length === 12) aadDigits = fromMemory;
+        }
+
+        if (nameInput && !nameInput.value.trim()) {
+          nameInput.value = pageNameValue;
+        }
+        if (mobileInput && !mobileInput.value.trim() && mobile) mobileInput.value = mobile;
+        if (aadhaarInput && !aadhaarInput.value.trim() && aadDigits.length === 12) {
+          aadhaarInput.value = formatAadhaarDigits(aadDigits);
+        }
+
+        if (autofillEl) {
+          const chips = [];
+          if (mobile) chips.push(`<span class="csp-addcust-chip">📱 ${mobile}</span>`);
+          if (aadDigits.length === 12) chips.push(`<span class="csp-addcust-chip aad">🪪 ${formatAadhaarDigits(aadDigits)}</span>`);
+          autofillEl.innerHTML = chips.length
+            ? `<span>✅ CSP se auto-filled:</span> ${chips.join("")} <span style="font-weight:600;color:#0f766e;">(verify karke save karein)</span>`
+            : `<span>ℹ️ CSP form par mobile/Aadhaar nahi mila — aap manually bhar sakte hain.</span>`;
+        }
+      } catch (_) { }
+    }, 40);
+
+    saveBtn?.addEventListener("click", async () => {
+      const name = String(nameInput?.value || "").trim();
+      const cleanAadhaar = String(aadhaarInput?.value || "").replace(/\D/g, "");
+      let phone = String(mobileInput?.value || "").replace(/\D/g, "");
+      if (phone.length > 10) phone = phone.slice(-10);
+
+      if (!name) {
+        showFeedback("error", "⚠ Customer Name likhna zaroori hai.");
+        nameInput?.focus();
+        return;
+      }
+      if (phone && phone.length !== 10) {
+        showFeedback("error", `⚠ Mobile number theek 10 digit ka hona chahiye (abhi ${phone.length} digit).`);
+        mobileInput?.focus();
+        return;
+      }
+      if (cleanAadhaar && cleanAadhaar.length !== 12) {
+        showFeedback("error", `⚠ Aadhaar number theek 12 digit ka hona chahiye (abhi ${cleanAadhaar.length} digit).`);
+        aadhaarInput?.focus();
+        return;
+      }
+
+      const payload = {
+        CustomerName: name,
+        Phone: phone,
+        AadhaarNumber: cleanAadhaar || null,
+        DateOfBirth: dobInput?.value || null,
+        Email: String(emailInput?.value || "").trim(),
+        Address: String(addressInput?.value || "").trim(),
+        GSTIN: String(gstinInput?.value || "").trim(),
+        CreditLimit: parseFloat(creditInput?.value) || 0,
+        Notes: String(notesInput?.value || "").trim(),
+        OpeningBalance: parseFloat(openingInput?.value) || 0,
+        BalanceType: balTypeInput?.value || "ToReceive"
+      };
+
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = "⏳ Save ho raha hai…";
+      }
+      showFeedback("info", "⏳ Local CRM me grahak save ho raha hai…");
+      logEvent("INFO", "addCustomer:submit", { mobile: maskPII(phone), aadhaar: maskPII(cleanAadhaar) });
+
+      let res = null;
+      try {
+        res = await send("CRM_ADD_CUSTOMER", { payload });
+      } catch (err) {
+        res = { ok: false, error: String(err?.message || err) };
+      }
+
+      if (res?.ok) {
+        const cust = res.customer || {};
+        const custId = cust.CustomerID || cust.CustomerId || "";
+        const custName = cust.CustomerName || name;
+        showFeedback("success", `✅ Grahak save ho gaya!${custId ? ` ID: #${custId} ·` : ""} <b>${custName}</b> ka khata project database me ban gaya.`);
+        logEvent("INFO", "addCustomer:success", { customerId: custId });
+        await saveData({
+          ...(phone ? { mobile: phone } : {}),
+          ...(cleanAadhaar ? { aadhaar: formatAadhaarDigits(cleanAadhaar) } : {})
+        });
+        refreshMemory();
+        showStatus(`✅ ${custName} CRM me add ho gaya${custId ? ` (ID #${custId})` : ""}`);
+        if (saveBtn) {
+          saveBtn.disabled = true;
+          saveBtn.textContent = "✓ Save Ho Gaya";
+        }
+      } else {
+        const errMsg = res?.error || "Customer save nahi ho paya.";
+        showFeedback("error", `⚠ ${String(errMsg).replace(/</g, "&lt;")}${res?.needLogin ? "<br><small>Local CRM me login karein ya extension Options me API Token set karein.</small>" : ""}`);
+        logEvent("WARN", "addCustomer:fail", { needLogin: !!res?.needLogin });
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = res?.needLogin ? "🔐 Login / Token Zaroori" : "✓ Customer Save Karein";
+        }
+      }
+    });
+  }
+
   document.addEventListener("keydown", (e) => {
     if (!qShortcutEnabled || !e || e.ctrlKey || e.altKey || e.metaKey) return;
     if (String(e.key || "").toLowerCase() !== "q") return;
@@ -2894,6 +3178,7 @@
     );
     panel.querySelector("#csp-helper-customer").append(
       btn("🔍 CRM Search", openCrmSearchPopup, "subtle", "🔍", "Local CRM (localhost:4000) se customer search karein (Shortcut: Q)"),
+      btn("➕ नया ग्राहक जोड़ें", openAddCustomerPopup, "success", "➕ ग्राहक", "CSP ke Mobile/Aadhaar auto-fill karke naya grahak add karein"),
       btn("याद रखें", rememberManually, "", "याद रखें", "वर्तमान फॉर्म का डेटा याद रखें"),
       btn("दूसरे फॉर्म में भरें", fillManually, "", "भरें", "याद किया गया डेटा इस फॉर्म में भरें"),
       btn("ग्राहक डेटा साफ करें", async () => { clearTimeout(saveTimer); liveAadhaarDigits = ""; await clearSessionFallback(); await send("CSP_SESSION_CLEAR"); selectedBank = ""; bankCategory = ""; lastSavedSignature = ""; renderMemory({}, false); logEvent("INFO", "session:cleared"); showStatus("ग्राहक डेटा साफ कर दिया गया।"); }, "danger", "साफ", "याद किया गया ग्राहक डेटा साफ करें")

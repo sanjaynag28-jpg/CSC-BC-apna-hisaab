@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CSP Extension Demo — + नया ग्राहक</title>
+<link rel="stylesheet" href="csp-styles.css">
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 34px 22px;
+    background: radial-gradient(circle at 12% 8%, #dbeafe 0, transparent 42%),
+                radial-gradient(circle at 88% 0%, #ccfbf1 0, transparent 38%),
+                #edf2f7;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a;
+  }
+  .demo-wrap { max-width: 1180px; margin: 0 auto; }
+  .demo-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+  .demo-head h1 { margin: 0; font-size: 20px; font-weight: 800; }
+  .demo-head p { margin: 4px 0 0; font-size: 13px; color: #475569; }
+  .demo-badge { font-size: 11px; font-weight: 800; background: #fef3c7; color: #92400e; border: 1.5px solid #fcd34d; padding: 4px 11px; border-radius: 999px; }
+  .demo-bar-shell { background: #0b1220; padding: 9px 10px; border-radius: 10px; box-shadow: 0 12px 30px rgba(2,6,23,.24); overflow-x: auto; }
+  .demo-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; }
+  .demo-bar .brand { color: #fff; font-size: 12px; font-weight: 800; padding: 0 8px; white-space: nowrap; }
+  .demo-btn {
+    border: 1px solid #334155; background: #1e293b; color: #dbeafe; border-radius: 5px;
+    padding: 5px 10px; font-size: 12px; font-weight: 800; white-space: nowrap; cursor: pointer;
+  }
+  .demo-btn.gold { background: #b45309; border-color: #f59e0b; color: #fff; }
+  .demo-btn.green { background: #15803d; border-color: #22c55e; color: #fff; }
+  .demo-btn.blue { background: #1d4ed8; border-color: #60a5fa; color: #fff; }
+  .demo-btn.red { background: #b91c1c; border-color: #f87171; color: #fff; }
+  .demo-btn.addcust { background: linear-gradient(135deg,#0d9488,#2563eb); border-color: #5eead4; color: #fff; box-shadow: 0 0 0 2px rgba(45,212,191,.25); }
+  .demo-memory { margin-left: auto; display: flex; align-items: center; gap: 12px; color: #cbd5e1; font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .demo-memory b { color: #fff; font-family: ui-monospace, Consolas, monospace; letter-spacing: .04em; }
+  .demo-note { margin: 18px 0 0; padding: 12px 14px; background: #ffffff; border: 1.5px dashed #94a3b8; border-radius: 10px; font-size: 12.5px; color: #334155; line-height: 1.6; }
+  .demo-note b { color: #0f766e; }
+  .demo-tip { margin-top: 8px; font-size: 12px; color: #64748b; }
+  @media (max-width: 700px) { body { padding: 16px 10px; } .demo-head h1 { font-size: 17px; } }
+</style>
+</head>
+<body>
+  <div class="demo-wrap">
+    <div class="demo-head">
+      <div>
+        <h1>CSP Toolbar — “➕ नया ग्राहक” Demo</h1>
+        <p>Mobile/Aadhaar auto-save ke paas naya shortcut button. Click karke Add Customer popup dekhein.</p>
+      </div>
+      <span class="demo-badge">DEMO PREVIEW</span>
+    </div>
+
+    <div class="demo-bar-shell">
+      <div class="demo-bar">
+        <span class="brand">CSP Web</span>
+        <button class="demo-btn gold">✋ Manual</button>
+        <button class="demo-btn">1 बॉक्स</button>
+        <button class="demo-btn">⚙</button>
+        <button class="demo-btn">X</button>
+        <button class="demo-btn green">AEPS</button>
+        <button class="demo-btn blue">Balance</button>
+        <button class="demo-btn blue">Cash</button>
+        <span style="color:#86efac;font-size:12px;font-weight:800;">✓ हेटा सेव है</span>
+        <span class="demo-memory">
+          Mobile <b>9400000000</b>
+          Aadhaar <b>9113-4435-3982</b>
+          Bank Mode <b>Other</b>
+          Bank Name <b>Punjab National Bank</b>
+        </span>
+        <button class="demo-btn addcust" id="demoOpenAdd">➕ ग्राहक</button>
+        <button class="demo-btn">याद रखें</button>
+        <button class="demo-btn">भरें</button>
+        <button class="demo-btn red">साफ</button>
+        <button class="demo-btn green">✓ हेटा पहले से सेव...</button>
+      </div>
+    </div>
+
+    <div class="demo-note">
+      <b>Note:</b> Yeh sirf visual demo preview hai. Real extension me save <b>project ke hi <code>POST /api/customers</code></b> se hota hai — isliye duplicate Aadhaar/mobile block, family linking aur validation sab project ke rules ke hisaab se chalega.
+      <div class="demo-tip">Aage kya add karna hai (extra fields, bank auto-select, slip, etc.) — bataiye, uske hisaab se final kar denge.</div>
+    </div>
+  </div>
+
+  <!-- Add Customer popup (same structure/classes as extension) -->
+  <div id="csp-addcust-overlay" style="display:none;">
+    <div id="csp-addcust-modal" role="dialog" aria-modal="true" aria-label="Naya Grahak Add Karein">
+      <div class="csp-addcust-head">
+        <div class="csp-addcust-head-left">
+          <strong>➕ नया ग्राहक जोड़ें</strong>
+          <span class="csp-addcust-sub">CSP Auto-Fill · DEMO</span>
+        </div>
+        <button type="button" class="csp-addcust-close" id="csp-addcust-close-btn" title="Band Karein (Esc)">✕</button>
+      </div>
+      <div class="csp-addcust-autofill" id="csp-addcust-autofill">
+        <span>✅ CSP se auto-filled:</span>
+        <span class="csp-addcust-chip">📱 9400000000</span>
+        <span class="csp-addcust-chip aad">🪪 9113-4435-3982</span>
+        <span style="font-weight:600;color:#0f766e;">(verify karke save karein)</span>
+      </div>
+      <div class="csp-addcust-body">
+        <div class="csp-addcust-grid">
+          <div class="csp-addcust-field full">
+            <label>Customer Name (ग्राहक का पूरा नाम) <span class="req">*</span></label>
+            <input type="text" id="csp-addcust-name" placeholder="Grahak ka poora naam" autocomplete="off" value="Nasreen">
+          </div>
+          <div class="csp-addcust-field">
+            <label>Mobile / Phone Number <span class="opt">(optional)</span></label>
+            <input type="tel" id="csp-addcust-mobile" placeholder="e.g. 9876543210" maxlength="10" inputmode="numeric" autocomplete="off" value="9400000000">
+            <span class="hint">10 digit mobile — same mobile par project ka family logic chalega.</span>
+          </div>
+          <div class="csp-addcust-field">
+            <label>Aadhaar Number <span class="opt">(optional)</span></label>
+            <input type="text" id="csp-addcust-aadhaar" placeholder="1234-5678-9012" maxlength="14" inputmode="numeric" autocomplete="off" value="9113-4435-3982">
+            <span class="hint">12 digit Aadhaar — project duplicate Aadhaar block karega.</span>
+          </div>
+          <div class="csp-addcust-field">
+            <label>🎂 Date of Birth <span class="opt">(optional)</span></label>
+            <input type="date" id="csp-addcust-dob" autocomplete="off">
+          </div>
+          <div class="csp-addcust-field">
+            <label>Email Address <span class="opt">(optional)</span></label>
+            <input type="email" id="csp-addcust-email" placeholder="customer@email.com" autocomplete="off">
+          </div>
+          <div class="csp-addcust-field full">
+            <label>Pata (Address / City) <span class="opt">(optional)</span></label>
+            <input type="text" id="csp-addcust-address" placeholder="Ghar / Dukaan ka pata" autocomplete="off">
+          </div>
+          <div class="csp-addcust-field">
+            <label>GSTIN <span class="opt">(optional)</span></label>
+            <input type="text" id="csp-addcust-gstin" placeholder="22AAAAA0000A1Z5" autocomplete="off">
+          </div>
+          <div class="csp-addcust-field">
+            <label>Credit Limit (₹) <span class="opt">(optional)</span></label>
+            <input type="number" id="csp-addcust-credit" placeholder="0.00" step="0.01" min="0">
+          </div>
+          <div class="csp-addcust-field">
+            <label>Opening Balance (₹) <span class="opt">(optional)</span></label>
+            <input type="number" id="csp-addcust-opening" placeholder="0.00" step="0.01">
+          </div>
+          <div class="csp-addcust-field">
+            <label>Opening Balance Type</label>
+            <select id="csp-addcust-baltype">
+              <option value="ToReceive">Aapko Lena Hai (Udhaar / Debit)</option>
+              <option value="ToPay">Aapko Dena Hai (Advance / Credit)</option>
+            </select>
+          </div>
+          <div class="csp-addcust-field full">
+            <label>Notes / Remarks <span class="opt">(optional)</span></label>
+            <input type="text" id="csp-addcust-notes" placeholder="Koi vishesh note..." autocomplete="off">
+          </div>
+        </div>
+      </div>
+      <div class="csp-addcust-feedback" id="csp-addcust-feedback"></div>
+      <div class="csp-addcust-foot">
+        <small>DEMO: Yeh form project ke <b>Add Customer</b> fields par bana hai. Save project API se hoga — duplicate Aadhaar/mobile aur family linking sab project rules ke hisaab se.</small>
+        <div class="csp-addcust-actions">
+          <button type="button" class="csp-addcust-btn cancel" id="csp-addcust-cancel">Cancel</button>
+          <button type="button" class="csp-addcust-btn save" id="csp-addcust-save">✓ Customer Save Karein</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const overlay = document.getElementById('csp-addcust-overlay');
+      const open = () => { overlay.style.display = 'flex'; };
+      const close = () => { overlay.style.display = 'none'; };
+      document.getElementById('demoOpenAdd').addEventListener('click', open);
+      document.getElementById('csp-addcust-close-btn').addEventListener('click', close);
+      document.getElementById('csp-addcust-cancel').addEventListener('click', close);
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+      document.getElementById('csp-addcust-save').addEventListener('click', () => {
+        const fb = document.getElementById('csp-addcust-feedback');
+        fb.className = 'csp-addcust-feedback success';
+        fb.innerHTML = '✅ Demo preview: real extension me yahan project API se customer save hoga.';
+      });
+      // Screenshot / review ke liye popup by default khula rakha hai.
+      open();
+    }());
+  </script>
+</body>
+</html>
