@@ -31,6 +31,7 @@
   .demo-btn.blue { background: #1d4ed8; border-color: #60a5fa; color: #fff; }
   .demo-btn.red { background: #b91c1c; border-color: #f87171; color: #fff; }
   .demo-btn.addcust { background: linear-gradient(135deg,#0d9488,#2563eb); border-color: #5eead4; color: #fff; box-shadow: 0 0 0 2px rgba(45,212,191,.25); }
+  .demo-btn.exists { background: linear-gradient(135deg,#b91c1c,#dc2626); border-color: #fca5a5; color: #fff; box-shadow: 0 0 0 2px rgba(248,113,113,.28); }
   .demo-memory { margin-left: auto; display: flex; align-items: center; gap: 12px; color: #cbd5e1; font-size: 12px; font-weight: 700; white-space: nowrap; flex-wrap: wrap; }
   .demo-memory b { color: #fff; font-family: ui-monospace, Consolas, monospace; letter-spacing: .04em; }
   .demo-note { margin: 18px 0 0; padding: 12px 14px; background: #ffffff; border: 1.5px dashed #94a3b8; border-radius: 10px; font-size: 12.5px; color: #334155; line-height: 1.6; }
@@ -222,8 +223,18 @@
     (function () {
       const overlay = document.getElementById('csp-addcust-overlay');
       const aadFb = document.getElementById('csp-addcust-aadhaar-feedback');
+      const addBtn = document.getElementById('demoOpenAdd');
       const open = () => { overlay.style.display = 'flex'; };
       const close = () => { overlay.style.display = 'none'; };
+
+      function setDemoAddBtn(exists) {
+        addBtn.classList.toggle('addcust', !exists);
+        addBtn.classList.toggle('exists', exists);
+        addBtn.textContent = exists ? '✓ मौजूद' : '➕ ग्राहक';
+        addBtn.title = exists
+          ? 'Yeh Aadhaar pehle se registered hai — naya customer add karne ki zaroorat nahi.'
+          : 'CSP ke Mobile/Aadhaar auto-fill karke naya grahak add karein';
+      }
 
       function bindCloseButtons(root) {
         root.querySelectorAll('[data-csp-addcust-close]').forEach((btn) => {
@@ -243,6 +254,7 @@
         aadFb.className = 'csp-addcust-check success';
         aadFb.innerHTML = '<div><b>12-Digit Aadhaar Verified:</b> Yeh Aadhaar card number bilkul unique aur valid hai.</div>';
         setDemoSave(true);
+        setDemoAddBtn(false);
       }
 
       function showRegisteredAadhaar() {
@@ -260,6 +272,7 @@
         `;
         bindCloseButtons(aadFb);
         setDemoSave(false);
+        setDemoAddBtn(true);
       }
 
       function showToast(title, message) {

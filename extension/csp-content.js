@@ -1649,6 +1649,7 @@
 
   function openAddCustomerPopup() {
     closeAddCustomerPopup();
+    setAddCustomerBtnState(false);
     // Popup append se PEHLE page ke fields pakad lein, warna apne hi inputs
     // match ho sakte hain (name/mobile/aadhaar).
     const pageMobileEl = findField("mobile");
@@ -1937,6 +1938,7 @@
         setCheck(aadhaarFeedbackEl, "", "");
         // Sirf Aadhaar-based block hatao; phone duplicate apni jagah rahega.
         if (aadhaarBlocked) { aadhaarBlocked = false; refreshSaveState(); }
+        setAddCustomerBtnState(false);
         return;
       }
       if (digits.length < 12) {
@@ -1977,10 +1979,12 @@
           <div class="csp-addcust-check-actions"><button type="button" class="csp-addcust-btn cancel" data-csp-addcust-close>✕ Close</button></div>
         `);
         aadhaarBlocked = true;
+        setAddCustomerBtnState(true);
         refreshSaveState();
       } else {
         setCheck(aadhaarFeedbackEl, "success", `<div><b>12-Digit Aadhaar Verified:</b> Yeh Aadhaar card number bilkul unique aur valid hai.</div>`);
         if (aadhaarBlocked) { aadhaarBlocked = false; refreshSaveState(); }
+        setAddCustomerBtnState(false);
       }
     }
 
@@ -3410,6 +3414,27 @@
     handle.addEventListener("pointerup", stop); handle.addEventListener("pointercancel", stop);
   }
 
+  // Toolbar ka "+ नया ग्राहक" button — Aadhaar pehle se registered mile to RED ho jata hai
+  let addCustomerBtn = null;
+
+  function setAddCustomerBtnState(exists) {
+    if (!addCustomerBtn) return;
+    addCustomerBtn.classList.toggle("success", !exists);
+    addCustomerBtn.classList.toggle("danger", exists);
+    if (exists) {
+      addCustomerBtn.dataset.fullLabel = "✓ यह ग्राहक पहले से जुड़ा है (Add नहीं करें)";
+      addCustomerBtn.dataset.shortLabel = "✓ मौजूद";
+      addCustomerBtn.title = "Yeh Aadhaar pehle se registered hai — naya customer add karne ki zaroorat nahi.";
+    } else {
+      addCustomerBtn.dataset.fullLabel = "➕ नया ग्राहक जोड़ें";
+      addCustomerBtn.dataset.shortLabel = "➕ ग्राहक";
+      addCustomerBtn.title = "CSP ke Mobile/Aadhaar auto-fill karke naya grahak add karein";
+    }
+    const panel = document.getElementById("csp-helper-panel");
+    const isBar = panel?.classList.contains("csp-bar-mode");
+    addCustomerBtn.textContent = isBar ? addCustomerBtn.dataset.shortLabel : addCustomerBtn.dataset.fullLabel;
+  }
+
   function buildPanel() {
     if (document.getElementById("csp-helper-panel")) return;
     const panel = document.createElement("section"); panel.id = "csp-helper-panel";
@@ -3466,9 +3491,10 @@
       btn("Balance Enquiry · Alt+1", () => showStatus(clickTab("Balance Enquiry", true) ? "Balance Enquiry चुना गया।" : "Balance Enquiry टैब नहीं मिला।"), "", "Balance", "Balance Enquiry (Alt+1)"),
       btn("Cash Withdrawal · Alt+2", () => showStatus(clickTab("Cash Withdrawal", true) ? "Cash Withdrawal चुना गया।" : "Cash Withdrawal टैब नहीं मिला।"), "", "Cash", "Cash Withdrawal (Alt+2)")
     );
+    addCustomerBtn = btn("➕ नया ग्राहक जोड़ें", openAddCustomerPopup, "success", "➕ ग्राहक", "CSP ke Mobile/Aadhaar auto-fill karke naya grahak add karein");
     panel.querySelector("#csp-helper-customer").append(
       btn("🔍 CRM Search", openCrmSearchPopup, "subtle", "🔍", "Local CRM (localhost:4000) se customer search karein (Shortcut: Q)"),
-      btn("➕ नया ग्राहक जोड़ें", openAddCustomerPopup, "success", "➕ ग्राहक", "CSP ke Mobile/Aadhaar auto-fill karke naya grahak add karein"),
+      addCustomerBtn,
       btn("याद रखें", rememberManually, "", "याद रखें", "वर्तमान फॉर्म का डेटा याद रखें"),
       btn("दूसरे फॉर्म में भरें", fillManually, "", "भरें", "याद किया गया डेटा इस फॉर्म में भरें"),
       btn("ग्राहक डेटा साफ करें", async () => { clearTimeout(saveTimer); liveAadhaarDigits = ""; await clearSessionFallback(); await send("CSP_SESSION_CLEAR"); selectedBank = ""; bankCategory = ""; lastSavedSignature = ""; renderMemory({}, false); logEvent("INFO", "session:cleared"); showStatus("ग्राहक डेटा साफ कर दिया गया।"); }, "danger", "साफ", "याद किया गया ग्राहक डेटा साफ करें")

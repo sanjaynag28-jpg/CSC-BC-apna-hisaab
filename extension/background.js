@@ -971,7 +971,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         'CSP_SESSION_SAVE', 'CSP_SESSION_GET', 'CSP_SESSION_CLEAR',
         'CSP_LOG_PUSH', 'CSP_LOG_EXPORT_NOW', 'CSP_LOG_CLEAR',
         'CSP_LICENSE_GET', 'CSP_LICENSE_SET_KEY', 'CSP_LICENSE_CHECK_NOW', 'CSP_LICENSE_CLEAR_KEY', 'CSP_LICENSE_SET_CSCID',
-        'CSP_FILL_AADHAAR_MAIN', 'CRM_SEARCH_CUSTOMER', 'CRM_ADD_CUSTOMER'
+        'CSP_FILL_AADHAAR_MAIN', 'CRM_SEARCH_CUSTOMER', 'CRM_ADD_CUSTOMER',
+        'CRM_CHECK_PHONE', 'CRM_CHECK_AADHAAR'
     ];
     if (!handled.includes(msg?.type)) return false;
 
