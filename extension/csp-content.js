@@ -301,6 +301,7 @@
       bankCategory = next.bankCategory ?? "";
       lastSavedSignature = JSON.stringify([next.mobile || "", next.aadhaar || "", next.bank || "", next.bankCategory || ""]);
       renderMemory(next, true);
+      checkAadhaarForToolbar(next.aadhaar);
       showStatus("✓ डेटा अपने आप सेव हो गया।");
       logEvent("INFO", r.ok ? "save:ok" : "save:local_fallback", {
         mobile: maskPII(next.mobile),
@@ -543,6 +544,75 @@
   async function refreshMemory() {
     const d = await getData();
     renderMemory(d, !!(d.mobile || d.aadhaar || d.bank));
+    const domDigits = readLiveAadhaarDigits();
+    checkAadhaarForToolbar(domDigits || d.aadhaar);
+  }
+
+  // Aadhaar capture hote hi toolbar button ke liye turant DB check
+  let lastToolbarAadhaarChecked = "";
+  let toolbarAadhaarCheckSeq = 0;
+
+  // CSP form me jo Aadhaar hai (masked ho to liveAadhaarDigits buffer se) 12 digit nikalo
+  function readLiveAadhaarDigits() {
+    let raw = String(liveAadhaarDigits || "").replace(/\D/g, "");
+    if (raw.length < 12) {
+      const mobileEl = findField("mobile");
+      const aadhaarEl = findField("aadhaar", mobileEl);
+      raw = String(aadhaarEl?.value || "").replace(/\D/g, "");
+    }
+    return raw.length >= 12 ? raw.slice(-12) : "";
+  }
+
+  function checkAadhaarFromDom() {
+    const digits = readLiveAadhaarDigits();
+    if (digits) checkAadhaarForToolbar(digits);
+    else if (lastToolbarAadhaarChecked) checkAadhaarForToolbar("");
+  }
+
+  async function checkAadhaarForToolbar(rawAadhaar, opts) {
+    const notify = !!opts?.notify;
+    const digits = String(rawAadhaar || "").replace(/\D/g, "").slice(-12);
+    const seq = ++toolbarAadhaarCheckSeq;
+    if (digits.length !== 12) {
+      lastToolbarAadhaarChecked = "";
+      setAddCustomerBtnState(false);
+      return;
+    }
+    if (digits === lastToolbarAadhaarChecked) {
+      // Panel dobara bana ho to bhi red/lock state wapas lagao
+      setAddCustomerBtnState(addCustomerExists, toolbarCustomerInfo);
+      return;
+    }
+    lastToolbarAadhaarChecked = digits;
+
+    let res = null;
+    try {
+      res = await send("CRM_CHECK_AADHAAR", { value: digits });
+    } catch (_) { }
+    if (seq !== toolbarAadhaarCheckSeq) return; // purana response ignore
+
+    if (!res?.ok || !res.data) {
+      // Server offline / login issue — button lock mat karo, baad me retry hoga
+      lastToolbarAadhaarChecked = "";
+      setAddCustomerBtnState(false);
+      return;
+    }
+
+    if (res.data.exists) {
+      const wasLocked = addCustomerExists;
+      const c = res.data.customer || {};
+      setAddCustomerBtnState(true, c || null);
+      logEvent("INFO", "toolbarAadhaar:registered", { customerId: c.CustomerID });
+      if (!wasLocked && notify) {
+        showAddCustomerToast(
+          "info",
+          "🔒 Customer Pehle Se Maujood Hai",
+          `${c.CustomerName || "Yeh grahak"}${c.CustomerID ? ` (ID #${c.CustomerID})` : ""}${c.Phone ? ` · Mobile ${c.Phone}` : ""} — naya customer add karne ki zaroorat nahi.`
+        );
+      }
+    } else {
+      setAddCustomerBtnState(false);
+    }
   }
 
   function isCustomerField(el) {
@@ -553,6 +623,11 @@
   }
 
   let liveAadhaarDigits = "";
+
+  // Toolbar ka "+ नया ग्राहक" button — Aadhaar pehle se registered mile to RED + LOCK ho jata hai
+  let addCustomerBtn = null;
+  let addCustomerExists = false;
+  let toolbarCustomerInfo = null;
 
   function isMaskedValue(val) {
     return /[xX*•]/.test(String(val || ""));
@@ -652,10 +727,16 @@
   const onInput = e => {
     if (e.target.matches?.("input,textarea") && isCustomerField(e.target)) {
       pauseAutoUntilTabSwitch = false;
+      const mobileEl = findField("mobile");
+      const aadhaarEl = findField("aadhaar", mobileEl);
       if ((e.target.value || "").trim() === "") {
-        const mobileEl = findField("mobile");
-        const aadhaarEl = findField("aadhaar", mobileEl);
         if (e.target === aadhaarEl) liveAadhaarDigits = "";
+      }
+      // Aadhaar 12 digit complete hote hi TURANT toolbar button ke liye DB check
+      if (e.target === aadhaarEl) {
+        const raw = String(liveAadhaarDigits || e.target.value || "").replace(/\D/g, "");
+        if (raw.length >= 12) checkAadhaarForToolbar(raw.slice(-12), { notify: true });
+        else checkAadhaarForToolbar("");
       }
       scheduleAutoSave(autoSaveDelayMs, true);
     }
@@ -3414,17 +3495,32 @@
     handle.addEventListener("pointerup", stop); handle.addEventListener("pointercancel", stop);
   }
 
-  // Toolbar ka "+ नया ग्राहक" button — Aadhaar pehle se registered mile to RED ho jata hai
-  let addCustomerBtn = null;
+  // Toolbar ka "+ नया ग्राहक" button — Aadhaar pehle se registered mile to RED + LOCK ho jata hai
+  function onAddCustomerButtonClick() {
+    if (addCustomerExists) {
+      const c = toolbarCustomerInfo || {};
+      showAddCustomerToast(
+        "info",
+        "🔒 Customer Pehle Se Maujood Hai",
+        `${c.CustomerName || "Yeh grahak"}${c.CustomerID ? ` (ID #${c.CustomerID})` : ""}${c.Phone ? ` · Mobile ${c.Phone}` : ""} — naya customer add karne ki zaroorat nahi.`
+      );
+      return;
+    }
+    openAddCustomerPopup();
+  }
 
-  function setAddCustomerBtnState(exists) {
+  function setAddCustomerBtnState(exists, customer) {
+    addCustomerExists = !!exists;
+    if (customer !== undefined) toolbarCustomerInfo = customer || null;
     if (!addCustomerBtn) return;
     addCustomerBtn.classList.toggle("success", !exists);
     addCustomerBtn.classList.toggle("danger", exists);
+    addCustomerBtn.classList.toggle("csp-helper-btn-locked", exists);
     if (exists) {
-      addCustomerBtn.dataset.fullLabel = "✓ यह ग्राहक पहले से जुड़ा है (Add नहीं करें)";
-      addCustomerBtn.dataset.shortLabel = "✓ मौजूद";
-      addCustomerBtn.title = "Yeh Aadhaar pehle se registered hai — naya customer add karne ki zaroorat nahi.";
+      const c = toolbarCustomerInfo || {};
+      addCustomerBtn.dataset.fullLabel = "🔒 यह ग्राहक पहले से मौजूद है — Add नहीं करें";
+      addCustomerBtn.dataset.shortLabel = "🔒 मौजूद";
+      addCustomerBtn.title = `Customer pehle se maujood hai${c.CustomerName ? `: ${c.CustomerName}` : ""}${c.CustomerID ? ` (ID #${c.CustomerID})` : ""}${c.Phone ? `, Mobile ${c.Phone}` : ""}. Naya add karne ki zaroorat nahi.`;
     } else {
       addCustomerBtn.dataset.fullLabel = "➕ नया ग्राहक जोड़ें";
       addCustomerBtn.dataset.shortLabel = "➕ ग्राहक";
@@ -3491,7 +3587,8 @@
       btn("Balance Enquiry · Alt+1", () => showStatus(clickTab("Balance Enquiry", true) ? "Balance Enquiry चुना गया।" : "Balance Enquiry टैब नहीं मिला।"), "", "Balance", "Balance Enquiry (Alt+1)"),
       btn("Cash Withdrawal · Alt+2", () => showStatus(clickTab("Cash Withdrawal", true) ? "Cash Withdrawal चुना गया।" : "Cash Withdrawal टैब नहीं मिला।"), "", "Cash", "Cash Withdrawal (Alt+2)")
     );
-    addCustomerBtn = btn("➕ नया ग्राहक जोड़ें", openAddCustomerPopup, "success", "➕ ग्राहक", "CSP ke Mobile/Aadhaar auto-fill karke naya grahak add karein");
+    addCustomerBtn = btn("➕ नया ग्राहक जोड़ें", onAddCustomerButtonClick, "success", "➕ ग्राहक", "CSP ke Mobile/Aadhaar auto-fill karke naya grahak add karein");
+    setAddCustomerBtnState(addCustomerExists, toolbarCustomerInfo);
     panel.querySelector("#csp-helper-customer").append(
       btn("🔍 CRM Search", openCrmSearchPopup, "subtle", "🔍", "Local CRM (localhost:4000) se customer search karein (Shortcut: Q)"),
       addCustomerBtn,
@@ -3685,7 +3782,7 @@
     applyLicenseState();
     syncDetectedCscId();
     clearInterval(cscPollTimer);
-    cscPollTimer = setInterval(() => { syncDetectedCscId(); }, 3500);
+    cscPollTimer = setInterval(() => { syncDetectedCscId(); checkAadhaarFromDom(); }, 3500);
     refreshMemory();
     if (licenseAllowed) {
       if (extensionEnabled) {

@@ -15,6 +15,8 @@
 #csp-helper-panel .csp-helper-btn:hover{filter:brightness(1.12)}
 #csp-helper-panel .csp-helper-btn.danger{background:#9e3445;grid-column:1/-1}
 #csp-helper-panel .csp-helper-btn.success{background:#1b7d4c;grid-column:1/-1}
+#csp-helper-panel .csp-helper-btn.csp-helper-btn-locked{background:#b91c1c;border:1px solid #fca5a5;cursor:not-allowed;box-shadow:0 0 0 2px rgba(248,113,113,.28)}
+#csp-helper-panel .csp-helper-btn.csp-helper-btn-locked:hover{filter:none}
 #csp-helper-panel .csp-helper-logs{display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin-top:7px}
 #csp-helper-panel .csp-helper-btn.subtle{background:#253564;border:1px solid #3f5594;min-height:30px;padding:5px 8px;font-size:calc(var(--csp-fs) - 2px)}
 #csp-helper-panel .csp-helper-toggle{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:calc(var(--csp-fs) - 2px);color:#dbe5ff;cursor:pointer;user-select:none}
