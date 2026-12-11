@@ -1457,7 +1457,6 @@ function triggerAgentSyncSoon(delayMs = 400) {
  * it to finish before starting a fresh exchange that includes this new row.
  */
 async function syncAgentNowForSn(options = {}) {
-    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 1500;
     const inFlightWaitMs = Number(options.inFlightWaitMs) > 0 ? Number(options.inFlightWaitMs) : 5000;
     try {
         const db = getDb();
@@ -1465,6 +1464,13 @@ async function syncAgentNowForSn(options = {}) {
         if (!cfg.syncEnabled || cfg.syncRole !== 'AGENT' || !cfg.masterUrl) {
             return { ok: false, skipped: true };
         }
+        // Master ONLINE hai to official number slip se pehle lene ke liye 3s tak wait.
+        // OFFLINE hai to chhota timeout hi rakhein taaki slip/kaam na ruke
+        // (PENDING number jayega aur 15s reconciliation me official ho jayega).
+        const peerOnline = String(cfg.lastPeerStatus || '').toUpperCase() === 'ONLINE';
+        const timeoutMs = Number(options.timeoutMs) > 0
+            ? Number(options.timeoutMs)
+            : (peerOnline ? 3000 : 1500);
         if (syncSoonTimer) {
             clearTimeout(syncSoonTimer);
             syncSoonTimer = null;

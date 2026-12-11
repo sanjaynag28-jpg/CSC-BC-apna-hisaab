@@ -247,11 +247,12 @@
   position:fixed;inset:0;z-index:2147483647;
   background:rgba(15,23,42,.55);backdrop-filter:blur(4px);
   display:flex;align-items:flex-start;justify-content:center;
-  padding:28px 16px 24px;overflow-y:auto;
+  /* Neeche CSP bar ki jagah chhod dein taaki Save button chhupe na */
+  padding:10px 16px 76px;overflow-y:auto;
   font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
 }
 #csp-addcust-modal{
-  width:100%;max-width:800px;max-height:calc(100vh - 52px);
+  width:100%;max-width:800px;max-height:calc(100vh - 92px);
   background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:16px;
   box-shadow:0 24px 64px rgba(15,23,42,.3);overflow:hidden;
   display:flex;flex-direction:column;animation:cspNotifPop .15s ease-out;
@@ -443,6 +444,6 @@
 @media (max-width:640px){
   .csp-addcust-grid{grid-template-columns:1fr;}
   .csp-addcust-family-grid{grid-template-columns:1fr;}
-  #csp-addcust-modal{max-height:calc(100vh - 24px);}
-  #csp-addcust-overlay{padding:12px 10px;}
+  #csp-addcust-modal{max-height:calc(100vh - 80px);}
+  #csp-addcust-overlay{padding:8px 10px 68px;}
 }

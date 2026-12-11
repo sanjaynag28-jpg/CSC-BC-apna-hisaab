@@ -73,6 +73,8 @@
 
   async function loadPrefs() {
     try {
+      // 100% Live DB mode: purane browser caches (Aadhaar registry / CRM customer rows) hata dein
+      try { await chrome.storage.local.remove(["cmKnownAadhaarMap", "cspCrmCustomersCache"]); } catch (_) { }
       const r = await chrome.storage.local.get([
         "cspAutoSkipPopups", "cspPreferredDevice", "cspPanelMode",
         "cspFontSizePx", "cspAutoSaveDelayMs", "cspExtensionEnabled", "cspAutoLogMode",
@@ -236,13 +238,13 @@
   window.addEventListener("error", onWinError);
   window.addEventListener("unhandledrejection", onUnhandledRejection);
 
-  const send = (type, data) => new Promise(resolve => {
+  const send = (type, data, timeoutMs) => new Promise(resolve => {
     let settled = false;
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
       resolve({ ok: false, error: "timeout", timeout: true });
-    }, 4500);
+    }, Number(timeoutMs) > 0 ? Number(timeoutMs) : 4500);
     const done = (val) => {
       if (settled) return;
       settled = true;
@@ -544,13 +546,94 @@
   async function refreshMemory() {
     const d = await getData();
     renderMemory(d, !!(d.mobile || d.aadhaar || d.bank));
+    // Har baar force re-fetch karein taaki lock kabhi cache ki wajah se nauchte
     const domDigits = readLiveAadhaarDigits();
-    checkAadhaarForToolbar(domDigits || d.aadhaar);
+    checkAadhaarForToolbar(domDigits || d.aadhaar, { force: true });
   }
 
   // Aadhaar capture hote hi toolbar button ke liye turant DB check
   let lastToolbarAadhaarChecked = "";
   let toolbarAadhaarCheckSeq = 0;
+
+  // Session-only "registered Aadhaar" registry (in-memory, NO browser cache).
+  // API fail/timeout ho jaye to bhi isi page session me lock bana rahe.
+  // Har baar asli data sirf live DB check se aata hai.
+  let knownAadhaarMap = {};
+
+  async function loadKnownAadhaarMap() {
+    return knownAadhaarMap;
+  }
+
+  function getRegisteredAadhaar(digits) {
+    const key = String(digits || "").replace(/\D/g, "").slice(-12);
+    if (key.length !== 12) return null;
+    return knownAadhaarMap[key] || null;
+  }
+
+  async function rememberRegisteredAadhaar(digits, customer) {
+    const key = String(digits || "").replace(/\D/g, "").slice(-12);
+    if (key.length !== 12) return;
+    const c = customer || {};
+    knownAadhaarMap[key] = {
+      CustomerID: c.CustomerID ?? c.CustomerId ?? null,
+      CustomerName: c.CustomerName || "",
+      Phone: c.Phone || "",
+      at: Date.now()
+    };
+    const keys = Object.keys(knownAadhaarMap);
+    if (keys.length > 500) {
+      keys.sort((a, b) => (knownAadhaarMap[a]?.at || 0) - (knownAadhaarMap[b]?.at || 0));
+      keys.slice(0, keys.length - 500).forEach((k) => delete knownAadhaarMap[k]);
+    }
+  }
+
+  async function forgetRegisteredAadhaar(digits) {
+    const key = String(digits || "").replace(/\D/g, "").slice(-12);
+    if (key.length !== 12) return;
+    delete knownAadhaarMap[key];
+  }
+
+  function notifyRegisteredCustomer(customer) {
+    const c = customer || {};
+    showAddCustomerToast(
+      "info",
+      "🔒 Customer Pehle Se Maujood Hai",
+      `${c.CustomerName || "Yeh grahak"}${c.CustomerID ? ` (ID #${c.CustomerID})` : ""}${c.Phone ? ` · Mobile ${c.Phone}` : ""} — naya customer add karne ki zaroorat nahi.`
+    );
+  }
+
+  // Background message fail ho jaye (purana extension load / port closed) to seedha API se check
+  async function directCrmGet(path, timeoutMs = 4000) {
+    let bases = [];
+    try {
+      const cfg = await chrome.storage.local.get("cm_server_url");
+      const configured = String(cfg?.cm_server_url || "").trim().replace(/\/+$/, "");
+      if (configured) bases.push(configured);
+    } catch (_) { }
+    ["http://127.0.0.1:4000", "http://localhost:4000", "http://127.0.0.1:3000", "http://localhost:3000"]
+      .forEach((b) => { if (!bases.includes(b)) bases.push(b); });
+
+    for (const base of bases) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const resp = await fetch(`${base}${path}`, {
+          method: "GET",
+          credentials: "include",
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+          signal: ctrl.signal
+        });
+        clearTimeout(timer);
+        if (!resp.ok) continue;
+        const json = await resp.json().catch(() => null);
+        if (json && json.success) return json;
+      } catch (_) {
+        clearTimeout(timer);
+      }
+    }
+    return null;
+  }
 
   // CSP form me jo Aadhaar hai (masked ho to liveAadhaarDigits buffer se) 12 digit nikalo
   function readLiveAadhaarDigits() {
@@ -568,7 +651,9 @@
 
   function checkAadhaarFromDom() {
     const digits = readLiveAadhaarDigits();
-    if (digits) checkAadhaarForToolbar(digits);
+    // Har 3.5s scan par bhi DB se force re-fetch karein — taaki save ke baad lock
+    // cache ki wajah se na chute, aur popup band hone ke baad bhi laga rahe.
+    if (digits) checkAadhaarForToolbar(digits, { force: true });
     else if (lastToolbarAadhaarChecked) checkAadhaarForToolbar("");
   }
 
@@ -578,8 +663,13 @@
     const digits = String(rawAadhaar || "").replace(/\D/g, "").slice(-12);
     if (digits.length !== 12) {
       ++toolbarAadhaarCheckSeq; // chalu request ka purana response ignore ho
+      const prevDigits = lastToolbarAadhaarChecked;
       lastToolbarAadhaarChecked = "";
-      setAddCustomerBtnState(false);
+      // DigiPay field ko mask/clear kar de to DOM se digits gayab ho jaate hain.
+      // Agar pehle check hua Aadhaar registered hai to lock banaye rakhein.
+      const prevKnown = prevDigits ? getRegisteredAadhaar(prevDigits) : null;
+      if (prevKnown) setAddCustomerBtnState(true, prevKnown);
+      else setAddCustomerBtnState(false);
       return;
     }
     if (digits === lastToolbarAadhaarChecked && !force) {
@@ -587,19 +677,37 @@
       setAddCustomerBtnState(addCustomerExists, toolbarCustomerInfo);
       return;
     }
+
+    await loadKnownAadhaarMap();
+
+    // Pehle local registry dekho — network fail ho to bhi lock turant lage
+    const known = getRegisteredAadhaar(digits);
+    if (known) {
+      const wasLocked = addCustomerExists;
+      setAddCustomerBtnState(true, known);
+      if (!wasLocked && notify) notifyRegisteredCustomer(known);
+    }
+
     const seq = ++toolbarAadhaarCheckSeq;
     lastToolbarAadhaarChecked = digits;
 
+    const directPromise = directCrmGet(`/api/customers/check-aadhaar?aadhaar=${encodeURIComponent(digits)}`, 4000).catch(() => null);
     let res = null;
     try {
-      res = await send("CRM_CHECK_AADHAAR", { value: digits });
+      res = await send("CRM_CHECK_AADHAAR", { value: digits }, 6000);
     } catch (_) { }
+    if (!res?.ok || !res.data) {
+      const direct = await directPromise;
+      if (direct) res = { ok: true, data: direct };
+    }
     if (seq !== toolbarAadhaarCheckSeq) return; // purana response ignore
 
     if (!res?.ok || !res.data) {
-      // Server offline / login issue — button lock mat karo, baad me retry hoga
+      // Server offline / timeout — registry ka lock mat todo, sirf retry schedule karo
+      logEvent("WARN", "toolbarAadhaar:fail", { error: String(res?.error || "no response").slice(0, 120) });
+      if (notify) showStatus("⚠ Aadhaar check nahi hua — internet/server connection dekhein.");
+      if (!getRegisteredAadhaar(digits)) setAddCustomerBtnState(false);
       lastToolbarAadhaarChecked = "";
-      setAddCustomerBtnState(false);
       return;
     }
 
@@ -607,16 +715,21 @@
       const wasLocked = addCustomerExists;
       const c = res.data.customer || {};
       setAddCustomerBtnState(true, c || null);
+      rememberRegisteredAadhaar(digits, c);
       logEvent("INFO", "toolbarAadhaar:registered", { customerId: c.CustomerID });
-      if (!wasLocked && notify) {
-        showAddCustomerToast(
-          "info",
-          "🔒 Customer Pehle Se Maujood Hai",
-          `${c.CustomerName || "Yeh grahak"}${c.CustomerID ? ` (ID #${c.CustomerID})` : ""}${c.Phone ? ` · Mobile ${c.Phone}` : ""} — naya customer add karne ki zaroorat nahi.`
-        );
-      }
+      if (!wasLocked && notify) notifyRegisteredCustomer(c);
     } else {
-      setAddCustomerBtnState(false);
+      // Abhi abhi add/save hua Aadhaar server replica lag ki wajah se na mile to
+      // bhi lock na chute. 2 minute baad normal unlock ho jayega.
+      const knownRec = getRegisteredAadhaar(digits);
+      const recentlySaved = knownRec && (Date.now() - (knownRec.at || 0) < 2 * 60 * 1000);
+      if (recentlySaved) {
+        setAddCustomerBtnState(true, knownRec);
+        logEvent("INFO", "toolbarAadhaar:notYetSynced", { customerId: knownRec.CustomerID });
+      } else {
+        forgetRegisteredAadhaar(digits);
+        setAddCustomerBtnState(false);
+      }
     }
   }
 
@@ -1528,44 +1641,12 @@
     const statusBadge = document.getElementById("csp-crm-server-status");
     const closeBtn = document.getElementById("csp-crm-close-btn");
 
-    const CRM_CACHE_KEY = "cspCrmCustomersCache";
-    const cacheCrmRows = async (rows) => {
-      if (!Array.isArray(rows) || !rows.length) return;
-      try {
-        const stored = await chrome.storage.local.get(CRM_CACHE_KEY);
-        const existing = Array.isArray(stored?.[CRM_CACHE_KEY]) ? stored[CRM_CACHE_KEY] : [];
-        const map = new Map();
-        const keyOf = (c) => String(c?.id || c?.aadhaarNumber || c?.mobileNumber || c?.customerName || "").trim().toLowerCase();
-        for (const c of [...rows, ...existing]) {
-          const k = keyOf(c);
-          if (!k || map.has(k)) continue;
-          map.set(k, c);
-          if (map.size >= 250) break;
-        }
-        await chrome.storage.local.set({ [CRM_CACHE_KEY]: Array.from(map.values()) });
-      } catch (_) { }
-    };
-    const searchCrmCache = async (q) => {
-      try {
-        const stored = await chrome.storage.local.get(CRM_CACHE_KEY);
-        const list = Array.isArray(stored?.[CRM_CACHE_KEY]) ? stored[CRM_CACHE_KEY] : [];
-        const needle = String(q || "").trim().toLowerCase();
-        if (!needle) return list.slice(0, 15);
-        return list.filter(c => {
-          const hay = [c?.customerName, c?.mobileNumber, c?.aadhaarNumber, c?.bankName].map(v => String(v || "").toLowerCase()).join(" ");
-          return hay.includes(needle);
-        }).slice(0, 15);
-      } catch (_) {
-        return [];
-      }
-    };
-
     const setServerStatus = (isOnline, errText = "", meta = {}) => {
       if (!statusBadge) return;
       statusBadge.classList.remove("online", "offline");
       if (isOnline) {
         statusBadge.classList.add("online");
-        statusBadge.textContent = meta.cached ? "🟡 Server 4000 Offline (Cached)" : "🟢 Server 4000 Connected";
+        statusBadge.textContent = "🟢 Server 4000 Connected";
       } else {
         statusBadge.classList.add("offline");
         if (meta.needLogin) statusBadge.textContent = "🔐 CRM Login Required";
@@ -1609,15 +1690,6 @@
       }
       if (seq !== reqSeq || !listEl) return;
 
-      let fromCache = false;
-      if ((!res || !res.ok) && !res?.needLogin && !res?.extInvalid) {
-        const cachedRows = await searchCrmCache(q);
-        if (cachedRows.length) {
-          res = { ok: true, data: cachedRows };
-          fromCache = true;
-        }
-      }
-
       if (!res || !res.ok) {
         setServerStatus(false, res?.error || "", { needLogin: res?.needLogin, extInvalid: res?.extInvalid });
         const msg = res?.extInvalid
@@ -1627,10 +1699,7 @@
         return;
       }
 
-      if (!fromCache && Array.isArray(res.data) && res.data.length) {
-        cacheCrmRows(res.data);
-      }
-      setServerStatus(true, "", { cached: fromCache });
+      setServerStatus(true);
       const rows = Array.isArray(res.data) ? res.data : [];
       if (!rows.length) {
         listEl.innerHTML = `<div class="csp-crm-empty">Koi customer nahi mila. Name, Mobile ya Aadhaar ke digits check karein.</div>`;
@@ -2053,15 +2122,39 @@
       }
 
       setCheck(aadhaarFeedbackEl, "info", `<span class="csp-addcust-spin"></span> Database me 12-digit Aadhaar verify ho raha hai…`);
+      const directPromise = directCrmGet(`/api/customers/check-aadhaar?aadhaar=${encodeURIComponent(digits)}`, 4000).catch(() => null);
       let res = null;
       try {
-        res = await send("CRM_CHECK_AADHAAR", { value: digits });
+        res = await send("CRM_CHECK_AADHAAR", { value: digits }, 6000);
       } catch (err) {
         res = { ok: false, error: String(err?.message || err) };
+      }
+      if (!res?.ok || !res.data) {
+        const direct = await directPromise;
+        if (direct) res = { ok: true, data: direct };
       }
       if (seq !== aadhaarCheckSeq) return;
 
       if (!res?.ok || !res.data) {
+        // API fail ho to local registry se pehle se registered customer dikhao
+        await loadKnownAadhaarMap();
+        const known = getRegisteredAadhaar(digits);
+        if (known) {
+          setCheck(aadhaarFeedbackEl, "error", `
+            <div><b>🚫 Yeh Aadhaar pehle se registered hai:</b></div>
+            <div class="csp-addcust-dup-card">
+              <div><span>Naam</span><b>${esc(known.CustomerName || "—")}</b></div>
+              <div><span>Customer ID</span><b>#${esc(known.CustomerID ?? "—")}</b></div>
+              <div><span>Mobile</span><b>${esc(known.Phone || "—")}</b></div>
+            </div>
+            <div>Yeh jaankari local registry se hai (server abhi reply nahi de raha). Naya customer add nahi hoga.</div>
+            <div class="csp-addcust-check-actions"><button type="button" class="csp-addcust-btn cancel" data-csp-addcust-close>✕ Close</button></div>
+          `);
+          aadhaarBlocked = true;
+          setAddCustomerBtnState(true, known);
+          refreshSaveState();
+          return;
+        }
         setCheck(aadhaarFeedbackEl, "info", `ℹ️ Aadhaar check abhi nahi hua (${esc(res?.error || "server offline")}).`);
         return;
       }
@@ -2085,11 +2178,13 @@
           <div class="csp-addcust-check-actions"><button type="button" class="csp-addcust-btn cancel" data-csp-addcust-close>✕ Close</button></div>
         `);
         aadhaarBlocked = true;
-        setAddCustomerBtnState(true);
+        rememberRegisteredAadhaar(digits, dup);
+        setAddCustomerBtnState(true, dup);
         refreshSaveState();
       } else {
         setCheck(aadhaarFeedbackEl, "success", `<div><b>12-Digit Aadhaar Verified:</b> Yeh Aadhaar card number bilkul unique aur valid hai.</div>`);
         if (aadhaarBlocked) { aadhaarBlocked = false; refreshSaveState(); }
+        forgetRegisteredAadhaar(digits);
         setAddCustomerBtnState(false);
       }
     }
@@ -2108,9 +2203,8 @@
     });
     nameInput?.addEventListener("blur", () => applyTitleCaseToInput(nameInput));
 
-    overlay.addEventListener("click", (e) => {
-      if (e.target === overlay) closeAddCustomerPopup();
-    });
+    // Bahar click karne par modal band NA ho — sirf ✕ / Cancel / Esc se band ho,
+    // taaki galti se click hone par bhara hua form na ud jaye.
     $("csp-addcust-close-btn")?.addEventListener("click", closeAddCustomerPopup);
     $("csp-addcust-cancel")?.addEventListener("click", closeAddCustomerPopup);
 
@@ -2251,6 +2345,8 @@
         logEvent("INFO", "addCustomer:success", { customerId: custId });
         // Turant lock (saved data se), phir DB se force re-fetch karke confirm
         if (cleanAadhaar.length === 12) {
+          ++aadhaarCheckSeq; // pehle se chalu popup Aadhaar check ka purana response ignore ho
+          rememberRegisteredAadhaar(cleanAadhaar, { CustomerID: custId, CustomerName: custName, Phone: phone });
           setAddCustomerBtnState(true, { ...cust, CustomerID: custId, CustomerName: custName, Phone: phone });
           lastToolbarAadhaarChecked = "";
           checkAadhaarForToolbar(cleanAadhaar, { force: true });
@@ -2265,8 +2361,8 @@
           saveBtn.disabled = true;
           saveBtn.textContent = "✓ Save Ho Gaya";
         }
-        // Toast dikhne ke baad popup khud band ho jaaye
-        setTimeout(() => closeAddCustomerPopup(), 1200);
+        // Save hone par modal band ho jaye (bahar click se nahi).
+        closeAddCustomerPopup();
       } else {
         const errMsg = res?.error || "Customer save nahi ho paya.";
         showFeedback("error", `⚠ ${String(errMsg).replace(/</g, "&lt;")}${res?.needLogin ? "<br><small>Local CRM me login karein ya extension Options me API Token set karein.</small>" : ""}`);
@@ -2346,6 +2442,7 @@
     if (!manual && !extensionEnabled) return "";
     const modals = findVisibleModals();
     for (const modal of modals) {
+      if (modal.closest?.("#csp-addcust-overlay")) continue; // apna Add Customer modal kabhi na band karein
       const txt = norm(modal.innerText || modal.textContent);
 
       // 0. DigiPay "Kindly Choose <Mantra/Startek/Morpho/...> Device..." popup -> click Okay & select that exact device!
@@ -2794,6 +2891,8 @@
     clearTimeout(popupSweepTimer);
     popupSweepTimer = setTimeout(() => {
       if (!licenseAllowed || !extensionEnabled || isTransactionResultVisible() || isLoginPage()) return;
+      // Add Customer modal khula hai to jab tak user save/close na kare, koi auto action na ho
+      if (document.getElementById("csp-addcust-overlay")) return;
 
       // DigiPay Web (digipayweb.csccloud.in): NO login banner popups, NO Choose Device -> only auto-open AEPS from /dashboard
       if (IS_DIGIPAY_WEB) {
@@ -3625,12 +3724,15 @@
     );
     addCustomerBtn = btn("➕ नया ग्राहक जोड़ें", onAddCustomerButtonClick, "success", "➕ ग्राहक", "CSP ke Mobile/Aadhaar auto-fill karke naya grahak add karein");
     setAddCustomerBtnState(addCustomerExists, toolbarCustomerInfo);
+    // Foorced immediate check — ticket: lock nahi laga pada page refresh ke baad.
+    // Isse button pe lock shuru se dikhega aur 3.5s scan bhi force-re-fetch karega.
+    checkAadhaarFromDom();
     panel.querySelector("#csp-helper-customer").append(
       btn("🔍 CRM Search", openCrmSearchPopup, "subtle", "🔍", "Local CRM (localhost:4000) se customer search karein (Shortcut: Q)"),
       addCustomerBtn,
       btn("याद रखें", rememberManually, "", "याद रखें", "वर्तमान फॉर्म का डेटा याद रखें"),
       btn("दूसरे फॉर्म में भरें", fillManually, "", "भरें", "याद किया गया डेटा इस फॉर्म में भरें"),
-      btn("ग्राहक डेटा साफ करें", async () => { clearTimeout(saveTimer); liveAadhaarDigits = ""; await clearSessionFallback(); await send("CSP_SESSION_CLEAR"); selectedBank = ""; bankCategory = ""; lastSavedSignature = ""; renderMemory({}, false); logEvent("INFO", "session:cleared"); showStatus("ग्राहक डेटा साफ कर दिया गया।"); }, "danger", "साफ", "याद किया गया ग्राहक डेटा साफ करें")
+      btn("ग्राहक डेटा साफ करें", async () => { clearTimeout(saveTimer); liveAadhaarDigits = ""; lastToolbarAadhaarChecked = ""; setAddCustomerBtnState(false); await clearSessionFallback(); await send("CSP_SESSION_CLEAR"); selectedBank = ""; bankCategory = ""; lastSavedSignature = ""; renderMemory({}, false); logEvent("INFO", "session:cleared"); showStatus("ग्राहक डेटा साफ कर दिया गया।"); }, "danger", "साफ", "याद किया गया ग्राहक डेटा साफ करें")
     );
     panel.querySelector("#csp-helper-logs").append(
       btn("📋 लॉग कॉपी", copyLogs, "subtle", "📋", "लॉग कॉपी करें"),
