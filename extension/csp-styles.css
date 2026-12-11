@@ -316,8 +316,85 @@
 .csp-addcust-btn:disabled{opacity:.55;cursor:not-allowed;filter:none;}
 .csp-addcust-btn.cancel{background:#ffffff;border:1.5px solid #cbd5e1;color:#334155;}
 .csp-addcust-btn.save{background:linear-gradient(135deg,#0d9488,#2563eb);color:#ffffff;box-shadow:0 4px 14px rgba(37,99,235,.28);}
+
+/* Project jaisa live check feedback (phone duplicate + family detect + Aadhaar verify) */
+.csp-addcust-check{
+  display:none;margin-top:2px;padding:7px 10px;border-radius:8px;
+  font-size:11.5px;font-weight:600;line-height:1.45;
+}
+.csp-addcust-check.error{display:block;background:#fef2f2;border:1.5px solid #fecaca;color:#b91c1c;}
+.csp-addcust-check.success{display:block;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1e3a8a;}
+.csp-addcust-check.info{display:block;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1d4ed8;}
+.csp-addcust-pill{
+  display:inline-block;margin-left:4px;background:#dbeafe;color:#1e40af;
+  border:1px solid #bfdbfe;border-radius:12px;padding:1px 8px;font-size:10.5px;font-weight:800;
+}
+.csp-addcust-spin{
+  display:inline-block;width:11px;height:11px;margin-right:4px;vertical-align:-1px;
+  border:2px solid #bfdbfe;border-top-color:#2563eb;border-radius:50%;
+  animation:cspAddcustSpin .7s linear infinite;
+}
+@keyframes cspAddcustSpin{to{transform:rotate(360deg);}}
+
+/* Family plan section — project ke custFamilySection jaisa */
+.csp-addcust-family{
+  grid-column:1/-1;background:#f0f7ff;border:1.5px solid #93c5fd;border-radius:10px;
+  padding:11px 13px;margin-top:2px;display:flex;flex-direction:column;gap:9px;
+}
+.csp-addcust-family-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.csp-addcust-family-head b{color:#1e40af;font-size:13px;font-weight:800;}
+.csp-addcust-family-notice{font-size:11.5px;color:#334155;margin-top:2px;line-height:1.4;}
+.csp-addcust-family-badge{
+  background:#dbeafe;color:#1d4ed8;font-size:10.5px;padding:3px 10px;
+  border-radius:20px;font-weight:800;border:1px solid #bfdbfe;white-space:nowrap;
+}
+.csp-addcust-family-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px 12px;}
+.csp-addcust-field input[readonly]{background:#f8fafc!important;border-color:#cbd5e1!important;color:#0369a1!important;font-weight:800;cursor:not-allowed;}
+.csp-addcust-khata{display:flex;gap:14px;flex-wrap:wrap;margin-top:2px;}
+.csp-addcust-khata label{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:#0f172a;cursor:pointer;}
+.csp-addcust-khata input{width:auto!important;margin:0;box-shadow:none!important;}
+.csp-addcust-khata-help{font-size:11px;color:#334155;margin-top:4px;line-height:1.4;}
+
+/* Global DOB control (project ka segmented DD / MM / YYYY) — popup ke light theme me */
+.csp-addcust-field .global-dob-control{
+  display:inline-flex!important;align-items:center!important;position:relative!important;
+  width:100%!important;min-height:38px!important;background:#ffffff!important;
+  border:1.5px solid #cbd5e1!important;border-radius:8px!important;padding:2px 8px!important;
+  box-sizing:border-box!important;
+}
+.csp-addcust-field .global-dob-control:focus-within{
+  border-color:#2563eb!important;box-shadow:0 0 0 3px rgba(37,99,235,.14)!important;
+}
+.csp-addcust-field .global-dob-fields{
+  display:inline-flex!important;align-items:center!important;flex:1 1 auto!important;gap:4px!important;
+}
+.csp-addcust-field .global-dob-fields .dob-seg{
+  background:#f8fafc!important;border:1px solid #cbd5e1!important;border-radius:6px!important;
+  outline:none!important;text-align:center!important;box-sizing:border-box!important;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace!important;
+  font-variant-numeric:tabular-nums!important;font-size:13px!important;font-weight:700!important;
+  color:#0f172a!important;padding:3px 2px!important;height:28px!important;line-height:22px!important;
+}
+.csp-addcust-field .global-dob-fields .dob-seg.dob-day,
+.csp-addcust-field .global-dob-fields .dob-seg.dob-month{width:36px!important;}
+.csp-addcust-field .global-dob-fields .dob-seg.dob-year{width:58px!important;}
+.csp-addcust-field .global-dob-fields .dob-seg:focus{
+  background:#e0f2fe!important;border-color:#0284c7!important;color:#0284c7!important;
+  box-shadow:0 0 0 2px rgba(2,132,199,.18)!important;
+}
+.csp-addcust-field .global-dob-fields .dob-slash{
+  color:#64748b!important;font-weight:800!important;user-select:none!important;
+  padding:0 1px!important;font-size:14px!important;
+}
+.csp-addcust-field .global-dob-cal-btn{
+  background:transparent!important;border:none!important;color:#475569!important;cursor:pointer!important;
+  padding:5px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;
+  border-radius:6px!important;margin-left:auto!important;
+}
+.csp-addcust-field .global-dob-cal-btn:hover{color:#2563eb!important;background:rgba(37,99,235,.1)!important;}
 @media (max-width:640px){
   .csp-addcust-grid{grid-template-columns:1fr;}
+  .csp-addcust-family-grid{grid-template-columns:1fr;}
   #csp-addcust-modal{max-height:calc(100vh - 24px);}
   #csp-addcust-overlay{padding:12px 10px;}
 }

@@ -1113,6 +1113,56 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 }
             }
             sendResponse({ ok: false, error: lastErr });
+        } else if (msg.type === 'CRM_CHECK_PHONE' || msg.type === 'CRM_CHECK_AADHAAR') {
+            const isPhone = msg.type === 'CRM_CHECK_PHONE';
+            const clean = String(msg.data?.value || '').replace(/\D/g, '');
+            const name = String(msg.data?.name || '').trim();
+            const excludeId = String(msg.data?.excludeId || '').trim();
+            const cfg = await chrome.storage.local.get(['cm_server_url', 'cm_api_token']);
+            const bases = [];
+            if (cfg?.cm_server_url) bases.push(String(cfg.cm_server_url).replace(/\/+$/, ''));
+            for (const h of ['http://127.0.0.1:4000', 'http://localhost:4000', 'http://127.0.0.1:3000', 'http://localhost:3000']) {
+                if (!bases.includes(h)) bases.push(h);
+            }
+
+            const endpoint = isPhone ? 'check-phone' : 'check-aadhaar';
+            const qs = isPhone
+                ? `phone=${encodeURIComponent(clean)}&name=${encodeURIComponent(name)}&excludeId=${encodeURIComponent(excludeId)}`
+                : `aadhaar=${encodeURIComponent(clean)}&excludeId=${encodeURIComponent(excludeId)}`;
+
+            let lastErr = 'Local CRM server (http://localhost:4000) se connect nahi ho saka';
+            let needLogin = false;
+            for (const base of bases) {
+                const headers = { Accept: 'application/json' };
+                if (cfg?.cm_api_token) headers['X-Api-Token'] = cfg.cm_api_token;
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 3500);
+                try {
+                    const url = `${base}/api/customers/${endpoint}?${qs}`;
+                    let resp = await fetch(url, { method: 'GET', headers, credentials: 'include', cache: 'no-store', signal: ctrl.signal });
+                    if ((resp.status === 401 || resp.status === 403) && headers['X-Api-Token']) {
+                        const cookieHeaders = { ...headers };
+                        delete cookieHeaders['X-Api-Token'];
+                        resp = await fetch(url, { method: 'GET', headers: cookieHeaders, credentials: 'include', cache: 'no-store', signal: ctrl.signal });
+                    }
+                    if (resp.status === 401 || resp.status === 403) {
+                        clearTimeout(timer);
+                        needLogin = true;
+                        lastErr = 'Local CRM login / API Token required';
+                        continue;
+                    }
+                    const json = await resp.json().catch(() => null);
+                    clearTimeout(timer);
+                    if (resp.ok && json && json.success) {
+                        return sendResponse({ ok: true, data: json, base });
+                    }
+                    lastErr = (json && json.error) || `HTTP ${resp.status}`;
+                } catch (e) {
+                    clearTimeout(timer);
+                    lastErr = String(e?.message || e);
+                }
+            }
+            sendResponse({ ok: false, error: lastErr, needLogin });
         } else if (msg.type === 'CRM_ADD_CUSTOMER') {
             const payload = (msg.data && msg.data.payload) || {};
             const cfg = await chrome.storage.local.get(['cm_server_url', 'cm_api_token']);

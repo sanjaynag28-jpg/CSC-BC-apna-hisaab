@@ -559,7 +559,8 @@
   }
 
   function formatAadhaarDigits(digits) {
-    if (digits.length === 12) return `${digits.slice(0, 4)}-${digits.slice(4, 8)}-${digits.slice(8, 12)}`;
+    // Project ke formatAadhaarDisplay jaisa: 1234 5678 9012 (space, dash nahi)
+    if (digits.length === 12) return `${digits.slice(0, 4)} ${digits.slice(4, 8)} ${digits.slice(8, 12)}`;
     return digits;
   }
 
@@ -1617,8 +1618,9 @@
     if (!el) return;
     const digits = String(el.value || "").replace(/\D/g, "").slice(0, 12);
     let next = digits;
-    if (digits.length > 8) next = `${digits.slice(0, 4)}-${digits.slice(4, 8)}-${digits.slice(8)}`;
-    else if (digits.length > 4) next = `${digits.slice(0, 4)}-${digits.slice(4)}`;
+    // Project jaisa space format: 1234 5678 9012
+    if (digits.length > 8) next = `${digits.slice(0, 4)} ${digits.slice(4, 8)} ${digits.slice(8)}`;
+    else if (digits.length > 4) next = `${digits.slice(0, 4)} ${digits.slice(4)}`;
     if (el.value !== next) {
       el.value = next;
       try { el.setSelectionRange(next.length, next.length); } catch (_) { }
@@ -1654,17 +1656,59 @@
             </div>
             <div class="csp-addcust-field">
               <label>Mobile / Phone Number <span class="opt">(optional)</span></label>
-              <input type="tel" id="csp-addcust-mobile" placeholder="e.g. 9876543210" maxlength="10" inputmode="numeric" autocomplete="off">
+              <input type="tel" id="csp-addcust-mobile" placeholder="e.g. 9876543210" maxlength="15" inputmode="numeric" autocomplete="off">
               <span class="hint">10 digit mobile — same mobile par project ka family logic chalega.</span>
+              <div class="csp-addcust-check" id="csp-addcust-phone-feedback"></div>
             </div>
             <div class="csp-addcust-field">
-              <label>Aadhaar Number <span class="opt">(optional)</span></label>
-              <input type="text" id="csp-addcust-aadhaar" placeholder="1234-5678-9012" maxlength="14" inputmode="numeric" autocomplete="off">
+              <label>Aadhaar Number (12 Digit) <span class="opt">(optional)</span></label>
+              <input type="text" id="csp-addcust-aadhaar" placeholder="1234 5678 9012" maxlength="14" inputmode="numeric" autocomplete="off">
               <span class="hint">12 digit Aadhaar — project duplicate Aadhaar block karega.</span>
+              <div class="csp-addcust-check" id="csp-addcust-aadhaar-feedback"></div>
             </div>
             <div class="csp-addcust-field">
-              <label>🎂 Date of Birth <span class="opt">(optional)</span></label>
-              <input type="date" id="csp-addcust-dob" autocomplete="off">
+              <label>🎂 Date of Birth (Janm Tithi) <span class="opt">(optional)</span></label>
+              <input type="date" id="csp-addcust-dob" autocomplete="off" data-dob-input="1">
+            </div>
+            <div class="csp-addcust-family" id="csp-addcust-family" style="display:none;">
+              <input type="hidden" id="csp-addcust-parent-id">
+              <div class="csp-addcust-family-head">
+                <div>
+                  <b>👨‍👩‍👧‍👦 Parivar / Family Plan Account</b>
+                  <div class="csp-addcust-family-notice" id="csp-addcust-family-notice">Yeh mobile number pehle se parivar ke Mukhiya se linked hai.</div>
+                </div>
+                <span class="csp-addcust-family-badge" id="csp-addcust-family-badge">1 Sadasya</span>
+              </div>
+              <div class="csp-addcust-family-grid">
+                <div class="csp-addcust-field">
+                  <label>Parivar Mukhiya (Family Head)</label>
+                  <input type="text" id="csp-addcust-family-head" readonly>
+                </div>
+                <div class="csp-addcust-field">
+                  <label>Mukhiya se Rishta (Relation) <span class="req">*</span></label>
+                  <select id="csp-addcust-relationship">
+                    <option value="Beta (Son)">Beta (Son / बेटा)</option>
+                    <option value="Beti (Daughter)">Beti (Daughter / बेटी)</option>
+                    <option value="Patni (Wife)">Patni (Wife / पत्नी)</option>
+                    <option value="Pati (Husband)">Pati (Husband / पति)</option>
+                    <option value="Pita (Father)">Pita (Father / पिता)</option>
+                    <option value="Mata (Mother)">Mata (Mother / माता)</option>
+                    <option value="Bhai (Brother)">Bhai (Brother / भाई)</option>
+                    <option value="Behan (Sister)">Behan (Sister / बहन)</option>
+                    <option value="Bahu (Daughter-in-law)">Bahu (Daughter-in-law / बहू)</option>
+                    <option value="Pota / Poti">Pota / Poti (पोता-पोती)</option>
+                    <option value="Anya (Other)" selected>Anya Sadasya (Other / अन्य)</option>
+                  </select>
+                </div>
+                <div class="csp-addcust-field full">
+                  <label>Khata Mode (खाता प्रकार)</label>
+                  <div class="csp-addcust-khata">
+                    <label><input type="radio" name="cspAddcustKhataMode" value="Separate" checked> <span>👤 <b>Separate Khata</b> (apna alag hisaab)</span></label>
+                    <label><input type="radio" name="cspAddcustKhataMode" value="Joint"> <span>🤝 <b>Joint Family Khata</b> (Mukhiya ke sath judega)</span></label>
+                  </div>
+                  <div class="csp-addcust-khata-help" id="csp-addcust-khata-help">Separate: Inka udhaar aur jama inke naam par darz hoga, par ye ek hi parivar aur mobile se jude rahenge.</div>
+                </div>
+              </div>
             </div>
             <div class="csp-addcust-field">
               <label>Email Address <span class="opt">(optional)</span></label>
@@ -1727,12 +1771,194 @@
     const feedbackEl = $("csp-addcust-feedback");
     const saveBtn = $("csp-addcust-save");
     const autofillEl = $("csp-addcust-autofill");
+    const phoneFeedbackEl = $("csp-addcust-phone-feedback");
+    const aadhaarFeedbackEl = $("csp-addcust-aadhaar-feedback");
+    const familyEl = $("csp-addcust-family");
+    const familyNoticeEl = $("csp-addcust-family-notice");
+    const familyBadgeEl = $("csp-addcust-family-badge");
+    const familyHeadEl = $("csp-addcust-family-head");
+    const parentIdEl = $("csp-addcust-parent-id");
+    const relationshipEl = $("csp-addcust-relationship");
+    const khataHelpEl = $("csp-addcust-khata-help");
+
+    // Project jaisa segmented DOB control (DD / MM / YYYY + calendar)
+    try { window.setupGlobalDob && window.setupGlobalDob(dobInput); } catch (_) { }
+
+    let phoneBlocked = false;          // exact duplicate phone (same name+mobile)
+    let aadhaarBlocked = false;        // duplicate Aadhaar
+    let aadhaarCheckSeq = 0;
+    let phoneCheckSeq = 0;
+    let phoneCheckTimer = null;
+    let aadhaarCheckTimer = null;
 
     const showFeedback = (kind, html) => {
       if (!feedbackEl) return;
       feedbackEl.className = `csp-addcust-feedback ${kind}`;
       feedbackEl.innerHTML = html;
     };
+
+    const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+
+    const setCheck = (el, kind, html) => {
+      if (!el) return;
+      el.className = `csp-addcust-check ${kind}`;
+      el.innerHTML = html;
+      el.style.display = html ? "block" : "none";
+    };
+
+    const refreshSaveState = () => {
+      if (!saveBtn) return;
+      if (phoneBlocked || aadhaarBlocked) {
+        saveBtn.disabled = true;
+        saveBtn.style.opacity = "0.55";
+        saveBtn.style.cursor = "not-allowed";
+      } else {
+        saveBtn.disabled = false;
+        saveBtn.style.opacity = "1";
+        saveBtn.style.cursor = "pointer";
+      }
+    };
+
+    const updateKhataHelp = () => {
+      if (!khataHelpEl) return;
+      const joint = overlay.querySelector('input[name="cspAddcustKhataMode"]:checked')?.value === "Joint";
+      khataHelpEl.innerHTML = joint
+        ? "🤝 <b>Joint Family Khata:</b> Is sadasya ka sara udhaar-jama hisaab sidhe Parivar Mukhiya ke ledger khate me judega."
+        : "👤 <b>Separate Khata:</b> Inka udhaar aur jama inke naam par darz hoga, par ye ek hi parivar aur mobile se jude rahenge.";
+    };
+    overlay.querySelectorAll('input[name="cspAddcustKhataMode"]').forEach(r =>
+      r.addEventListener("change", updateKhataHelp)
+    );
+
+    function closeFamilySection() {
+      if (familyEl) familyEl.style.display = "none";
+      if (parentIdEl) parentIdEl.value = "";
+    }
+
+    // Project ka handleCustomerPhoneOrNameChange() — same /api/customers/check-phone
+    async function runPhoneCheck() {
+      const phone = String(mobileInput?.value || "").replace(/\D/g, "").slice(-10);
+      const name = String(nameInput?.value || "").trim();
+      const seq = ++phoneCheckSeq;
+
+      if (!phone || phone.length < 10) {
+        setCheck(phoneFeedbackEl, "", "");
+        closeFamilySection();
+        phoneBlocked = false;
+        refreshSaveState();
+        return;
+      }
+
+      setCheck(phoneFeedbackEl, "info", `<span class="csp-addcust-spin"></span> Mobile number check ho raha hai…`);
+      let res = null;
+      try {
+        res = await send("CRM_CHECK_PHONE", { value: phone, name });
+      } catch (err) {
+        res = { ok: false, error: String(err?.message || err) };
+      }
+      if (seq !== phoneCheckSeq) return; // purana response ignore
+
+      if (!res?.ok || !res.data) {
+        setCheck(phoneFeedbackEl, "info", `ℹ️ Family check abhi nahi hua (${esc(res?.error || "server offline")}). Save phir bhi try kar sakte hain.`);
+        closeFamilySection();
+        phoneBlocked = false;
+        refreshSaveState();
+        return;
+      }
+
+      const data = res.data;
+
+      if (data.isExactDuplicate) {
+        const dup = data.duplicateMember || {};
+        setCheck(phoneFeedbackEl, "error", `
+          <div><b>🚫 Duplicate Entry Roki Gayi:</b></div>
+          <div><b>"${esc(dup.CustomerName || name)}"</b> is mobile number (${esc(data.cleanPhone || phone)}) par pehle se registered hain! Duplicate customer add nahi ho sakta.</div>
+        `);
+        closeFamilySection();
+        phoneBlocked = true;
+        refreshSaveState();
+        return;
+      }
+
+      if (data.exists && Array.isArray(data.members) && data.members.length > 0) {
+        const head = data.familyHead || data.members[0];
+        setCheck(phoneFeedbackEl, "success", `
+          <div><b>👨‍👩‍👧‍👦 Parivar / Kutumb Detected:</b> <span class="csp-addcust-pill">${esc(data.count)} Members Linked</span></div>
+          <div>Yeh mobile number <b>${esc(head.CustomerName)}</b> (${esc(head.Relationship || "Mukhiya")}) ke parivar se linked hai. Naya sadasya is parivar me add hoga.</div>
+        `);
+        if (familyEl) familyEl.style.display = "block";
+        if (familyNoticeEl) familyNoticeEl.textContent = `Yeh mobile number '${head.CustomerName}' ke parivar se linked hai.`;
+        if (familyBadgeEl) familyBadgeEl.textContent = `${data.count} Sadasya Mojood`;
+        if (familyHeadEl) familyHeadEl.value = `${head.CustomerName} (Mukhiya)`;
+        if (parentIdEl) parentIdEl.value = head.CustomerID;
+        if (relationshipEl) relationshipEl.value = "Anya (Other)";
+        phoneBlocked = false;
+        refreshSaveState();
+        return;
+      }
+
+      setCheck(phoneFeedbackEl, "success", `<div><b>Naya Mobile Number:</b> Naya individual customer / Parivar Mukhiya banega.</div>`);
+      closeFamilySection();
+      phoneBlocked = false;
+      refreshSaveState();
+    }
+
+    // Project ka handleCustomerAadhaarChange() — same /api/customers/check-aadhaar
+    async function runAadhaarCheck() {
+      const digits = String(aadhaarInput?.value || "").replace(/\D/g, "").slice(0, 12);
+      const seq = ++aadhaarCheckSeq;
+
+      if (!digits) {
+        setCheck(aadhaarFeedbackEl, "", "");
+        // Sirf Aadhaar-based block hatao; phone duplicate apni jagah rahega.
+        if (aadhaarBlocked) { aadhaarBlocked = false; refreshSaveState(); }
+        return;
+      }
+      if (digits.length < 12) {
+        setCheck(aadhaarFeedbackEl, "", "");
+        return;
+      }
+
+      setCheck(aadhaarFeedbackEl, "info", `<span class="csp-addcust-spin"></span> Database me 12-digit Aadhaar verify ho raha hai…`);
+      let res = null;
+      try {
+        res = await send("CRM_CHECK_AADHAAR", { value: digits });
+      } catch (err) {
+        res = { ok: false, error: String(err?.message || err) };
+      }
+      if (seq !== aadhaarCheckSeq) return;
+
+      if (!res?.ok || !res.data) {
+        setCheck(aadhaarFeedbackEl, "info", `ℹ️ Aadhaar check abhi nahi hua (${esc(res?.error || "server offline")}).`);
+        return;
+      }
+
+      const data = res.data;
+      if (data.exists) {
+        const dup = data.customer || {};
+        setCheck(aadhaarFeedbackEl, "error", `
+          <div><b>🚫 Duplicate Aadhaar Roka Gaya:</b></div>
+          <div>Yeh Aadhaar (**** **** ${esc(digits.slice(-4))}) pehle se <b>"${esc(dup.CustomerName || "kisi customer")}"</b> (ID: #${esc(dup.CustomerID ?? "?")}, Mobile: ${esc(dup.Phone || "N/A")}) ke paas darj hai. Ek Aadhaar sirf ek grahak ke saath jud sakta hai.</div>
+        `);
+        aadhaarBlocked = true;
+        refreshSaveState();
+      } else {
+        setCheck(aadhaarFeedbackEl, "success", `<div><b>12-Digit Aadhaar Verified:</b> Yeh Aadhaar card number bilkul unique aur valid hai.</div>`);
+        if (aadhaarBlocked) { aadhaarBlocked = false; refreshSaveState(); }
+      }
+    }
+
+    const schedulePhoneCheck = () => {
+      clearTimeout(phoneCheckTimer);
+      phoneCheckTimer = setTimeout(runPhoneCheck, 250);
+    };
+    const scheduleAadhaarCheck = () => {
+      clearTimeout(aadhaarCheckTimer);
+      aadhaarCheckTimer = setTimeout(runAadhaarCheck, 250);
+    };
+    nameInput?.addEventListener("input", schedulePhoneCheck);
 
     overlay.addEventListener("click", (e) => {
       if (e.target === overlay) closeAddCustomerPopup();
@@ -1743,9 +1969,17 @@
     mobileInput?.addEventListener("input", () => {
       const digits = String(mobileInput.value || "").replace(/\D/g, "").slice(0, 10);
       if (mobileInput.value !== digits) mobileInput.value = digits;
+      schedulePhoneCheck();
     });
-    aadhaarInput?.addEventListener("input", () => formatAadhaarForInput(aadhaarInput));
-    aadhaarInput?.addEventListener("blur", () => formatAadhaarForInput(aadhaarInput));
+    mobileInput?.addEventListener("blur", schedulePhoneCheck);
+    aadhaarInput?.addEventListener("input", () => {
+      formatAadhaarForInput(aadhaarInput);
+      scheduleAadhaarCheck();
+    });
+    aadhaarInput?.addEventListener("blur", () => {
+      formatAadhaarForInput(aadhaarInput);
+      runAadhaarCheck();
+    });
 
     // Auto-fill current CSP form / remembered data (async, popup turant khulta hai)
     setTimeout(async () => {
@@ -1787,6 +2021,10 @@
             ? `<span>✅ CSP se auto-filled:</span> ${chips.join("")} <span style="font-weight:600;color:#0f766e;">(verify karke save karein)</span>`
             : `<span>ℹ️ CSP form par mobile/Aadhaar nahi mila — aap manually bhar sakte hain.</span>`;
         }
+
+        // Pre-filled mobile/Aadhaar par bhi project ka duplicate + family check chalayein
+        if (mobile) schedulePhoneCheck();
+        if (aadDigits.length === 12) scheduleAadhaarCheck();
       } catch (_) { }
     }, 40);
 
@@ -1811,6 +2049,10 @@
         aadhaarInput?.focus();
         return;
       }
+      if (phoneBlocked || aadhaarBlocked) {
+        showFeedback("error", "⚠ Duplicate phone / Aadhaar ke karan save roka gaya hai. Pehle details theek karein.");
+        return;
+      }
 
       const payload = {
         CustomerName: name,
@@ -1825,6 +2067,16 @@
         OpeningBalance: parseFloat(openingInput?.value) || 0,
         BalanceType: balTypeInput?.value || "ToReceive"
       };
+
+      // Project ka family plan payload: Mukhiya + Rishta + Khata Mode
+      const familyVisible = familyEl && familyEl.style.display !== "none";
+      const parentId = String(parentIdEl?.value || "").trim();
+      if (familyVisible && parentId) {
+        payload.ParentCustomerID = parentId;
+        payload.Relationship = relationshipEl?.value || "Anya (Other)";
+        payload.KhataMode = overlay.querySelector('input[name="cspAddcustKhataMode"]:checked')?.value || "Separate";
+        payload.IsFamilyMember = true;
+      }
 
       if (saveBtn) {
         saveBtn.disabled = true;
