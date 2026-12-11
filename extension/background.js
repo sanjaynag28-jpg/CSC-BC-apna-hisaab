@@ -1127,19 +1127,34 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             for (const base of bases) {
                 const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
                 if (cfg?.cm_api_token) headers['X-Api-Token'] = cfg.cm_api_token;
-                const ctrl = new AbortController();
-                const timer = setTimeout(() => ctrl.abort(), 4500);
+
+                const postCustomer = async (hdrs) => {
+                    const ctrl = new AbortController();
+                    const timer = setTimeout(() => ctrl.abort(), 4500);
+                    try {
+                        const resp = await fetch(`${base}/api/customers`, {
+                            method: 'POST',
+                            headers: hdrs,
+                            credentials: 'include',
+                            cache: 'no-store',
+                            body: JSON.stringify(payload),
+                            signal: ctrl.signal
+                        });
+                        const json = await resp.json().catch(() => null);
+                        return { resp, json };
+                    } finally {
+                        clearTimeout(timer);
+                    }
+                };
+
                 try {
-                    const resp = await fetch(`${base}/api/customers`, {
-                        method: 'POST',
-                        headers,
-                        credentials: 'include',
-                        cache: 'no-store',
-                        body: JSON.stringify(payload),
-                        signal: ctrl.signal
-                    });
-                    clearTimeout(timer);
-                    const json = await resp.json().catch(() => null);
+                    let { resp, json } = await postCustomer(headers);
+                    if ((resp.status === 401 || resp.status === 403) && headers['X-Api-Token']) {
+                        // Stale token ho sakta hai — cookie/session se ek baar retry
+                        const cookieHeaders = { ...headers };
+                        delete cookieHeaders['X-Api-Token'];
+                        ({ resp, json } = await postCustomer(cookieHeaders));
+                    }
                     if (resp.ok && json && json.success) {
                         return sendResponse({
                             ok: true,
@@ -1163,7 +1178,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     }
                     lastErr = (json && json.error) || `HTTP ${resp.status}`;
                 } catch (e) {
-                    clearTimeout(timer);
                     lastErr = String(e?.message || e);
                 }
             }
