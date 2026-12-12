@@ -2034,6 +2034,28 @@ function formatTime(val) {
     return '';
 }
 
+// Time string ko 24-hour HH:MM:SS me convert karo (time input / DB ke liye)
+// e.g. '03:06:48 PM' -> '15:06:48', '17:18' -> '17:18:00'
+function normalizeTimeForInput(val) {
+    if (!val) return '';
+    const str = String(val).trim();
+    const m = str.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?/i);
+    if (!m) return '';
+    let h = parseInt(m[1], 10);
+    const min = m[2];
+    const sec = m[3] || '00';
+    const ap = (m[4] || '').toLowerCase();
+    if (ap === 'pm' && h < 12) h += 12;
+    if (ap === 'am' && h === 12) h = 0;
+    if (isNaN(h) || h > 23) return '';
+    return `${String(h).padStart(2, '0')}:${min}:${sec}`;
+}
+
+function nowTimeForInput() {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
 // Indian Standard Date and Time Formatter: DD/MM/YYYY hh:mm AM/PM
 function formatIndianDateTime(val, timeVal) {
     if (!val) return '';
@@ -7920,6 +7942,7 @@ function toggleBCActionMenu(e, bcId) {
                 rows: [
                     { label: 'Universal SN', value: snStr },
                     { label: 'Date / Time', value: `${dateStr} ${item.TransTime || ''}`.trim() },
+                    ...(item.CreatedAt ? [{ label: 'Entry (Project)', value: `${parseApiDate(item.CreatedAt)?.toLocaleDateString('en-IN') || ''} ${formatTime(item.CreatedAt)}`.trim() }] : []),
                     { label: 'Receipt No', value: item.ModuleCode || item.SNCode || 'Pending' },
                     { label: 'Service', value: item.ServiceType, bold: true },
                     { label: 'Customer', value: item.CustomerName, bold: true },
@@ -8025,7 +8048,9 @@ function openBCModal(serviceType = 'Cash Withdrawal') {
     if (breakupEl) breakupEl.innerHTML = `Shulk: ₹0.00<br>Comm: ₹0.00`;
     document.getElementById('bcRRN').value = '';
     document.getElementById('bcNotes').value = '';
-    document.getElementById('bcTransDate').value = new Date().toISOString().split('T')[0];
+    document.getElementById('bcTransDate').value = toLocalYMD(new Date());
+    const bcTimeEl = document.getElementById('bcTransTime');
+    if (bcTimeEl) bcTimeEl.value = nowTimeForInput();
 
     // Find tab button and activate it
     const tabs = document.querySelectorAll('.bc-tabs .type-tab');
@@ -8524,6 +8549,7 @@ async function saveBCTransaction(printSlipAfter = false) {
         PortalAccountID: document.getElementById('bcPortalAccount').value,
         RRN_UTR: document.getElementById('bcRRN').value.trim(),
         TransDate: document.getElementById('bcTransDate').value,
+        TransTime: document.getElementById('bcTransTime')?.value || '',
         Notes: document.getElementById('bcNotes').value.trim(),
         Status: 'Success',
         ChargeOnKhata: (document.getElementById('bcChargeOnKhata') || {}).checked === true,
@@ -8820,6 +8846,22 @@ function openSlipFromData(encodedJson, isPrint, bcId) {
         if (headerServiceEl) headerServiceEl.textContent = serviceName;
 
         document.getElementById('slipDateTime').textContent = `${dateStr} ${timeStr}`;
+
+        // Portal waali row ka label + Project entry (CreatedAt) date/time - dono slip par
+        const dtLabel = document.querySelector('#slipDateTimeRow span');
+        if (dtLabel) dtLabel.textContent = trans.TransTime ? 'Portal Tarikh & Samay (पोर्टल):' : 'Tarikh & Samay (दिनांक/समय):';
+        const entryRow = document.getElementById('slipEntryDateTimeRow');
+        const entryEl = document.getElementById('slipEntryDateTime');
+        if (entryRow && entryEl) {
+            const created = parseApiDate(trans.CreatedAt);
+            if (created) {
+                entryRow.style.display = 'flex';
+                entryEl.textContent = `${created.toLocaleDateString('en-IN')} ${formatTime(created) || created.toLocaleTimeString('en-IN')}`;
+            } else {
+                entryRow.style.display = 'none';
+                entryEl.textContent = '-';
+            }
+        }
         document.getElementById('slipReceiptNo').textContent = trans.ModuleCode || trans.SNCode || 'Pending';
         document.getElementById('slipService').textContent = serviceName;
         if (trans.CustomerID) {
@@ -25987,6 +26029,10 @@ function openGrabbedBCModal(data = {}) {
             const dateEl = document.getElementById('bcTransDate');
             if (dateEl) dateEl.value = data.TransDate;
         }
+        if (data.TransTime) {
+            const timeEl = document.getElementById('bcTransTime');
+            if (timeEl) timeEl.value = normalizeTimeForInput(data.TransTime);
+        }
 
         // 4. SMART CUSTOMER MATCHING & AUTO-LINK
         // Match with project's existing customer database (by Aadhaar / Phone / Name)
@@ -27336,6 +27382,8 @@ window.handleExtensionGrabbedEntry = async function (payload) {
             commIn.setAttribute('data-user-overridden', '1');
         }
         if (transDateIn && data.TransDate) transDateIn.value = data.TransDate;
+        const transTimeIn = document.getElementById('bcTransTime');
+        if (transTimeIn && data.TransTime) transTimeIn.value = normalizeTimeForInput(data.TransTime);
         if (data.DateOfBirth || data.DOB) {
             const dobIn = document.getElementById('bcCustomerDob');
             if (dobIn) dobIn.value = String(data.DateOfBirth || data.DOB).split('T')[0];

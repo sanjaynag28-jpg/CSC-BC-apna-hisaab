@@ -786,6 +786,14 @@ body.tolls-standalone #page-tolls.active {
 .pp-a4-sheet.pp-layout-7 {
     grid-template-columns: repeat(1, 88px);
 }
+.pp-a4-sheet.pp-layout-7 .pp-slot {
+    aspect-ratio: 45 / 35;
+}
+.pp-a4-sheet.pp-layout-7 .pp-slot img.pp-rot-p {
+    width: 68.4px;
+    height: 88px;
+    transform: rotate(90deg);
+}
 .pp-slot {
     border: 1px solid #1e293b;
     aspect-ratio: 35 / 45;

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<title>Naya Grahak Add</title>
+<link rel="stylesheet" href="csp-styles.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #eef2f8; }
+  body { padding: 10px 12px 12px; overflow: hidden; display: flex; flex-direction: column; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  /* Poori window ki height lo aur Save/Cancel footer ko hamesha neeche dikhao */
+  #csp-addcust-modal { width: 100%; max-width: 800px; height: 100%; max-height: none; margin: 0 auto; }
+  #csp-addcust-modal .csp-addcust-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  #csp-addcust-modal .csp-addcust-head,
+  #csp-addcust-modal .qa-server,
+  #csp-addcust-modal .csp-addcust-autofill,
+  #csp-addcust-modal .csp-addcust-feedback,
+  #csp-addcust-modal .csp-addcust-foot { flex-shrink: 0; }
+  #csp-addcust-modal .csp-addcust-foot { border-top: 1px solid #e2e8f0; }
+  .qa-server { display: flex; align-items: center; gap: 6px; margin: 8px 18px 0; padding: 5px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: #f1f5f9; color: #334155; border: 1px solid #e2e8f0; }
+  .qa-server .dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; flex-shrink: 0; }
+  .qa-server.online { background: #f0fdf4; color: #15803d; border-color: #bbf7d0; }
+  .qa-server.online .dot { background: #22c55e; }
+  .qa-server.offline { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+  .qa-server.offline .dot { background: #ef4444; }
+</style>
+</head>
+<body>
+  <div id="csp-addcust-modal" role="dialog" aria-modal="true" aria-label="Naya Grahak Add Karein">
+    <div class="csp-addcust-head">
+      <div class="csp-addcust-head-left">
+        <strong>➕ नया ग्राहक जोड़ें</strong>
+        <span class="csp-addcust-sub">CSP Auto-Fill · Quick Window</span>
+      </div>
+      <button type="button" class="csp-addcust-close" id="csp-addcust-close-btn" title="Band Karein (Esc)">✕</button>
+    </div>
+    <div class="qa-server" id="qaServerStatus"><span class="dot"></span><span id="qaServerText">Server check ho raha hai…</span></div>
+    <div class="csp-addcust-autofill" id="csp-addcust-autofill">
+      <span>⏳ CSP session se mobile / Aadhaar le rahe hain…</span>
+    </div>
+    <div class="csp-addcust-body">
+      <div class="csp-addcust-grid">
+        <div class="csp-addcust-field full">
+          <label>Customer Name (ग्राहक का पूरा नाम) <span class="req">*</span></label>
+          <input type="text" id="csp-addcust-name" placeholder="Grahak ka poora naam" autocomplete="off">
+        </div>
+        <div class="csp-addcust-field">
+          <label>Mobile / Phone Number <span class="opt">(optional)</span></label>
+          <input type="tel" id="csp-addcust-mobile" placeholder="e.g. 9876543210" maxlength="15" inputmode="numeric" autocomplete="off">
+          <span class="hint">10 digit mobile — same mobile par project ka family logic chalega.</span>
+          <div class="csp-addcust-check" id="csp-addcust-phone-feedback"></div>
+        </div>
+        <div class="csp-addcust-field">
+          <label>Aadhaar Number (12 Digit) <span class="opt">(optional)</span></label>
+          <input type="text" id="csp-addcust-aadhaar" placeholder="1234 5678 9012" maxlength="14" inputmode="numeric" autocomplete="off">
+          <span class="hint">12 digit Aadhaar — project duplicate Aadhaar block karega.</span>
+          <div class="csp-addcust-check" id="csp-addcust-aadhaar-feedback"></div>
+        </div>
+        <div class="csp-addcust-field">
+          <label>🎂 Date of Birth (Janm Tithi) <span class="opt">(optional)</span></label>
+          <input type="date" id="csp-addcust-dob" autocomplete="off">
+        </div>
+        <div class="csp-addcust-family" id="csp-addcust-family" style="display:none;">
+          <input type="hidden" id="csp-addcust-parent-id">
+          <div class="csp-addcust-family-head">
+            <div>
+              <b>👨‍👩‍👧‍👦 Parivar / Family Plan Account</b>
+              <div class="csp-addcust-family-notice" id="csp-addcust-family-notice">Yeh mobile number pehle se parivar ke Mukhiya se linked hai.</div>
+            </div>
+            <span class="csp-addcust-family-badge" id="csp-addcust-family-badge">1 Sadasya</span>
+          </div>
+          <div class="csp-addcust-family-grid">
+            <div class="csp-addcust-field">
+              <label>Parivar Mukhiya (Family Head)</label>
+              <input type="text" id="csp-addcust-family-head" readonly>
+            </div>
+            <div class="csp-addcust-field">
+              <label>Mukhiya se Rishta (Relation) <span class="req">*</span></label>
+              <select id="csp-addcust-relationship">
+                <option value="Beta (Son)">Beta (Son / बेटा)</option>
+                <option value="Beti (Daughter)">Beti (Daughter / बेटी)</option>
+                <option value="Patni (Wife)">Patni (Wife / पत्नी)</option>
+                <option value="Pati (Husband)">Pati (Husband / पति)</option>
+                <option value="Pita (Father)">Pita (Father / पिता)</option>
+                <option value="Mata (Mother)">Mata (Mother / माता)</option>
+                <option value="Bhai (Brother)">Bhai (Brother / भाई)</option>
+                <option value="Behan (Sister)">Behan (Sister / बहन)</option>
+                <option value="Bahu (Daughter-in-law)">Bahu (Daughter-in-law / बहू)</option>
+                <option value="Pota / Poti">Pota / Poti (पोता-पोती)</option>
+                <option value="Anya (Other)" selected>Anya Sadasya (Other / अन्य)</option>
+              </select>
+            </div>
+            <div class="csp-addcust-field full">
+              <label>Khata Mode (खाता प्रकार)</label>
+              <div class="csp-addcust-khata">
+                <label><input type="radio" name="cspAddcustKhataMode" value="Separate" checked> <span>👤 <b>Separate Khata</b> (apna alag hisaab)</span></label>
+                <label><input type="radio" name="cspAddcustKhataMode" value="Joint"> <span>🤝 <b>Joint Family Khata</b> (Mukhiya ke sath judega)</span></label>
+              </div>
+              <div class="csp-addcust-khata-help" id="csp-addcust-khata-help">Separate: Inka udhaar aur jama inke naam par darz hoga, par ye ek hi parivar aur mobile se jude rahenge.</div>
+            </div>
+          </div>
+        </div>
+        <div class="csp-addcust-field">
+          <label>Email Address <span class="opt">(optional)</span></label>
+          <input type="email" id="csp-addcust-email" placeholder="customer@email.com" autocomplete="off">
+        </div>
+        <div class="csp-addcust-field full">
+          <label>Pata (Address / City) <span class="opt">(optional)</span></label>
+          <input type="text" id="csp-addcust-address" placeholder="Ghar / Dukaan ka pata" autocomplete="off">
+        </div>
+        <div class="csp-addcust-field">
+          <label>GSTIN <span class="opt">(optional)</span></label>
+          <input type="text" id="csp-addcust-gstin" placeholder="22AAAAA0000A1Z5" autocomplete="off">
+        </div>
+        <div class="csp-addcust-field">
+          <label>Credit Limit (₹) <span class="opt">(optional)</span></label>
+          <input type="number" id="csp-addcust-credit" placeholder="0.00" step="0.01" min="0">
+        </div>
+        <div class="csp-addcust-field">
+          <label>Opening Balance (₹) <span class="opt">(optional)</span></label>
+          <input type="number" id="csp-addcust-opening" placeholder="0.00" step="0.01">
+        </div>
+        <div class="csp-addcust-field">
+          <label>Opening Balance Type</label>
+          <select id="csp-addcust-baltype">
+            <option value="ToReceive">Aapko Lena Hai (Udhaar / Debit)</option>
+            <option value="ToPay">Aapko Dena Hai (Advance / Credit)</option>
+          </select>
+        </div>
+        <div class="csp-addcust-field full">
+          <label>Notes / Remarks <span class="opt">(optional)</span></label>
+          <input type="text" id="csp-addcust-notes" placeholder="Koi vishesh note..." autocomplete="off">
+        </div>
+      </div>
+    </div>
+    <div class="csp-addcust-feedback" id="csp-addcust-feedback"></div>
+    <div class="csp-addcust-foot">
+      <small>Yeh window Digipay page se alag chalti hai — page block ho to bhi kaam karti hai. Save project API se hoga: duplicate Aadhaar/mobile aur family linking sab project rules ke hisaab se.</small>
+      <div class="csp-addcust-actions">
+        <button type="button" class="csp-addcust-btn cancel" id="csp-addcust-cancel">Cancel</button>
+        <button type="button" class="csp-addcust-btn save" id="csp-addcust-save">✓ Customer Save Karein</button>
+      </div>
+    </div>
+  </div>
+  <script src="quick-add.js"></script>
+</body>
+</html>

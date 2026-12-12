@@ -25,6 +25,17 @@
 #csp-helper-panel .csp-helper-subtitle{font-weight:700;margin-bottom:7px;font-size:var(--csp-fs)}
 #csp-helper-status{background:#1e2b52;border-radius:7px;padding:8px;min-height:34px;margin:11px 0 7px;font-size:calc(var(--csp-fs) - 1px)}
 #csp-helper-panel small{display:block;color:#cbd5ff;font-size:11px}
+#csp-helper-panel .csp-helper-server{font-size:calc(var(--csp-fs) - 3px);font-weight:700;padding:2px 8px;border-radius:999px;background:#1e2b52;color:#ffdf8a;white-space:nowrap;border:1px solid #354878;flex-shrink:0}
+#csp-helper-panel .csp-helper-server.online{color:#78f0a5;border-color:#1b7d4c}
+#csp-helper-panel .csp-helper-server.offline{color:#fca5a5;border-color:#9e3445}
+#csp-helper-panel .csp-more-wrap{position:relative;display:flex}
+#csp-helper-panel .csp-more-wrap > .csp-helper-btn{flex:1}
+#csp-helper-panel .csp-more-menu{position:absolute;right:0;bottom:calc(100% + 4px);top:auto;min-width:200px;background:#16224a;border:1px solid #3f5594;border-radius:9px;box-shadow:0 10px 26px rgba(0,0,0,.4);padding:5px;display:none;z-index:20}
+#csp-helper-panel .csp-more-menu button{display:block;width:100%;text-align:left;background:transparent;color:#dbe5ff;border:0;border-radius:6px;padding:7px 9px;font-size:calc(var(--csp-fs) - 2px);font-weight:600;cursor:pointer;white-space:nowrap}
+#csp-helper-panel .csp-more-menu button:hover{background:#253564}
+#csp-helper-panel .csp-more-menu button.danger-item{color:#fca5a5}
+/* Patti (bar) mode me menu patti ke upar khule - patti ke overflow se clip na ho */
+#csp-helper-panel.csp-bar-mode .csp-more-menu{position:fixed;right:18px;bottom:74px;top:auto}
 
 #csp-helper-panel .csp-helper-memory-state{font-size:calc(var(--csp-fs) - 2px);color:#ffdf8a;margin:4px 0 6px}
 #csp-helper-panel .csp-helper-memory-state.saved{color:#78f0a5;font-weight:700}
@@ -250,7 +261,10 @@
   /* Neeche CSP bar ki jagah chhod dein taaki Save button chhupe na */
   padding:10px 16px 76px;overflow-y:auto;
   font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+  /* <dialog> ke default browser styles reset - top layer me khulta hai */
+  border:0;margin:0;width:100%;height:100%;max-width:100vw;max-height:100vh;color:inherit;
 }
+#csp-addcust-overlay::backdrop{background:transparent;}
 #csp-addcust-modal{
   width:100%;max-width:800px;max-height:calc(100vh - 92px);
   background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:16px;

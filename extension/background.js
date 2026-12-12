@@ -815,8 +815,71 @@ chrome.action.onClicked.addListener((tab) => {
     fireAndForget(handleExtensionTrigger(tab, false));
 });
 
+// Alt+Shift+G: Quick Add Customer window - page se alag context me chalti hai,
+// isliye Digipay page block/freeze hone par bhi khul sakti hai.
+async function openQuickAddCustomerWindow() {
+    const url = chrome.runtime.getURL('quick-add.html');
+    try {
+        const tabs = await chrome.tabs.query({ url });
+        if (tabs && tabs[0]) {
+            await chrome.windows.update(tabs[0].windowId, { focused: true });
+            await chrome.tabs.update(tabs[0].id, { active: true });
+            return;
+        }
+    } catch (_) { }
+    // Last position/size yaad rakho - window jahan band/drag hui thi wahi khule
+    let bounds = null;
+    try {
+        const r = await chrome.storage.local.get('quickAddWindowBounds');
+        bounds = r.quickAddWindowBounds || null;
+    } catch (_) { }
+    const opts = { url, type: 'popup', width: 820, height: 700 };
+    if (bounds) {
+        if (Number.isFinite(bounds.left)) opts.left = Math.round(bounds.left);
+        if (Number.isFinite(bounds.top)) opts.top = Math.round(bounds.top);
+        if (Number.isFinite(bounds.width) && bounds.width > 300) opts.width = Math.round(bounds.width);
+        if (Number.isFinite(bounds.height) && bounds.height > 300) opts.height = Math.round(bounds.height);
+    }
+    try {
+        await chrome.windows.create(opts);
+    } catch (_) {
+        await chrome.tabs.create({ url });
+    }
+}
+
+// Panel ke server status badge ke liye: project server online hai ya nahi
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg?.type !== 'CRM_SERVER_STATUS') return false;
+    (async () => {
+        const cfg = await chrome.storage.local.get(['cm_server_url']);
+        const bases = [];
+        if (cfg?.cm_server_url) bases.push(String(cfg.cm_server_url).replace(/\/+$/, ''));
+        for (const h of ['http://127.0.0.1:4000', 'http://localhost:4000', 'http://127.0.0.1:3000', 'http://localhost:3000']) {
+            if (!bases.includes(h)) bases.push(h);
+        }
+        for (const base of bases) {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 2500);
+            try {
+                const resp = await fetch(`${base}/api/health`, { cache: 'no-store', signal: ctrl.signal });
+                clearTimeout(timer);
+                if (resp.ok) return sendResponse({ ok: true, online: true, base });
+            } catch (_) {
+                clearTimeout(timer);
+            }
+        }
+        sendResponse({ ok: true, online: false });
+    })();
+    return true;
+});
+
 // 11. Keyboard Shortcut (Alt + C) listener
 chrome.commands.onCommand.addListener((command) => {
+    // Alt+Shift+G: Quick Add Customer window (page block hone par bhi chalta hai)
+    if (command === 'open_add_customer') {
+        fireAndForget(openQuickAddCustomerWindow());
+        return;
+    }
     fireAndForget(
         chrome.tabs.query({ active: true, currentWindow: true })
             .then((tabs) => {

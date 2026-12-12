@@ -1622,6 +1622,18 @@
             briR.oninput = updateEditPrev;
             conR.oninput = updateEditPrev;
         }
+
+        // 1x7 layout landscape hai: khadi (portrait) photo ko 90° ghuma kar dikhao
+        if (state.ppLayout === '7') {
+            ws.querySelectorAll('.pp-slot img').forEach((img) => {
+                if (img.style.transform) return;
+                const probe = new Image();
+                probe.onload = () => {
+                    if (probe.naturalHeight > probe.naturalWidth) img.classList.add('pp-rot-p');
+                };
+                probe.src = img.src;
+            });
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -3184,35 +3196,54 @@
             const w = window.open('', '_blank', 'width=900,height=1000');
             if (!w) return;
             const total = maxPhotoSlots();
-            const colsCss = state.ppLayout === '42'
-                ? 'grid-template-columns:repeat(6, 29mm);gap:2.5mm 3mm;'
+            const is42 = state.ppLayout === '42';
+            const colsCss = is42
+                ? 'grid-template-columns:repeat(3, 28mm);gap:3mm 3.5mm;'
                 : (state.ppLayout === '7'
-                    ? 'grid-template-columns:repeat(1, 32mm);gap:2.5mm;'
-                    : 'grid-template-columns:repeat(3, 30mm);gap:2.5mm 4mm;');
-            const slotsMarkup = Array.from({ length: total }, (_, idx) => {
+                    ? 'grid-template-columns:repeat(1, 36mm);gap:2mm;'
+                    : 'grid-template-columns:repeat(3, 30mm);gap:2mm 4mm;');
+            const slotHeight = state.ppLayout === '7' ? '32mm' : '36mm';
+            const slotHtml = (idx) => {
                 const item = normalizePhotoItem(state.ppSlots[idx]);
                 if (!item) return `<div class="s empty"></div>`;
                 const filterCss = `brightness(${item.bri}%) contrast(${item.con}%)`;
                 const rotCss = item.rot ? `transform:rotate(${item.rot}deg);` : '';
                 return `<div class="s"><img src="${item.src}" style="filter:${filterCss};${rotCss}"/></div>`;
-            }).join('');
+            };
+            let gridMarkup;
+            if (is42) {
+                // A4 ko beech se kaatne par dono halves barabar: har half 105mm, 3 columns center me
+                const half = (offset) => {
+                    let html = '';
+                    for (let r = 0; r < 7; r++) for (let c = 0; c < 3; c++) html += slotHtml(r * 6 + c + offset);
+                    return html;
+                };
+                gridMarkup = `<div class="g2"><div class="g">${half(0)}</div><div class="g">${half(3)}</div></div>`;
+            } else {
+                gridMarkup = `<div class="g">${Array.from({ length: total }, (_, idx) => slotHtml(idx)).join('')}</div>`;
+            }
+            // 1x7 landscape: khadi (portrait) photo ko 90° ghuma kar print karo
+            const rotPortraitJs = state.ppLayout === '7'
+                ? `imgs.forEach(function (img) { if (img.naturalHeight > img.naturalWidth && !img.style.transform) { img.style.width = '32mm'; img.style.height = '36mm'; img.style.transform = 'rotate(90deg)'; } });`
+                : '';
             w.document.write(`<!DOCTYPE html><html><head><title>Photo Print</title><style>
                 @page { size: A4 portrait; margin: 0; }
                 * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
                 html, body { margin: 0; padding: 0; width: 210mm; background: #fff; }
-                body { padding: 6mm 6mm; }
-                .g { display: grid; ${colsCss} justify-content: center; align-content: start; }
-                .s { height: 37mm; width: 100%; overflow: hidden; border: 0.35mm solid #334155; background: #fff; display: flex; align-items: center; justify-content: center; }
+                body { padding: ${is42 ? '4mm 0' : '4mm 4mm'}; }
+                .g { display: grid; justify-content: center; align-content: start; ${colsCss} }
+                ${is42 ? '.g2 { display: flex; } .g2 .g { width: 105mm; }' : ''}
+                .s { height: ${slotHeight}; width: 100%; overflow: hidden; border: 0.35mm solid #334155; background: #fff; display: flex; align-items: center; justify-content: center; }
                 .s.empty { border-color: transparent; }
                 img { width: 100%; height: 100%; object-fit: cover; display: block; }
-            </style></head><body><div class="g">${slotsMarkup}</div><script>
+            </style></head><body>${gridMarkup}<script>
                 window.onload = function () {
                     var imgs = Array.prototype.slice.call(document.images || []);
                     var pending = imgs.map(function (img) {
                         if (img.complete) return Promise.resolve();
                         return new Promise(function (res) { img.onload = res; img.onerror = res; });
                     });
-                    Promise.all(pending).then(function () { setTimeout(function () { window.print(); }, 120); });
+                    Promise.all(pending).then(function () { ${rotPortraitJs} setTimeout(function () { window.print(); }, 120); });
                 };
             </script></body></html>`);
             w.document.close();

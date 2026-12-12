@@ -1830,7 +1830,7 @@
     const pageMobileEl = findField("mobile");
     const pageAadhaarEl = findField("aadhaar", pageMobileEl);
     const pageNameValue = findAddCustomerNameValue();
-    const overlay = document.createElement("div");
+    const overlay = document.createElement("dialog");
     overlay.id = "csp-addcust-overlay";
     overlay.innerHTML = `
       <div id="csp-addcust-modal" role="dialog" aria-modal="true" aria-label="Naya Grahak Add Karein">
@@ -1950,6 +1950,8 @@
       </div>
     `;
     document.body.appendChild(overlay);
+    // Top-layer me kholo taaki portal ka modal/overlay ise dhak na sake
+    try { overlay.showModal(); } catch (_) { }
     document.addEventListener("keydown", onAddCustomerKey);
 
     const $ = (id) => overlay.querySelector(`#${id}`);
@@ -2389,6 +2391,21 @@
       openCrmSearchPopup();
     }
   });
+
+  // Alt+G: Naya Grahak popup - portal ke modal (fingerprint scan / device popup) ke
+  // dauran bhi khulta hai kyunki popup top-layer <dialog> hai, page ke inert hone se
+  // sirf normal clicks block hote hain, shortcut nahi. Capture phase me sunte hain
+  // taaki portal ka stopPropagation ise rok na sake.
+  document.addEventListener("keydown", (e) => {
+    if (!e || !e.altKey || e.ctrlKey || e.metaKey) return;
+    if (String(e.key || "").toLowerCase() !== "g") return;
+    e.preventDefault();
+    if (document.getElementById("csp-addcust-overlay")) {
+      closeAddCustomerPopup();
+    } else {
+      openAddCustomerPopup();
+    }
+  }, true);
 
   let lastDeviceHintAt = 0;
 
@@ -3657,13 +3674,28 @@
       addCustomerBtn.dataset.shortLabel = "🔒 मौजूद";
       addCustomerBtn.title = `Customer pehle se maujood hai${c.CustomerName ? `: ${c.CustomerName}` : ""}${c.CustomerID ? ` (ID #${c.CustomerID})` : ""}${c.Phone ? `, Mobile ${c.Phone}` : ""}. Naya add karne ki zaroorat nahi.`;
     } else {
-      addCustomerBtn.dataset.fullLabel = "➕ नया ग्राहक जोड़ें";
+      addCustomerBtn.dataset.fullLabel = "➕ नया ग्राहक जोड़ें · Alt+Shift+G";
       addCustomerBtn.dataset.shortLabel = "➕ ग्राहक";
-      addCustomerBtn.title = "CSP ke Mobile/Aadhaar auto-fill karke naya grahak add karein";
+      addCustomerBtn.title = "CSP ke Mobile/Aadhaar auto-fill karke naya grahak add karein (Page block ho to browser-level shortcut Alt+Shift+G dabayein)";
     }
     const panel = document.getElementById("csp-helper-panel");
     const isBar = panel?.classList.contains("csp-bar-mode");
     addCustomerBtn.textContent = isBar ? addCustomerBtn.dataset.shortLabel : addCustomerBtn.dataset.fullLabel;
+  }
+
+  let serverStatusTimer = null;
+  async function refreshServerStatus() {
+    const el = document.getElementById("csp-helper-server");
+    if (!el) return;
+    let r = null;
+    try { r = await send("CRM_SERVER_STATUS", {}, 3500); } catch (_) { }
+    const online = !!(r && r.ok && r.online);
+    el.textContent = online ? "🟢 Online" : "🔴 Offline";
+    el.classList.toggle("online", online);
+    el.classList.toggle("offline", !online);
+    el.title = online
+      ? `Cash Management server chal raha hai${r.base ? " · " + r.base : ""}`
+      : "Cash Management server (localhost:4000) se connect nahi ho raha";
   }
 
   function buildPanel() {
@@ -3672,9 +3704,9 @@
     panel.innerHTML = `
       <div class="csp-helper-head" id="csp-helper-drag">
         <strong id="csp-helper-title">CSP Automation</strong>
+        <span id="csp-helper-server" class="csp-helper-server" title="Server status check ho raha hai…">🟡</span>
         <div class="csp-helper-head-actions">
           <button id="csp-helper-power" type="button" class="csp-helper-power-btn" title="Auto / Manual मोड बदलें">⚡ Auto</button>
-          <button id="csp-helper-mode" type="button" class="csp-helper-mode-btn" title="डिस्प्ले मोड बदलें">⬇ पट्टी</button>
           <button id="csp-helper-settings-btn" type="button" class="csp-helper-mode-btn" title="सेटिंग्स (मोड, टेक्स्ट साइज़, लॉग)">⚙</button>
           <button id="csp-helper-close" type="button" title="बंद करें">×</button>
         </div>
@@ -3689,7 +3721,6 @@
         </div>
       </div>
       <div class="csp-helper-grid" id="csp-helper-tabs"></div>
-      <label class="csp-helper-toggle" title="Login Popups अपने आप बंद करें और Unified AEPS खोलें"><input type="checkbox" id="csp-helper-autoskip" ${autoSkipPopups ? "checked" : ""}> <span id="csp-helper-autoskip-label">Login Popups बंद + Auto AEPS</span></label>
       <div class="csp-helper-sep"></div>
       <div class="csp-helper-subtitle">याद की गई जानकारी</div>
       <div id="csp-helper-memory-state" class="csp-helper-memory-state">मेमोरी जाँच रहे हैं…</div>
@@ -3697,26 +3728,15 @@
       <div class="csp-helper-grid" id="csp-helper-customer"></div>
       <div class="csp-helper-logs" id="csp-helper-logs"></div>
       <p id="csp-helper-status" role="status">Mobile/Aadhaar टाइप करें। डेटा अपने आप सेव होगा। Other चुनकर सूची से बैंक चुनें।</p>
-      <small>सेव होने पर ✓ पुष्टि दिखेगी। डेटा Chrome session memory में रहता है। ग्राहक की अनुमति लें और काम पूरा होने पर Clear करें।</small>`;
+      <small>सेव होने पर ✓ पुष्टि दिखेगी। डेटा Chrome session memory में रहता है। ग्राहक की अनुमति लें और काम पूरा होने पर Clear करें। पेज block हो (finger scan / transaction) तो <b>Alt+Shift+G</b> दबाएँ — ग्राहक जोड़ने की अलग विंडो खुलेगी।</small>`;
     document.documentElement.appendChild(panel);
+    clearInterval(serverStatusTimer);
+    refreshServerStatus();
+    serverStatusTimer = setInterval(refreshServerStatus, 8000);
     panel.querySelector("#csp-helper-close").addEventListener("click", () => { document.getElementById("csp-helper-settings")?.remove(); panel.remove(); });
     panel.querySelector("#csp-helper-power").addEventListener("click", () => setExtensionEnabled(!extensionEnabled, true));
     panel.querySelector("#csp-helper-settings-btn").addEventListener("click", toggleSettingsModal);
-    panel.querySelector("#csp-helper-mode").addEventListener("click", () => {
-      panelMode = panelMode === "bar" ? "panel" : "bar";
-      savePrefs({cspPanelMode: panelMode});
-      applyPanelMode(panel);
-      logEvent("INFO", "ui:modeSwitch", {mode: panelMode});
-      showStatus(panelMode === "bar" ? "✓ नीचे पट्टी मोड सेव हो गया।" : "✓ बॉक्स मोड सेव हो गया।");
-    });
     makeDraggable(panel, panel.querySelector("#csp-helper-drag"));
-    panel.querySelector("#csp-helper-autoskip").addEventListener("change", e => {
-      autoSkipPopups = !!e.target.checked;
-      savePrefs({cspAutoSkipPopups: autoSkipPopups});
-      logEvent("INFO", "pref:autoSkip", {enabled: autoSkipPopups});
-      if (autoSkipPopups) schedulePopupAndDeviceCheck();
-      showStatus(autoSkipPopups ? "✓ Login Popups अपने आप बंद होंगे।" : "Login Popups auto-close बंद कर दिया गया।");
-    });
     panel.querySelector("#csp-helper-tabs").append(
       btn("Popups बंद → Unified AEPS खोलें", () => goToUnifiedAeps(false), "success", "AEPS", "Popups बंद करके Unified AEPS खोलें"),
       btn("Balance Enquiry · Alt+1", () => showStatus(clickTab("Balance Enquiry", true) ? "Balance Enquiry चुना गया।" : "Balance Enquiry टैब नहीं मिला।"), "", "Balance", "Balance Enquiry (Alt+1)"),
@@ -3727,12 +3747,45 @@
     // Foorced immediate check — ticket: lock nahi laga pada page refresh ke baad.
     // Isse button pe lock shuru se dikhega aur 3.5s scan bhi force-re-fetch karega.
     checkAadhaarFromDom();
+    const clearCustomerData = async () => {
+      clearTimeout(saveTimer);
+      liveAadhaarDigits = "";
+      lastToolbarAadhaarChecked = "";
+      setAddCustomerBtnState(false);
+      await clearSessionFallback();
+      await send("CSP_SESSION_CLEAR");
+      selectedBank = "";
+      bankCategory = "";
+      lastSavedSignature = "";
+      renderMemory({}, false);
+      logEvent("INFO", "session:cleared");
+      showStatus("ग्राहक डेटा साफ कर दिया गया।");
+    };
+    // Jagah bachane ke liye: याद रखें · भरें · साफ करें ek 3-dot menu me
+    const moreWrap = document.createElement("div");
+    moreWrap.className = "csp-more-wrap";
+    const moreMenu = document.createElement("div");
+    moreMenu.className = "csp-more-menu";
+    moreMenu.innerHTML = `
+      <button type="button" data-more="remember">💾 याद रखें</button>
+      <button type="button" data-more="fill">⬇ दूसरे फॉर्म में भरें</button>
+      <button type="button" data-more="clear" class="danger-item">🧹 ग्राहक डेटा साफ करें</button>
+    `;
+    const closeMoreMenu = () => { moreMenu.style.display = "none"; };
+    const moreBtn = btn("⋮", () => {
+      const willOpen = moreMenu.style.display !== "block";
+      moreMenu.style.display = willOpen ? "block" : "none";
+      if (willOpen) setTimeout(() => document.addEventListener("click", closeMoreMenu, { once: true }), 0);
+    }, "subtle", "⋮", "Aur options: याद रखें · भरें · साफ करें");
+    moreMenu.querySelector('[data-more="remember"]').addEventListener("click", () => { closeMoreMenu(); rememberManually(); });
+    moreMenu.querySelector('[data-more="fill"]').addEventListener("click", () => { closeMoreMenu(); fillManually(); });
+    moreMenu.querySelector('[data-more="clear"]').addEventListener("click", () => { closeMoreMenu(); clearCustomerData(); });
+    moreWrap.append(moreBtn, moreMenu);
+
     panel.querySelector("#csp-helper-customer").append(
       btn("🔍 CRM Search", openCrmSearchPopup, "subtle", "🔍", "Local CRM (localhost:4000) se customer search karein (Shortcut: Q)"),
       addCustomerBtn,
-      btn("याद रखें", rememberManually, "", "याद रखें", "वर्तमान फॉर्म का डेटा याद रखें"),
-      btn("दूसरे फॉर्म में भरें", fillManually, "", "भरें", "याद किया गया डेटा इस फॉर्म में भरें"),
-      btn("ग्राहक डेटा साफ करें", async () => { clearTimeout(saveTimer); liveAadhaarDigits = ""; lastToolbarAadhaarChecked = ""; setAddCustomerBtnState(false); await clearSessionFallback(); await send("CSP_SESSION_CLEAR"); selectedBank = ""; bankCategory = ""; lastSavedSignature = ""; renderMemory({}, false); logEvent("INFO", "session:cleared"); showStatus("ग्राहक डेटा साफ कर दिया गया।"); }, "danger", "साफ", "याद किया गया ग्राहक डेटा साफ करें")
+      moreWrap
     );
     panel.querySelector("#csp-helper-logs").append(
       btn("📋 लॉग कॉपी", copyLogs, "subtle", "📋", "लॉग कॉपी करें"),
@@ -3868,6 +3921,12 @@
     if (msg?.type !== "CSP_COMMAND") return;
     if (msg.command === "toggle-panel") togglePanel();
     if (!licenseAllowed) return;
+    // Browser-level shortcut (Alt+Shift+G) se add-customer popup - page block hone par bhi
+    if (msg.command === "add-customer") {
+      if (document.getElementById("csp-addcust-overlay")) closeAddCustomerPopup();
+      else openAddCustomerPopup();
+      return;
+    }
     if (msg.command === "balance-enquiry") {
       if (!document.getElementById("csp-helper-panel")) buildPanel();
       clickTab("Balance Enquiry", true);
