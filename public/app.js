@@ -21335,13 +21335,17 @@ async function handleCSCFormSubmit(e) {
             }
         }
 
+        // Customer slip sirf tab kholein jab "Save hote hi Customer Slip kholein" tick ho
+        const autoOpenSlipEl = document.getElementById('cscAutoOpenSlip');
+        const shouldOpenSlip = !autoOpenSlipEl || autoOpenSlipEl.checked;
+
         closeModal('cscNewAppModal');
         await loadCSCPage();
         await refreshAllActiveViews('csc_saved');
         triggerRealTimeSync('csc_saved');
 
-        // Always show customer print slip / receipt modal with full application details
-        if (createdId) {
+        // Slip sirf checkbox tick hone par - warna sirf save
+        if (createdId && shouldOpenSlip) {
             setTimeout(() => {
                 openCSCReceiptModal(createdId);
             }, 120);
@@ -27302,6 +27306,64 @@ window.exportHistoryLogsToCSV = exportHistoryLogsToCSV;
 // ============================================================================
 let cmLastPortalTabId = null;
 
+// Extension se aaye ServiceType ko CSC service dropdown se match karo.
+// Exact naam na mile to Hindi/English keyword groups se dhoondhta hai
+// (e.g. "Aay Praman Patra (Income Certificate)" -> "आय प्रमाण पत्र" bhi match).
+function matchCSCServiceOption(options, targetService) {
+    const opts = Array.from(options || []).filter(o => o.value);
+    const t = String(targetService || '').trim().toLowerCase();
+    if (!opts.length || !t) return null;
+
+    // 1. Exact match
+    let m = opts.find(o => o.value.toLowerCase() === t);
+    if (m) return m;
+
+    // 2. Substring (dono taraf)
+    m = opts.find(o => {
+        const v = o.value.toLowerCase();
+        return v.includes(t) || t.includes(v);
+    });
+    if (m) return m;
+
+    // 3. Keyword group match (Hindi + English dono side)
+    const groups = [
+        ['aay', 'income', 'आय'],
+        ['jati', 'jaati', 'caste', 'जाति'],
+        ['niwas', 'nivas', 'domicile', 'residence', 'निवास'],
+        ['janm', 'janma', 'birth', 'जन्म'],
+        ['mrityu', 'death', 'मृत्यु'],
+        ['bijli', 'electric', 'electricity', 'power', 'बिजली', 'विद्युत'],
+        ['ration', 'rashan', 'राशन'],
+        ['kisan', 'farmer', 'किसान'],
+        ['ayushman', 'pmjay', 'आयुष्मान'],
+        ['voter', 'election', 'मतदाता', 'निर्वाचन'],
+        ['pan', 'nsdl', 'uti'],
+        ['driving', 'licence', 'license', 'ड्राइविंग'],
+        ['passport', 'पासपोर्ट'],
+        ['shram', 'labour', 'labor', 'श्रम'],
+        ['aadhaar', 'aadhar', 'uidai', 'आधार']
+    ];
+    // Sabse specific keyword wala group pehle try karo
+    // (e.g. "आयुष्मान" me "आय" bhi hai, par आयुष्मान group zyada specific hai)
+    const matchedGroups = [];
+    for (const group of groups) {
+        let hitLen = 0;
+        for (const w of group) {
+            if (t.includes(w) && w.length > hitLen) hitLen = w.length;
+        }
+        if (hitLen) matchedGroups.push({ group, hitLen });
+    }
+    matchedGroups.sort((a, b) => b.hitLen - a.hitLen);
+    for (const { group } of matchedGroups) {
+        m = opts.find(o => {
+            const hay = (o.value + ' ' + (o.text || '')).toLowerCase();
+            return group.some(w => hay.includes(w));
+        });
+        if (m) return m;
+    }
+    return null;
+}
+
 window.handleExtensionGrabbedEntry = async function (payload) {
     if (!payload || !payload.data) return;
     const { type, data, returnTabId } = payload;
@@ -27563,17 +27625,20 @@ window.handleExtensionGrabbedEntry = async function (payload) {
         if (ackIn && (data.AckNumber || data.RRN_UTR)) ackIn.value = data.AckNumber || data.RRN_UTR;
         if (portalIn && data.PortalName) portalIn.value = data.PortalName;
 
-        // Select Service Type FIRST
+        // Select Service Type FIRST (Hindi/English alias matching ke saath)
         if (sTypeSel) {
             const targetService = isElectricity ? 'Bijli Bill / Electricity Service' : (data.ServiceType || '');
-            const matchOpt = Array.from(sTypeSel.options).find(opt =>
-                opt.value === targetService ||
-                (isElectricity && /Bijli|Electricity/i.test(opt.value)) ||
-                (targetService && (opt.value.toLowerCase().includes(targetService.toLowerCase()) || targetService.toLowerCase().includes(opt.value.toLowerCase())))
-            );
+            const matchOpt = matchCSCServiceOption(sTypeSel.options, targetService);
             if (matchOpt) {
                 sTypeSel.value = matchOpt.value;
                 if (typeof onCSCServiceTypeChange === 'function') onCSCServiceTypeChange();
+            } else if (targetService) {
+                // Galat service default select rahe se accha hai khali chhod dena
+                sTypeSel.value = '';
+                if (typeof onCSCServiceTypeChange === 'function') onCSCServiceTypeChange();
+                if (typeof showToast === 'function') {
+                    showToast(`⚠️ Sewa "${targetService}" list me match nahi hui - manually chunein.`, 'error');
+                }
             }
         }
 

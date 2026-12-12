@@ -32,7 +32,21 @@ KEYBOARD SHORTCUTS & USAGE MODES
      aap fields verify kar sakte hain, manual receipt text paste kar sakte
      hain, aur Direct Database Save ya Open in Project kar sakte hain.
 
-3. Auto Hot-Reload:
+3. eSathi (UP Citizen Portal) Capture:
+   - Site: esathi.up.gov.in / 164.100.181.16 (Citizen Services)
+   - Aay / Jati / Niwas praman patra ke aavedan page par neeche-daayen
+     "eSathi -> CSC" button khud dikhta hai.
+   - Sirf 4 cheezein capture hoti hain: Sewa Prakaar (service type),
+     Applicant Name, Mobile Number, Aavedan Sankhya (application no).
+     English value preferred hai, Hindi fallback.
+   - "Naya CSC Aavedan popup kholein" -> project tab me
+     "Naya CSC Aavedan (Application Entry)" popup khulta hai jisme ye
+     4 details pehle se bhari hoti hain. Baaki details manual bhar kar
+     Save karein.
+   - Agar page se data na mile to "Paste Text" se page ka text paste
+     karke Parse kar sakte hain.
+
+4. Auto Hot-Reload:
    - Jaise hi aap server ya extension file update karte hain, extension
      background me server buildId detect karke bina kisi manual reload ke
      khud ko update kar leta hai.

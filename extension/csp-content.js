@@ -437,16 +437,19 @@
     if (dispatchBlur) el.dispatchEvent(new Event("blur", { bubbles: true }));
   }
 
-  async function fillInputReliably(el, value, manual = false) {
+  async function fillInputReliably(el, value, manual = false, opts = {}) {
     if ((!manual && !extensionEnabled) || !el || !value) return false;
     const wantDigits = value.replace(/\D/g, "");
+    const typeOnly = !!opts.typeOnly;
     el.focus();
-    setNativeValue(el, value, false);
-    await sleep(60);
-    if (!manual && !extensionEnabled) return false;
-    if (el.value.replace(/\D/g, "") === wantDigits) {
-      el.dispatchEvent(new Event("blur", { bubbles: true }));
-      return true;
+    if (!typeOnly) {
+      setNativeValue(el, value, false);
+      await sleep(60);
+      if (!manual && !extensionEnabled) return false;
+      if (el.value.replace(/\D/g, "") === wantDigits) {
+        el.dispatchEvent(new Event("blur", { bubbles: true }));
+        return true;
+      }
     }
 
     // Fallback 1: Genuine browser insertText (1 digit at a time) — passes React onBeforeInput / inputType==="insertText" anti-paste checks
@@ -593,8 +596,16 @@
     delete knownAadhaarMap[key];
   }
 
+  // Ek hi Aadhaar ke liye baar-baar toast na aaye (input + periodic scan dono se aata hai).
+  // Aadhaar field clear hone par reset hota hai, taaki dobara type karne par toast aaye.
+  let lastNotifiedAadhaar = "";
+
   function notifyRegisteredCustomer(customer) {
     const c = customer || {};
+    const aad = String(c.AadhaarNumber || lastToolbarAadhaarChecked || "").replace(/\D/g, "").slice(-12);
+    if (aad && aad === lastNotifiedAadhaar) return;
+    lastNotifiedAadhaar = aad;
+    logEvent("INFO", "notify:registeredCustomer", { customerId: c.CustomerID || null });
     showAddCustomerToast(
       "info",
       "🔒 Customer Pehle Se Maujood Hai",
@@ -653,7 +664,9 @@
     const digits = readLiveAadhaarDigits();
     // Har 3.5s scan par bhi DB se force re-fetch karein — taaki save ke baad lock
     // cache ki wajah se na chute, aur popup band hone ke baad bhi laga rahe.
-    if (digits) checkAadhaarForToolbar(digits, { force: true });
+    // notify: true - Web par fill MAIN world se hota hai isliye toast yahan se bhi
+    // aana chahiye (throttle same Aadhaar par duplicate nahi hone deta).
+    if (digits) checkAadhaarForToolbar(digits, { force: true, notify: true });
     else if (lastToolbarAadhaarChecked) checkAadhaarForToolbar("");
   }
 
@@ -665,6 +678,7 @@
       ++toolbarAadhaarCheckSeq; // chalu request ka purana response ignore ho
       const prevDigits = lastToolbarAadhaarChecked;
       lastToolbarAadhaarChecked = "";
+      lastNotifiedAadhaar = ""; // field clear - agli baar phir toast ho sakta hai
       // DigiPay field ko mask/clear kar de to DOM se digits gayab ho jaate hain.
       // Agar pehle check hua Aadhaar registered hai to lock banaye rakhein.
       const prevKnown = prevDigits ? getRegisteredAadhaar(prevDigits) : null;
@@ -683,9 +697,8 @@
     // Pehle local registry dekho — network fail ho to bhi lock turant lage
     const known = getRegisteredAadhaar(digits);
     if (known) {
-      const wasLocked = addCustomerExists;
       setAddCustomerBtnState(true, known);
-      if (!wasLocked && notify) notifyRegisteredCustomer(known);
+      if (notify) notifyRegisteredCustomer(known);
     }
 
     const seq = ++toolbarAadhaarCheckSeq;
@@ -712,12 +725,11 @@
     }
 
     if (res.data.exists) {
-      const wasLocked = addCustomerExists;
       const c = res.data.customer || {};
       setAddCustomerBtnState(true, c || null);
       rememberRegisteredAadhaar(digits, c);
       logEvent("INFO", "toolbarAadhaar:registered", { customerId: c.CustomerID });
-      if (!wasLocked && notify) notifyRegisteredCustomer(c);
+      if (notify) notifyRegisteredCustomer(c);
     } else {
       // Abhi abhi add/save hua Aadhaar server replica lag ki wajah se na mile to
       // bhi lock na chute. 2 minute baad normal unlock ho jayega.
@@ -755,6 +767,28 @@
     // Project ke formatAadhaarDisplay jaisa: 1234 5678 9012 (space, dash nahi)
     if (digits.length === 12) return `${digits.slice(0, 4)} ${digits.slice(4, 8)} ${digits.slice(8, 12)}`;
     return digits;
+  }
+
+  // Aadhaar (12 digit) ka Verhoeff checksum check.
+  // Portal "invalid Aadhaar" deta hai to pehle hi pata chal jaye ki number me typo hai.
+  function isAadhaarChecksumValid(digits) {
+    const s = String(digits || "").replace(/\D/g, "");
+    if (s.length !== 12) return true; // VID / adhura number - yahan validate nahi karte
+    const d = [
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 3, 4, 0, 6, 7, 8, 9, 5], [2, 3, 4, 0, 1, 7, 8, 9, 5, 6],
+      [3, 4, 0, 1, 2, 8, 9, 5, 6, 7], [4, 0, 1, 2, 3, 9, 5, 6, 7, 8], [5, 9, 8, 7, 6, 0, 4, 3, 2, 1],
+      [6, 5, 9, 8, 7, 1, 0, 4, 3, 2], [7, 6, 5, 9, 8, 2, 1, 0, 4, 3], [8, 7, 6, 5, 9, 3, 2, 1, 0, 4],
+      [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+    ];
+    const p = [
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 5, 7, 6, 2, 8, 3, 0, 9, 4], [5, 8, 0, 3, 7, 9, 6, 1, 4, 2],
+      [8, 9, 1, 6, 0, 4, 3, 5, 2, 7], [9, 4, 5, 3, 1, 2, 6, 8, 7, 0], [4, 2, 8, 6, 5, 7, 3, 9, 0, 1],
+      [2, 7, 9, 3, 8, 0, 6, 4, 1, 5], [7, 0, 4, 6, 9, 1, 3, 2, 5, 8]
+    ];
+    let c = 0;
+    const rev = s.split("").reverse().map(Number);
+    for (let i = 0; i < rev.length; i++) c = d[c][p[i % 8][rev[i]]];
+    return c === 0;
   }
 
   // Project ke app.js toTitleCaseWords() jaisa: pehla akshar + space/bracket ke baad pehla akshar capital
@@ -1486,12 +1520,16 @@
         const curRaw = aadhaarEl.value || "";
         const wantDigits = data.aadhaar.replace(/\D/g, "");
         const curDigits = curRaw.replace(/\D/g, "");
+        if (wantDigits.length === 12 && !isAadhaarChecksumValid(wantDigits)) {
+          showStatus("⚠ Aadhaar number ka checksum galat hai - number dobara jaanch lein (portal 'invalid Aadhaar' de sakta hai).");
+          logEvent("WARN", "aadhaar:checksumFail", { len: wantDigits.length });
+        }
         const alreadyMatches = curDigits === wantDigits ||
           (isMaskedValue(curRaw) && curRaw.replace(/[-\s]/g, "").length === wantDigits.length && curDigits.length >= 4 && wantDigits.endsWith(curDigits));
         if (!alreadyMatches) {
-          // DigiPay Web masked Aadhaar / VID input expects plain digits (no hyphens) via MAIN-world React handler
-          const needPlainDigits = isDigiPayWeb() || aadhaarEl.type === "password" || aadhaarEl.maxLength === 12 || aadhaarEl.maxLength === 16;
-          const aadhaarVal = needPlainDigits ? wantDigits : data.aadhaar;
+          // Hamesha plain 12 digits bhejo - spaces/dashes portal ki Aadhaar validation
+          // "'invalid Aadhaar'" bata deti hai. Masked input (password / maxlength) bhi plain digits hi leta hai.
+          const aadhaarVal = wantDigits;
           let ok = false;
           if (IS_DIGIPAY_WEB) {
             const mainRes = await send("CSP_FILL_AADHAAR_MAIN", {digits: aadhaarVal, manual: isManual});
@@ -1500,11 +1538,18 @@
             aadhaarStatus = ok ? `filled(${mainRes.method})` : `failed(${mainRes.method || mainRes.reason},afterLen=${mainRes.afterLen ?? 0})`;
           }
           if (!ok) {
-            ok = await fillInputReliably(aadhaarEl, aadhaarVal, isManual);
+            // Aadhaar hamesha ek-ek digit type karke bharo - portal ka mask/validation
+            // apna state sahi rakhe (warna "invalid Aadhaar" aa jata hai).
+            ok = await fillInputReliably(aadhaarEl, aadhaarVal, isManual, { typeOnly: true });
             aadhaarStatus = ok ? "filled" : `failed(type=${aadhaarEl.type},max=${aadhaarEl.maxLength},ph=${aadhaarEl.placeholder || ""},afterLen=${(aadhaarEl.value || "").length})`;
           }
           if (ok) count++;
         }
+        // DigiPay Web par Aadhaar fill MAIN world me hota hai - isolated world ko
+        // input events nahi milte, isliye "Customer pehle se maujood hai" toast ka
+        // check yahan se trigger karo (Lite par onInput se ho chuka ho to duplicate nahi).
+        liveAadhaarDigits = wantDigits;
+        checkAadhaarForToolbar(wantDigits, { notify: true, force: !alreadyMatches });
       }
       if (data.bank || data.bankCategory) bankOK = await applyBank(data, mobileEl, aadhaarEl, isManual);
     } finally {

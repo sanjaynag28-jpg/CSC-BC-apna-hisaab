@@ -216,6 +216,18 @@ async function reinjectIntoOpenTabs() {
         if (tab.url && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(tab.url)) continue;
         try {
             await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+            // Portal-specific scripts bhi refresh karo - warna update ke baad bhi
+            // purana csp-content / esathi-content page refresh tak chalta rehta hai.
+            if (/digipayweb\.csccloud\.in|digipaylite\.in/i.test(tab.url || '')) {
+                try {
+                    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['global-dob.js', 'csp-content.js'] });
+                } catch (e2) { }
+            }
+            if (/esathi\.up\.gov\.in|164\.100\.181\.16/i.test(tab.url || '')) {
+                try {
+                    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['esathi-content.js'] });
+                } catch (e3) { }
+            }
             done++;
         } catch (e) {
             // Tab band ho chuka hai ya host allowed nahi - skip
