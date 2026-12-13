@@ -3073,9 +3073,11 @@
     observer.observe(document.documentElement, {subtree:true, childList:true, attributes:true, attributeFilter:["class","aria-selected","aria-current"]});
   }
 
+  let mutationDebounceTimer = null;
   function detachPageHooks() {
     clearTimeout(tabFillTimer);
     clearTimeout(popupSweepTimer);
+    clearTimeout(mutationDebounceTimer);
     observer.disconnect();
     hooksAttached = false;
   }
@@ -3086,11 +3088,11 @@
 
   function detectPageCscId() {
     if (isLoginPage()) return "";
-    // Scan ONLY top header/navbar elements (never form inputs / customer Aadhaar!)
-    const els = [...document.querySelectorAll('header *,nav *,.navbar *,.topbar *,[class*="header" i] *,[class*="profile" i] *,span,div,button,a,p,strong,b')]
-      .filter(el => visible(el) && !inPanel(el) && !el.matches?.("input,textarea,select"))
+    // Scan ONLY top header/navbar elements (never bare div/span across the whole page,
+    // which would cause layout reflows on every 3.5s poll).
+    const els = [...document.querySelectorAll('header *,nav *,.navbar *,.topbar *,[class*="header" i] *,[class*="profile" i] *')]
+      .filter(el => el.children.length <= 4 && !inPanel(el) && !el.matches?.("input,textarea,select") && visible(el))
       .filter(el => {
-        if (el.children.length > 4) return false;
         const r = el.getBoundingClientRect();
         return r.top >= -5 && r.top <= 115 && r.height > 8 && r.height <= 90 && r.left >= 180;
       });
@@ -3112,6 +3114,10 @@
   }
 
   async function syncDetectedCscId() {
+    if (lastDetectedCscId && lastDetectedCscId === lastVerifiedCscId
+        && licenseState?.reason !== "csc_waiting" && licenseState?.reason !== "csc_mismatch") {
+      return lastDetectedCscId;
+    }
     const id = detectPageCscId();
     if (!id) return "";
     const changed = id !== lastDetectedCscId;
@@ -3907,25 +3913,30 @@
   const observer = new MutationObserver(mutations => {
     if (!licenseAllowed || !extensionEnabled) return;
     if (mutations.every(m => inPanel(m.target))) return;
-    if (isTransactionResultVisible()) {
-      pauseAutoUntilTabSwitch = true;
-      lastTxAt = Date.now();
-      return;
-    }
-    schedulePopupAndDeviceCheck();
-    const active = getActiveTabSignature();
-    if (active && active !== lastActiveTab) {
-      lastActiveTab = active;
-      pauseAutoUntilTabSwitch = false;
-      lastFilledTab = "";
-      clearTimeout(tabFillTimer);
-      tabFillTimer = setTimeout(() => {
-        if (!licenseAllowed || !extensionEnabled) return;
-        const focused = document.activeElement;
-        if (focused && !inPanel(focused) && focused.matches?.("input,textarea")) return;
-        autoFillCurrentForm(false);
-      }, 650);
-    }
+    if (mutationDebounceTimer) return;
+    mutationDebounceTimer = setTimeout(() => {
+      mutationDebounceTimer = null;
+      if (!licenseAllowed || !extensionEnabled) return;
+      if (isTransactionResultVisible()) {
+        pauseAutoUntilTabSwitch = true;
+        lastTxAt = Date.now();
+        return;
+      }
+      schedulePopupAndDeviceCheck();
+      const active = getActiveTabSignature();
+      if (active && active !== lastActiveTab) {
+        lastActiveTab = active;
+        pauseAutoUntilTabSwitch = false;
+        lastFilledTab = "";
+        clearTimeout(tabFillTimer);
+        tabFillTimer = setTimeout(() => {
+          if (!licenseAllowed || !extensionEnabled) return;
+          const focused = document.activeElement;
+          if (focused && !inPanel(focused) && focused.matches?.("input,textarea")) return;
+          autoFillCurrentForm(false);
+        }, 650);
+      }
+    }, 120);
   });
 
   const onStorageChanged = (changes, area) => {
