@@ -1,10 +1,10 @@
 {
-  "version": "1.0.166",
+  "version": "1.0.167",
   "critical": false,
   "releasedAt": "2026-12-13",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Fix update progress/error reporting so download status never stays stuck at 0% in UI.",
+  "notes": "Allow newer archive versions when raw/CDN manifest lags behind live ZIP; prefer live GitHub API manifest.",
   "checksums": {
     "server.js": "2d7fa40f6738e2773bdd7dcbfa303bdb654322c47b11c602d9a492b4ed98128f",
     "package.json": "e5f06d951bf64a5a65e035014a907d7c9c3a9d89903919e0fd516e28240d05d7",

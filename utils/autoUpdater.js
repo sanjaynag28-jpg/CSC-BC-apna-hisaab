@@ -78,8 +78,8 @@ if (!branchFromManifest) {
 // break ho sakti hai. Same branch ke liye 3 independent mirrors kaafi hain.
 function getRemoteVersionUrls() {
     const urls = [
-        `https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${BRANCH}/version.json`,
         `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents/version.json?ref=${BRANCH}`,
+        `https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${BRANCH}/version.json`,
         `https://cdn.jsdelivr.net/gh/${REPO_OWNER}/${REPO_NAME}@${BRANCH}/version.json`,
         `https://fastly.jsdelivr.net/gh/${REPO_OWNER}/${REPO_NAME}@${BRANCH}/version.json`
     ];
@@ -281,8 +281,10 @@ function validateArchiveVersion(archiveDir, expectedVersion) {
     if (!isRemoteInfoForBranch(info)) {
         return { ok: false, reason: `Archive branch '${info.branch || 'unknown'}' hai, expected '${BRANCH}'` };
     }
-    if (expectedVersion && compareVersions(info.version, expectedVersion) !== 0) {
-        return { ok: false, reason: `Archive version mismatch hai (v${info.version} != expected v${expectedVersion})` };
+    // Accept archive if its version is >= expectedVersion: raw/CDN mirrors can lag
+    // behind the live ZIP branch by a few minutes right after a new push.
+    if (expectedVersion && compareVersions(info.version, expectedVersion) < 0) {
+        return { ok: false, reason: `Archive stale hai (v${info.version} < expected v${expectedVersion})` };
     }
     return { ok: true, version: info.version };
 }
