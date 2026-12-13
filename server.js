@@ -1018,6 +1018,11 @@ app.get('/api/system/check-update', async (req, res) => {
     }
     const stagedForTarget = Boolean(result && result.latestVersion
         && updateStatus.stagedVersion === result.latestVersion);
+    const activeForTarget = stagedForTarget || Boolean(
+        result && result.latestVersion
+        && updateStatus.latestVersion === result.latestVersion
+        && (updateStatus.updating || updateStatus.stage === 'error')
+    );
     if (result && result.hasUpdate) {
         broadcastDataChange({
             type: 'UPDATE_AVAILABLE',
@@ -1036,12 +1041,14 @@ app.get('/api/system/check-update', async (req, res) => {
     res.json({
         ...result,
         updateReady: stagedForTarget && updateStatus.updateReady,
-        progressPercent: stagedForTarget ? updateStatus.progressPercent : 0,
-        progressMessage: stagedForTarget
+        stage: activeForTarget ? (updateStatus.stage || 'idle') : 'idle',
+        lastError: activeForTarget && updateStatus.stage === 'error' ? (updateStatus.lastError || null) : null,
+        progressPercent: activeForTarget ? updateStatus.progressPercent : 0,
+        progressMessage: activeForTarget
             ? updateStatus.progressMessage
             : 'Code aur npm packages ka download shuru hone wala hai.',
-        downloadedBytes: stagedForTarget ? updateStatus.downloadedBytes : 0,
-        totalBytes: stagedForTarget ? updateStatus.totalBytes : 0
+        downloadedBytes: activeForTarget ? updateStatus.downloadedBytes : 0,
+        totalBytes: activeForTarget ? updateStatus.totalBytes : 0
     });
 });
 

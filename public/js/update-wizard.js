@@ -53,11 +53,13 @@
                 currentTargetUpdateInfo = data;
                 updateStageState = {
                     ready: Boolean(data.updateReady),
-                    error: false,
+                    error: data.stage === 'error',
                     percent: Number(data.progressPercent) || (data.updateReady ? 100 : 0),
                     message: data.updateReady
                         ? 'Code aur npm packages 100% download aur verify ho chuke hain.'
-                        : (data.progressMessage || 'Code aur npm packages background mein download ho rahe hain.')
+                        : (data.stage === 'error'
+                            ? (data.lastError || data.progressMessage || 'Download/verification failed.')
+                            : (data.progressMessage || 'Code aur npm packages background mein download ho rahe hain.'))
                 };
                 if (isUserClick) window.__cmLastUpdateSignature = '';
                 // Repainting the same update banner every 10 minutes caused a
@@ -291,16 +293,39 @@
             if (!response.ok) return;
             const payload = await response.json();
             const status = payload && payload.data;
-            if (!status || !status.updateReady || !status.stagedVersion) return;
-            if (String(status.stagedVersion) === String(status.currentVersion)) return;
-            window.showUpdateStageProgress({
-                stage: 'ready',
-                percent: 100,
-                message: `Local update v${status.stagedVersion} ke code aur npm packages 100% verify ho gaye.`,
-                currentVersion: status.currentVersion,
-                latestVersion: status.stagedVersion,
-                releaseNotes: status.stagedNotes || ''
-            });
+            if (!status) return;
+            if (status.updateReady && status.stagedVersion && String(status.stagedVersion) !== String(status.currentVersion)) {
+                window.showUpdateStageProgress({
+                    stage: 'ready',
+                    percent: 100,
+                    message: `Local update v${status.stagedVersion} ke code aur npm packages 100% verify ho gaye.`,
+                    currentVersion: status.currentVersion,
+                    latestVersion: status.stagedVersion,
+                    releaseNotes: status.stagedNotes || ''
+                });
+                return;
+            }
+            if (status.latestVersion && String(status.latestVersion) !== String(status.currentVersion)) {
+                if (status.updating || status.backgroundStaging) {
+                    window.showUpdateStageProgress({
+                        stage: status.stage || 'download',
+                        percent: Number(status.progressPercent) || 0,
+                        message: status.progressMessage || 'Code aur npm packages download ho rahe hain.',
+                        currentVersion: status.currentVersion,
+                        latestVersion: status.latestVersion,
+                        releaseNotes: status.releaseNotes || ''
+                    });
+                } else if (status.stage === 'error') {
+                    window.showUpdateStageProgress({
+                        stage: 'error',
+                        percent: 0,
+                        message: status.lastError || status.progressMessage || 'Download/verification failed.',
+                        currentVersion: status.currentVersion,
+                        latestVersion: status.latestVersion,
+                        releaseNotes: status.releaseNotes || ''
+                    });
+                }
+            }
         } catch (_) { }
     }
 

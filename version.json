@@ -1,12 +1,12 @@
 {
-  "version": "1.0.165",
+  "version": "1.0.166",
   "critical": false,
-  "releasedAt": "2026-12-12",
+  "releasedAt": "2026-12-13",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Auto update: 10 file(s) changed (extension, package-lock.json, package.json, public, version.json)",
+  "notes": "Fix update progress/error reporting so download status never stays stuck at 0% in UI.",
   "checksums": {
-    "server.js": "3cdb993e026b8ebc4fa58a84aea397b133276b6132c5224299c2ab3597a357c3",
+    "server.js": "2d7fa40f6738e2773bdd7dcbfa303bdb654322c47b11c602d9a492b4ed98128f",
     "package.json": "e5f06d951bf64a5a65e035014a907d7c9c3a9d89903919e0fd516e28240d05d7",
     "package-lock.json": "6a91489196efddddb63e358e67a226a4715a942c8701c33744888d8cc40fbc02",
     "database/sqlite_schema.sql": "38810180cc17a4343e80c1b615c7f74c17d639c9bb3ad4da4f79d07b34ba5d3a",
