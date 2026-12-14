@@ -1537,7 +1537,14 @@ async function applyCodeUpdateViaZip(expectedVersion, options = {}) {
             }
 
             if (options.stageOnly) {
-                const dependenciesRoot = path.join(TMP_DIR, 'dependencies');
+                let dependenciesRoot = path.join(TMP_DIR, 'dependencies');
+                try {
+                    await fs.promises.rm(dependenciesRoot, { recursive: true, force: true });
+                } catch (_) { }
+                if (fs.existsSync(dependenciesRoot)) {
+                    // Fallback to a fresh staging dir if a locked .node file prevents unlinking the old one
+                    dependenciesRoot = path.join(TMP_DIR, `dependencies-${Date.now()}`);
+                }
                 await installDependenciesToStage(extractedRoot, dependenciesRoot);
                 const pending = {
                     version: archiveCheck.version,
@@ -2049,7 +2056,13 @@ async function installDependenciesToStage(archiveRoot, destination, installedRoo
         try {
             const installedLock = JSON.parse(fs.readFileSync(path.join(installedRoot, 'package-lock.json'), 'utf8'));
             if (sameLockedDependencyGraph(lock, installedLock)) {
-                await fs.promises.rm(destination, { recursive: true, force: true });
+                try {
+                    await fs.promises.rm(destination, { recursive: true, force: true });
+                } catch (_) {
+                    if (fs.existsSync(destination)) {
+                        try { fs.renameSync(destination, `${destination}-stale-${Date.now()}`); } catch (__) { }
+                    }
+                }
                 fs.mkdirSync(destination, { recursive: true });
                 fs.copyFileSync(packagePath, path.join(destination, 'package.json'));
                 fs.copyFileSync(lockPath, path.join(destination, 'package-lock.json'));
@@ -2065,7 +2078,13 @@ async function installDependenciesToStage(archiveRoot, destination, installedRoo
         }
     }
 
-    await fs.promises.rm(destination, { recursive: true, force: true });
+    try {
+        await fs.promises.rm(destination, { recursive: true, force: true });
+    } catch (_) {
+        if (fs.existsSync(destination)) {
+            try { fs.renameSync(destination, `${destination}-stale-${Date.now()}`); } catch (__) { }
+        }
+    }
     fs.mkdirSync(destination, { recursive: true });
     fs.copyFileSync(packagePath, path.join(destination, 'package.json'));
     fs.copyFileSync(lockPath, path.join(destination, 'package-lock.json'));

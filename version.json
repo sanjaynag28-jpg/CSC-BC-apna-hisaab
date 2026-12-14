@@ -1,10 +1,10 @@
 {
-  "version": "1.0.172",
+  "version": "1.0.173",
   "critical": false,
   "releasedAt": "2026-12-14",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Ignore dummy mobile numbers (9400000000, 7777777777, 9999999999, etc.) across all customer matching, linking, and auto-fill flows.",
+  "notes": "Fix EPERM unlink error in staging dependencies on Windows when native .node files are locked.",
   "checksums": {
     "server.js": "530baf460771ceff5e3669cb4428ec26b544a7012adb2363ae97ae62cc8582b9",
     "package.json": "e5f06d951bf64a5a65e035014a907d7c9c3a9d89903919e0fd516e28240d05d7",
