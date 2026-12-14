@@ -2539,6 +2539,348 @@
     })();
 
     // ========================================================================
+    // 9B. CSC AADHAAR PAC BATCH AUTO-GENERATOR (digitalseva.csc.gov.in/services/pac/generate)
+    // ========================================================================
+    (function initCscPacBatchGenerator() {
+        const isPacGeneratePage = () => {
+            const h = (location.hostname || '').toLowerCase();
+            const p = (location.pathname || '').toLowerCase();
+            return h.includes('digitalseva.csc.gov.in') && p.includes('/services/pac');
+        };
+        if (!isPacGeneratePage() || window.top !== window) return;
+
+        const STORAGE_KEY = 'cm_csc_pac_batch_prefs_v1';
+        let running = false;
+        let stopRequested = false;
+        let barCollapsed = false;
+
+        const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+        const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+        const inOwnBar = (el) => !!(el && el.closest && el.closest('#cm-pac-batch-bar'));
+        const isVisible = (el) => {
+            if (!el || inOwnBar(el)) return false;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') === 0) return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+        };
+
+        function loadPrefs() {
+            try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {}; }
+            catch (_) { return {}; }
+        }
+        function savePrefs(patch) {
+            try {
+                const cur = loadPrefs();
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...cur, ...patch }));
+            } catch (_) { }
+        }
+
+        function setInputValueNative(el, value) {
+            if (!el) return false;
+            const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+            const prev = el.value || '';
+            el.focus();
+            if (setter) setter.call(el, value); else el.value = value;
+            try { el._valueTracker?.setValue(prev); } catch (_) { }
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            el.dispatchEvent(new Event('blur', { bubbles: true }));
+            return true;
+        }
+
+        function findFormTab() {
+            return [...document.querySelectorAll('a,button,li,div,span,[role="tab"]')]
+                .filter(el => isVisible(el) && el.children.length <= 2)
+                .find(el => /^pac\s+generation\s+form$/i.test(norm(el.innerText || el.textContent)));
+        }
+
+        function findOperatorInput() {
+            const inputs = [...document.querySelectorAll('input')].filter(el => isVisible(el) && el.type !== 'checkbox' && el.type !== 'password' && el.type !== 'hidden');
+            return inputs.find(el => /operator/i.test(el.placeholder || el.name || el.id || el.getAttribute('aria-label') || ''))
+                || inputs.find(el => /client\s*operator\s*id/i.test(norm(el.parentElement?.innerText || el.closest('div,mat-form-field,.form-group')?.innerText || '')))
+                || inputs[0] || null;
+        }
+
+        function findMobileInput(opInput) {
+            const inputs = [...document.querySelectorAll('input')].filter(el => isVisible(el) && el !== opInput && el.type !== 'checkbox' && el.type !== 'password' && el.type !== 'hidden');
+            return inputs.find(el => /mobile/i.test(el.placeholder || el.name || el.id || el.getAttribute('aria-label') || ''))
+                || inputs.find(el => /mobile\s*number/i.test(norm(el.parentElement?.innerText || el.closest('div,mat-form-field,.form-group')?.innerText || '')))
+                || inputs[0] || null;
+        }
+
+        function findConsentCheckbox() {
+            const boxes = [...document.querySelectorAll('input[type="checkbox"]')].filter(isVisible);
+            return boxes.find(el => /ucl|agreement|hereby\s+agree/i.test(norm(el.closest('label,div,p,form')?.innerText || '')))
+                || boxes[0] || null;
+        }
+
+        function findWalletPinInput() {
+            const pwds = [...document.querySelectorAll('input[type="password"]')].filter(isVisible);
+            if (pwds.length) return pwds[0];
+            return [...document.querySelectorAll('input')].filter(isVisible)
+                .find(el => /wallet\s*pin|pin/i.test(norm((el.placeholder || '') + ' ' + (el.closest('div,form')?.innerText || '')))) || null;
+        }
+
+        function findPayButton() {
+            return [...document.querySelectorAll('button,input[type="button"],input[type="submit"]')]
+                .filter(isVisible)
+                .find(el => /pay\s*₹?\s*75/i.test(norm(el.innerText || el.value || '')));
+        }
+
+        function readCurrentPacResult() {
+            const text = document.body ? (document.body.innerText || '') : '';
+            const pacMatch = text.match(/Your\s+PAC\s+Number\s+([A-Z0-9]{5,20})\s+has\s+been\s+generated/i);
+            if (pacMatch) {
+                return { ok: true, pacCode: pacMatch[1].trim() };
+            }
+            const statusFail = text.match(/TRANSACTION\s+STATUS\s*[:\n\r\s]+(FAILED|FAIL|ERROR|REJECTED|CANCELLED)/i);
+            if (statusFail) {
+                return { ok: false, error: `Transaction ${statusFail[1]}` };
+            }
+            const toastFail = [...document.querySelectorAll('.toast-error,.alert-danger,.swal2-popup,[role="alert"]')]
+                .filter(isVisible)
+                .map(el => norm(el.innerText))
+                .find(t => /invalid|insufficient|fail|error|wrong|incorrect|limit/i.test(t));
+            if (toastFail) {
+                return { ok: false, error: toastFail.slice(0, 120) };
+            }
+            return null;
+        }
+
+        function setBarStatus(msg, tone = 'info') {
+            const el = document.getElementById('cm-pac-batch-status');
+            if (!el) return;
+            el.textContent = msg;
+            el.style.color = tone === 'error' ? '#fca5a5' : (tone === 'success' ? '#86efac' : '#cbd5e1');
+        }
+
+        function updateRunButtons() {
+            const startBtn = document.getElementById('cm-pac-batch-start');
+            const countInput = document.getElementById('cm-pac-batch-count');
+            if (startBtn) {
+                startBtn.textContent = running ? '⏹ Stop' : '▶ Start';
+                startBtn.style.background = running
+                    ? 'linear-gradient(135deg,#dc2626,#b91c1c)'
+                    : 'linear-gradient(135deg,#059669,#047857)';
+            }
+            if (countInput) countInput.disabled = running;
+        }
+
+        async function runBatch() {
+            const opBar = document.getElementById('cm-pac-batch-op');
+            const mobBar = document.getElementById('cm-pac-batch-mob');
+            const pinBar = document.getElementById('cm-pac-batch-pin');
+            const countBar = document.getElementById('cm-pac-batch-count');
+
+            const opPage = findOperatorInput();
+            const mobPage = findMobileInput(opPage);
+            const pinPage = findWalletPinInput();
+
+            let operatorId = (opBar?.value || opPage?.value || '').replace(/\s+/g, '').trim();
+            let mobile = (mobBar?.value || mobPage?.value || '').replace(/\D/g, '').slice(-10);
+            let walletPin = (pinBar?.value || pinPage?.value || '').trim();
+            const totalCount = Math.max(1, Math.min(50, parseInt(countBar?.value || '10', 10) || 10));
+
+            if (opBar && operatorId && !opBar.value) opBar.value = operatorId;
+            if (mobBar && mobile && !mobBar.value) mobBar.value = mobile;
+            if (pinBar && walletPin && !pinBar.value) pinBar.value = walletPin;
+
+            if (operatorId.length < 3 || operatorId.length > 25) {
+                setBarStatus('Client Operator ID (3-25 chars, bina space) daalein.', 'error');
+                return;
+            }
+            if (mobile.length !== 10) {
+                setBarStatus('10-digit Customer Mobile Number daalein.', 'error');
+                return;
+            }
+            if (walletPin.length < 4) {
+                setBarStatus('CSC Wallet PIN daalein.', 'error');
+                return;
+            }
+
+            savePrefs({ operatorId, mobile, count: totalCount });
+
+            running = true;
+            stopRequested = false;
+            updateRunButtons();
+            let generatedCount = 0;
+            let lastPac = '';
+
+            try {
+                for (let i = 1; i <= totalCount; i++) {
+                    if (stopRequested) {
+                        setBarStatus(`⏹ Roka gaya (${generatedCount}/${totalCount} PAC bane).`, 'info');
+                        break;
+                    }
+
+                    setBarStatus(`PAC ${i}/${totalCount}: Form khul raha hai...`);
+                    const formTab = findFormTab();
+                    if (formTab) {
+                        formTab.click();
+                        await sleep(450);
+                    }
+
+                    const curOp = findOperatorInput();
+                    const curMob = findMobileInput(curOp);
+                    const curConsent = findConsentCheckbox();
+                    const curPin = findWalletPinInput();
+
+                    if (!curOp || !curMob || !curPin) {
+                        setBarStatus(`❌ Form fields nahi mile (${generatedCount}/${totalCount}).`, 'error');
+                        break;
+                    }
+
+                    if ((curOp.value || '').replace(/\s+/g, '') !== operatorId) {
+                        setInputValueNative(curOp, operatorId);
+                        await sleep(120);
+                    }
+                    if ((curMob.value || '').replace(/\D/g, '') !== mobile) {
+                        setInputValueNative(curMob, mobile);
+                        await sleep(120);
+                    }
+                    if (curConsent && !curConsent.checked) {
+                        curConsent.click();
+                        await sleep(120);
+                    }
+                    setInputValueNative(curPin, walletPin);
+                    await sleep(250);
+
+                    let payBtn = null;
+                    for (let w = 0; w < 12; w++) {
+                        payBtn = findPayButton();
+                        if (payBtn && !payBtn.disabled) break;
+                        await sleep(200);
+                    }
+                    if (!payBtn || payBtn.disabled) {
+                        setBarStatus(`❌ PAY ₹ 75 button enable nahi hua (${generatedCount}/${totalCount}).`, 'error');
+                        break;
+                    }
+
+                    const prevPac = lastPac;
+                    setBarStatus(`PAC ${i}/${totalCount}: PAY ₹ 75 click hua, response ka intezar...`);
+                    payBtn.click();
+
+                    let outcome = null;
+                    const started = Date.now();
+                    while (Date.now() - started < 45000) {
+                        if (stopRequested) break;
+                        await sleep(450);
+                        const res = readCurrentPacResult();
+                        if (res && res.ok && res.pacCode && res.pacCode !== prevPac) {
+                            outcome = res;
+                            break;
+                        }
+                        if (res && !res.ok) {
+                            outcome = res;
+                            break;
+                        }
+                    }
+
+                    if (stopRequested) {
+                        setBarStatus(`⏹ Roka gaya (${generatedCount}/${totalCount} PAC bane).`, 'info');
+                        break;
+                    }
+                    if (!outcome) {
+                        setBarStatus(`❌ Timeout: PAC ${i}/${totalCount} ka response nahi aaya.`, 'error');
+                        break;
+                    }
+                    if (!outcome.ok) {
+                        setBarStatus(`❌ Roka gaya: ${outcome.error} (${generatedCount}/${totalCount} bane).`, 'error');
+                        break;
+                    }
+
+                    generatedCount++;
+                    lastPac = outcome.pacCode;
+                    setBarStatus(`✅ ${generatedCount}/${totalCount} PAC bana: ${lastPac} (Auto-Save ho raha hai...)`, 'success');
+                    // Allow initCscPacAutoCapture() to capture and POST /api/pac before switching tab
+                    await sleep(1400);
+                }
+
+                if (!stopRequested && generatedCount === totalCount) {
+                    setBarStatus(`🎉 Poora hua! ${generatedCount}/${totalCount} PACs generate & auto-save ho gaye.`, 'success');
+                }
+            } finally {
+                running = false;
+                stopRequested = false;
+                updateRunButtons();
+            }
+        }
+
+        function renderBar() {
+            if (!document.body || document.getElementById('cm-pac-batch-bar')) return;
+            const prefs = loadPrefs();
+            const opPage = findOperatorInput();
+            const mobPage = findMobileInput(opPage);
+            const initOp = (opPage?.value || prefs.operatorId || '').replace(/\s+/g, '');
+            const initMob = (mobPage?.value || prefs.mobile || '').replace(/\D/g, '').slice(-10);
+            const initCount = prefs.count || 20;
+
+            const bar = document.createElement('div');
+            bar.id = 'cm-pac-batch-bar';
+            bar.style.cssText = [
+                'position:fixed', 'bottom:10px', 'right:16px', 'z-index:2147483640',
+                'background:linear-gradient(135deg,#0f172a,#1e293b)', 'color:#f8fafc',
+                'border:1.5px solid #38bdf8', 'border-radius:12px',
+                'box-shadow:0 10px 28px rgba(0,0,0,0.45)',
+                'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif',
+                'font-size:12px', 'padding:8px 12px', 'max-width:760px'
+            ].join(';');
+
+            bar.innerHTML = `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                    <span style="font-weight:800;color:#38bdf8;white-space:nowrap;">⚡ Auto PAC Generator</span>
+                    <span id="cm-pac-batch-status" style="font-size:11px;color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:440px;">Count aur Wallet PIN daalkar Start dabayein</span>
+                    <button id="cm-pac-batch-toggle" type="button" title="Chhota/Bada karein" style="background:transparent;border:1px solid #475569;color:#e2e8f0;border-radius:6px;padding:1px 7px;cursor:pointer;font-size:11px;">—</button>
+                </div>
+                <div id="cm-pac-batch-body" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:7px;">
+                    <input id="cm-pac-batch-op" type="text" placeholder="Operator ID (bina space)" value="${initOp.replace(/"/g, '&quot;')}" style="width:155px;padding:5px 7px;border-radius:6px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:11.5px;" />
+                    <input id="cm-pac-batch-mob" type="text" maxlength="10" placeholder="Mobile (10 digit)" value="${initMob.replace(/"/g, '&quot;')}" style="width:105px;padding:5px 7px;border-radius:6px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:11.5px;" />
+                    <input id="cm-pac-batch-pin" type="password" maxlength="10" placeholder="Wallet PIN" style="width:92px;padding:5px 7px;border-radius:6px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:11.5px;" />
+                    <div style="display:flex;align-items:center;gap:3px;">
+                        <button type="button" class="cm-pac-preset" data-cnt="5" style="padding:4px 7px;border-radius:5px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer;font-size:11px;">5</button>
+                        <button type="button" class="cm-pac-preset" data-cnt="10" style="padding:4px 7px;border-radius:5px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer;font-size:11px;">10</button>
+                        <button type="button" class="cm-pac-preset" data-cnt="20" style="padding:4px 7px;border-radius:5px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer;font-size:11px;">20</button>
+                        <input id="cm-pac-batch-count" type="number" min="1" max="50" value="${initCount}" title="Kitne PAC banane hain" style="width:52px;padding:4px 5px;border-radius:6px;border:1px solid #38bdf8;background:#0f172a;color:#fff;font-size:11.5px;font-weight:700;text-align:center;" />
+                    </div>
+                    <button id="cm-pac-batch-start" type="button" style="padding:5px 12px;border-radius:7px;border:none;background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:800;font-size:12px;cursor:pointer;">▶ Start</button>
+                </div>
+            `;
+            document.body.appendChild(bar);
+
+            bar.querySelectorAll('.cm-pac-preset').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    if (running) return;
+                    const cntInput = document.getElementById('cm-pac-batch-count');
+                    if (cntInput) cntInput.value = btn.dataset.cnt || '20';
+                });
+            });
+
+            document.getElementById('cm-pac-batch-toggle')?.addEventListener('click', () => {
+                barCollapsed = !barCollapsed;
+                const body = document.getElementById('cm-pac-batch-body');
+                if (body) body.style.display = barCollapsed ? 'none' : 'flex';
+            });
+
+            document.getElementById('cm-pac-batch-start')?.addEventListener('click', () => {
+                if (running) {
+                    stopRequested = true;
+                    setBarStatus('⏳ Current PAC ke baad ruk raha hai...');
+                    return;
+                }
+                runBatch();
+            });
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', () => setTimeout(renderBar, 500));
+        } else {
+            setTimeout(renderBar, 500);
+        }
+    })();
+
+    // ========================================================================
     // WHATSAPP WEB BRIDGE: Auto-attach JPEG Slip inside existing WhatsApp tab
     // ========================================================================
     if (location.hostname === 'web.whatsapp.com' && window.top === window) {
