@@ -2656,6 +2656,63 @@
             el.style.color = tone === 'error' ? '#fca5a5' : (tone === 'success' ? '#86efac' : '#cbd5e1');
         }
 
+        function setServerBadge(online, detail = '') {
+            const badge = document.getElementById('cm-pac-server-badge');
+            if (!badge) return;
+            if (online) {
+                badge.textContent = '🟢 Server Online';
+                badge.style.background = 'rgba(16,185,129,0.18)';
+                badge.style.color = '#6ee7b7';
+                badge.style.borderColor = '#10b981';
+                badge.title = detail || 'Cash Management PAC save server chalu hai';
+            } else {
+                badge.textContent = '🔴 Server Offline';
+                badge.style.background = 'rgba(239,68,68,0.18)';
+                badge.style.color = '#fca5a5';
+                badge.style.borderColor = '#ef4444';
+                badge.title = detail || 'Cash Management server band hai — PAC generate nahi hoga';
+            }
+        }
+
+        function checkPacSaveServer() {
+            return new Promise((resolve) => {
+                let settled = false;
+                const done = (res) => {
+                    if (settled) return;
+                    settled = true;
+                    setServerBadge(Boolean(res && res.ok), res && res.reason ? res.reason : '');
+                    resolve(res);
+                };
+                const timer = setTimeout(() => done({ ok: false, reason: 'Server check timeout' }), 4000);
+                try {
+                    chrome.runtime.sendMessage({ type: 'CRM_SERVER_STATUS' }, (statusRes) => {
+                        if (chrome.runtime.lastError || !statusRes || !statusRes.online) {
+                            clearTimeout(timer);
+                            return done({ ok: false, reason: 'Cash Management server band hai (offline)' });
+                        }
+                        chrome.runtime.sendMessage({
+                            action: 'PROXY_API',
+                            path: '/api/pac?limit=1',
+                            method: 'GET'
+                        }, (apiRes) => {
+                            clearTimeout(timer);
+                            if (chrome.runtime.lastError) {
+                                return done({ ok: false, reason: chrome.runtime.lastError.message || 'Server API unreachable' });
+                            }
+                            if (apiRes && apiRes.success) {
+                                return done({ ok: true, base: statusRes.base || '' });
+                            }
+                            const errMsg = (apiRes && apiRes.error) ? String(apiRes.error) : 'PAC save API ready nahi hai';
+                            return done({ ok: false, reason: errMsg });
+                        });
+                    });
+                } catch (e) {
+                    clearTimeout(timer);
+                    done({ ok: false, reason: e?.message || 'Extension runtime error' });
+                }
+            });
+        }
+
         function updateRunButtons() {
             const startBtn = document.getElementById('cm-pac-batch-start');
             const countInput = document.getElementById('cm-pac-batch-count');
@@ -2697,6 +2754,13 @@
             }
             if (walletPin.length < 4) {
                 setBarStatus('CSC Wallet PIN daalein.', 'error');
+                return;
+            }
+
+            setBarStatus('Server check ho raha hai...');
+            const preCheck = await checkPacSaveServer();
+            if (!preCheck.ok) {
+                setBarStatus(`❌ Roka gaya: ${preCheck.reason}. Pehle Cash Management server chalu karein.`, 'error');
                 return;
             }
 
@@ -2755,6 +2819,13 @@
                     }
                     if (!payBtn || payBtn.disabled) {
                         setBarStatus(`❌ PAY ₹ 75 button enable nahi hua (${generatedCount}/${totalCount}).`, 'error');
+                        break;
+                    }
+
+                    // Har PAC se pehle dubara pakka karein ki save server abhi bhi chal raha hai
+                    const liveServer = await checkPacSaveServer();
+                    if (!liveServer.ok) {
+                        setBarStatus(`❌ Roka gaya: ${liveServer.reason} (${generatedCount}/${totalCount} bane).`, 'error');
                         break;
                     }
 
@@ -2833,8 +2904,11 @@
 
             bar.innerHTML = `
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
-                    <span style="font-weight:800;color:#38bdf8;white-space:nowrap;">⚡ Auto PAC Generator</span>
-                    <span id="cm-pac-batch-status" style="font-size:11px;color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:440px;">Count aur Wallet PIN daalkar Start dabayein</span>
+                    <div style="display:flex;align-items:center;gap:7px;">
+                        <span style="font-weight:800;color:#38bdf8;white-space:nowrap;">⚡ Auto PAC Generator</span>
+                        <span id="cm-pac-server-badge" style="font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;border:1px solid #475569;background:rgba(100,116,139,0.2);color:#cbd5e1;white-space:nowrap;">⏳ Checking...</span>
+                    </div>
+                    <span id="cm-pac-batch-status" style="font-size:11px;color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:380px;">Count aur Wallet PIN daalkar Start dabayein</span>
                     <button id="cm-pac-batch-toggle" type="button" title="Chhota/Bada karein" style="background:transparent;border:1px solid #475569;color:#e2e8f0;border-radius:6px;padding:1px 7px;cursor:pointer;font-size:11px;">—</button>
                 </div>
                 <div id="cm-pac-batch-body" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:7px;">
@@ -2874,6 +2948,13 @@
                 }
                 runBatch();
             });
+
+            checkPacSaveServer();
+            setInterval(() => {
+                if (!running && document.getElementById('cm-pac-batch-bar')) {
+                    checkPacSaveServer();
+                }
+            }, 8000);
         }
 
         if (document.readyState === 'loading') {
