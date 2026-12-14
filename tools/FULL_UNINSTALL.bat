@@ -53,7 +53,7 @@ exit /b 1
 echo.
 if "%RC%"=="0" (
     echo ======================================================================
-    echo   UNINSTALL COMPLETE - ab INSTALL_FROM_GITHUB.bat se fresh install karein
+    echo   UNINSTALL COMPLETE - ab INSTALL_SQLITE.bat se fresh install karein
     echo ======================================================================
 ) else (
     echo ======================================================================

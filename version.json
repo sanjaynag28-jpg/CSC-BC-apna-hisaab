@@ -1,10 +1,10 @@
 {
-  "version": "1.0.175",
+  "version": "1.0.176",
   "critical": false,
   "releasedAt": "2026-12-14",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "PAC module Serial No (S.NO.), S.No. Range select, Bulk Used/Restore/Hold/Delete, plus RESTART_AND_UPDATE.bat offline-first updater.",
+  "notes": "Clean up duplicate .bat and unused report files; harden updater LF/CRLF checksum verification.",
   "checksums": {
     "server.js": "530baf460771ceff5e3669cb4428ec26b544a7012adb2363ae97ae62cc8582b9",
     "package.json": "e5f06d951bf64a5a65e035014a907d7c9c3a9d89903919e0fd516e28240d05d7",

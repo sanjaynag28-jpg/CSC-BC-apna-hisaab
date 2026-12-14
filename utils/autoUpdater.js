@@ -308,10 +308,11 @@ function validateArchiveChecksums(archiveDir) {
             return { ok: false, reason: `Downloaded update has no valid SHA256 checksum for ${rel}` };
         }
         try {
-            const actual = crypto.createHash('sha256')
-                .update(fs.readFileSync(path.join(archiveDir, rel)))
-                .digest('hex');
-            if (actual !== expected) {
+            const rawBuf = fs.readFileSync(path.join(archiveDir, rel));
+            const actualRaw = crypto.createHash('sha256').update(rawBuf).digest('hex');
+            const lfBuf = Buffer.from(rawBuf.toString('utf8').replace(/\r\n/g, '\n'), 'utf8');
+            const actualLf = crypto.createHash('sha256').update(lfBuf).digest('hex');
+            if (actualRaw !== expected && actualLf !== expected) {
                 return { ok: false, reason: `Downloaded update checksum mismatch for ${rel}` };
             }
         } catch (error) {

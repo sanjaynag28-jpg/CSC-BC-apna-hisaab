@@ -51,8 +51,10 @@ let allChecksumsPassed = true;
 for (const file of criticalFiles) {
     let currentHash;
     try {
-        const contents = fs.readFileSync(path.join(root, file));
-        currentHash = crypto.createHash('sha256').update(contents).digest('hex');
+        const rawBuf = fs.readFileSync(path.join(root, file));
+        // GitHub ZIP exports LF line endings; normalize CRLF -> LF so local verify matches GitHub ZIPs
+        const lfBuf = Buffer.from(rawBuf.toString('utf8').replace(/\r\n/g, '\n'), 'utf8');
+        currentHash = crypto.createHash('sha256').update(lfBuf).digest('hex');
     } catch (error) {
         console.error('[FAIL] Could not read critical file ' + file + ': ' + error.message);
         allChecksumsPassed = false;
