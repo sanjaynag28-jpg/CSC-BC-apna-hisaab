@@ -9,14 +9,17 @@ const { query, withTransaction } = require('../database/db');
 const { exportCustomersToExcel, getCustomersTemplateExcel, importCustomersFromExcel } = require('./excel_manager');
 const { logAudit } = require('../utils/auditLogger');
 const { clampInt, escapeLike } = require('../utils/helpers');
-const { resolveOrCreateCustomer } = require('../database/customerAutoRegister');
+const { resolveOrCreateCustomer, isDummyPhone } = require('../database/customerAutoRegister');
 const { registerGlobalTransaction } = require('../database/globalTxnRegistry');
 
-// Helper to normalize phone number (digits only, last 10 digits)
+// Helper to normalize phone number (digits only, last 10 digits; dummy numbers return null)
 function normalizePhone(phone) {
     if (!phone) return null;
     const digits = phone.toString().replace(/\D/g, '');
-    return digits.length >= 10 ? digits.slice(-10) : digits;
+    if (digits.length < 10) return digits.length > 0 ? digits : null;
+    const last10 = digits.slice(-10);
+    if (isDummyPhone(last10)) return null;
+    return last10;
 }
 
 // Helper to normalize 12-digit Aadhaar number

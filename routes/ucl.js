@@ -29,7 +29,7 @@ try {
 const { query, withTransaction, sql } = require('../database/db');
 const { logAudit } = require('../utils/auditLogger');
 const { escapeLike, assertOwnedAccount, clampInt, parseId, parseOptionalId } = require('../utils/helpers');
-const { resolveOrCreateCustomer } = require('../database/customerAutoRegister');
+const { resolveOrCreateCustomer, isDummyPhone } = require('../database/customerAutoRegister');
 const { registerGlobalTransaction, updateGlobalTransaction, deactivateGlobalTransaction } = require('../database/globalTxnRegistry');
 const { syncAndRefreshSn } = require('../utils/lanSync');
 const { addKhataEntry, refreshCustomerBalance } = require('../database/khataEngine');
@@ -342,7 +342,7 @@ router.post('/scan-receipt', upload.single('receipt'), async (req, res) => {
         }
 
         // Database Candidate Enrichment (Direct match or OCR digit confusions like 3 <-> 9)
-        if (parsed.customerPhone) {
+        if (parsed.customerPhone && !isDummyPhone(parsed.customerPhone)) {
             try {
                 const dbRes = await query(`
                     SELECT CustomerID, CustomerName, Phone, AadhaarNumber 

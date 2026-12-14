@@ -52,11 +52,17 @@ function isDummyPhone(phone) {
     if (digits.length === 0) return true;
     if (digits.length < 10) return false;
     const last10 = digits.slice(-10);
-    // All same digits (e.g. 0000000000, 1111111111, 9999999999)
+    // Invalid Indian mobile starting digits (valid Indian mobiles start with 6-9)
+    if (/^[0-5]\d{9}$/.test(last10)) return true;
+    // All same digits (e.g. 6666666666, 7777777777, 8888888888, 9999999999)
     if (/^(\d)\1{9}$/.test(last10)) return true;
+    // 7+ trailing zeros or 7+ identical trailing digits (e.g. 9400000000, 9000000000, 9877777777)
+    if (/^\d{1,3}0{7,}$/.test(last10) || /^\d{1,3}(\d)\1{6,}$/.test(last10)) return true;
+    // Two 5-digit repeated blocks (e.g. 9999900000, 7777788888)
+    if (/^(\d)\1{4}(\d)\2{4}$/.test(last10)) return true;
     // Sequential dummy numbers
-    if (last10 === '1234567890' || last10 === '0123456789' || last10 === '9876543210') return true;
-    // Common dummy prefixes in legacy data: 9400000000, 9400000001, 99999999xx
+    if (['1234567890', '0123456789', '9876543210', '0987654321', '6789012345', '7890123456', '8901234567'].includes(last10)) return true;
+    // Common dummy prefixes in legacy data: 94000000xx, 99999999xx
     if (/^94000000\d{2}$/.test(last10) || /^99999999\d{2}$/.test(last10)) return true;
     return false;
 }

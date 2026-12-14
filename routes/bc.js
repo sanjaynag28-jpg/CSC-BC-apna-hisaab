@@ -4,7 +4,7 @@ const { query, withTransaction } = require('../database/db');
 const { addKhataEntry, syncBCFlowToKhata, processKhataAfterChange } = require('../database/khataEngine');
 const { logAudit } = require('../utils/auditLogger');
 const { todayLocal, escapeLike, clampInt, monthRange } = require('../utils/helpers');
-const { resolveOrCreateCustomer } = require('../database/customerAutoRegister');
+const { resolveOrCreateCustomer, isDummyPhone } = require('../database/customerAutoRegister');
 const { registerGlobalTransaction, updateGlobalTransaction, deactivateGlobalTransaction } = require('../database/globalTxnRegistry');
 const { syncAndRefreshSn } = require('../utils/lanSync');
 
@@ -1213,7 +1213,8 @@ router.get('/customer/:customerId', async (req, res) => {
         const userId = req.user.UserID;
         const custInfo = await query(`SELECT CustomerName, Phone FROM Customers WHERE CustomerID = @id AND UserID = @userId`, { id: custId, userId });
         const cPhone = custInfo.recordset.length ? (custInfo.recordset[0].Phone || null) : null;
-        const cleanPhoneDigits = (cPhone || '').replace(/\D/g, '').slice(-10);
+        const rawPhoneDigits = (cPhone || '').replace(/\D/g, '').slice(-10);
+        const cleanPhoneDigits = (!rawPhoneDigits || isDummyPhone(rawPhoneDigits)) ? '' : rawPhoneDigits;
 
         const result = await query(`
             SELECT b.*,

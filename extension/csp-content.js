@@ -2083,13 +2083,26 @@
       if (parentIdEl) parentIdEl.value = "";
     }
 
+    function isDummyMobileNumber(phone) {
+      const digits = String(phone || "").replace(/\D/g, "");
+      if (digits.length < 10) return false;
+      const last10 = digits.slice(-10);
+      if (/^[0-5]\d{9}$/.test(last10)) return true;
+      if (/^(\d)\1{9}$/.test(last10)) return true;
+      if (/^\d{1,3}0{7,}$/.test(last10) || /^\d{1,3}(\d)\1{6,}$/.test(last10)) return true;
+      if (/^(\d)\1{4}(\d)\2{4}$/.test(last10)) return true;
+      if (["1234567890", "0123456789", "9876543210", "0987654321", "6789012345", "7890123456", "8901234567"].includes(last10)) return true;
+      if (/^94000000\d{2}$/.test(last10) || /^99999999\d{2}$/.test(last10)) return true;
+      return false;
+    }
+
     // Project ka handleCustomerPhoneOrNameChange() — same /api/customers/check-phone
     async function runPhoneCheck() {
       const phone = String(mobileInput?.value || "").replace(/\D/g, "").slice(-10);
       const name = String(nameInput?.value || "").trim();
       const seq = ++phoneCheckSeq;
 
-      if (!phone || phone.length < 10) {
+      if (!phone || phone.length < 10 || isDummyMobileNumber(phone)) {
         setCheck(phoneFeedbackEl, "", "");
         closeFamilySection();
         phoneBlocked = false;

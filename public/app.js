@@ -12591,6 +12591,19 @@ if (!window._familyPickerListenerAttached) {
 // opts: { inputId, nameId, phoneId, customerIdId, customerSelectId, aadhaarId, chipId }
 const _phoneAutoFillTimers = {};
 
+function isDummyCustomerPhone(phone) {
+    const digits = String(phone || '').replace(/\D/g, '');
+    if (digits.length < 10) return false;
+    const last10 = digits.slice(-10);
+    if (/^[0-5]\d{9}$/.test(last10)) return true;
+    if (/^(\d)\1{9}$/.test(last10)) return true;
+    if (/^\d{1,3}0{7,}$/.test(last10) || /^\d{1,3}(\d)\1{6,}$/.test(last10)) return true;
+    if (/^(\d)\1{4}(\d)\2{4}$/.test(last10)) return true;
+    if (['1234567890', '0123456789', '9876543210', '0987654321', '6789012345', '7890123456', '8901234567'].includes(last10)) return true;
+    if (/^94000000\d{2}$/.test(last10) || /^99999999\d{2}$/.test(last10)) return true;
+    return false;
+}
+
 function autoFillCustomerFromPhone(opts) {
     const input = document.getElementById(opts.inputId);
     if (!input) return;
@@ -12600,8 +12613,8 @@ function autoFillCustomerFromPhone(opts) {
     const digits = (input.value || '').replace(/\D/g, '').slice(0, 10);
     const chip = opts.chipId ? document.getElementById(opts.chipId) : null;
 
-    // 10 digit poore hone tak wait; kam ho to chip/picker saaf
-    if (digits.length !== 10) {
+    // 10 digit poore hone tak wait; kam ya dummy ho to chip/picker saaf (customer link nahi hoga)
+    if (digits.length !== 10 || isDummyCustomerPhone(digits)) {
         if (chip) chip.innerHTML = '';
         hideFamilyPicker(false);
         return;
