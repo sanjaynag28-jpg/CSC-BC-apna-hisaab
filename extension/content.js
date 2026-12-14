@@ -2679,7 +2679,7 @@
             const pinPage = findWalletPinInput();
 
             let operatorId = (opBar?.value || opPage?.value || '').replace(/\s+/g, '').trim();
-            let mobile = (mobBar?.value || mobPage?.value || '').replace(/\D/g, '').slice(-10);
+            let mobile = (mobBar?.value || mobPage?.value || '9400000000').replace(/\D/g, '').slice(-10) || '9400000000';
             let walletPin = (pinBar?.value || pinPage?.value || '').trim();
             const totalCount = Math.max(1, Math.min(50, parseInt(countBar?.value || '10', 10) || 10));
 
@@ -2814,8 +2814,11 @@
             const opPage = findOperatorInput();
             const mobPage = findMobileInput(opPage);
             const initOp = (opPage?.value || prefs.operatorId || '').replace(/\s+/g, '');
-            const initMob = (mobPage?.value || prefs.mobile || '').replace(/\D/g, '').slice(-10);
+            const initMob = (mobPage?.value || prefs.mobile || '9400000000').replace(/\D/g, '').slice(-10) || '9400000000';
             const initCount = prefs.count || 20;
+            if (mobPage && !(mobPage.value || '').trim()) {
+                setInputValueNative(mobPage, initMob);
+            }
 
             const bar = document.createElement('div');
             bar.id = 'cm-pac-batch-bar';
