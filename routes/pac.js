@@ -239,6 +239,98 @@ router.delete('/old-used', async (req, res) => {
 });
 
 // ============================================================================
+// 2D. POST /api/pac/bulk-status - Bulk Update Status (Used / Available / Hold)
+// ============================================================================
+router.post('/bulk-status', async (req, res) => {
+    try {
+        const userId = req.user.UserID;
+        const { ids, status, usedForCustomerName } = req.body || {};
+        const allowedStatuses = new Set(['Available', 'Used', 'Hold']);
+        if (!allowedStatuses.has(status)) {
+            return res.status(400).json({ success: false, error: 'Valid status chunein (Available, Used, Hold)' });
+        }
+        const validIds = [...new Set((Array.isArray(ids) ? ids : []).map(x => parseInt(x, 10)).filter(n => Number.isInteger(n) && n > 0))];
+        if (!validIds.length) {
+            return res.status(400).json({ success: false, error: 'Kam se kam 1 PAC select karein' });
+        }
+
+        let updatedCount = 0;
+        const CHUNK = 200;
+        for (let i = 0; i < validIds.length; i += CHUNK) {
+            const slice = validIds.slice(i, i + CHUNK);
+            const params = {
+                userId,
+                status,
+                usedForCustomerName: usedForCustomerName || (status === 'Used' ? 'Bulk Marked Used' : null)
+            };
+            const ph = slice.map((id, idx) => {
+                params[`id${idx}`] = id;
+                return `@id${idx}`;
+            });
+            const updRes = await query(`
+                UPDATE PACEntries
+                SET Status = @status,
+                    UsedForCustomerName = CASE WHEN @status = 'Available' THEN NULL ELSE COALESCE(UsedForCustomerName, @usedForCustomerName) END,
+                    UsedForSID = CASE WHEN @status = 'Available' THEN NULL ELSE UsedForSID END,
+                    UsedDate = CASE WHEN @status = 'Used' THEN COALESCE(UsedDate, GETDATE()) WHEN @status = 'Available' THEN NULL ELSE UsedDate END,
+                    UpdatedAt = GETDATE()
+                WHERE UserID = @userId AND IsDeleted = 0 AND PACID IN (${ph.join(',')})
+            `, params);
+            updatedCount += updRes.rowsAffected?.[0] || 0;
+        }
+
+        res.json({
+            success: true,
+            updatedCount,
+            message: `${updatedCount} PAC(s) ko '${status}' mark kiya gaya`
+        });
+    } catch (err) {
+        console.error('[PAC Bulk Status Error]:', err);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// ============================================================================
+// 2E. POST /api/pac/bulk-delete - Bulk Soft Delete PAC Codes
+// ============================================================================
+router.post('/bulk-delete', async (req, res) => {
+    try {
+        const userId = req.user.UserID;
+        const { ids } = req.body || {};
+        const validIds = [...new Set((Array.isArray(ids) ? ids : []).map(x => parseInt(x, 10)).filter(n => Number.isInteger(n) && n > 0))];
+        if (!validIds.length) {
+            return res.status(400).json({ success: false, error: 'Delete karne ke liye kam se kam 1 PAC select karein' });
+        }
+
+        let deletedCount = 0;
+        const CHUNK = 200;
+        for (let i = 0; i < validIds.length; i += CHUNK) {
+            const slice = validIds.slice(i, i + CHUNK);
+            const params = { userId };
+            const ph = slice.map((id, idx) => {
+                params[`id${idx}`] = id;
+                return `@id${idx}`;
+            });
+            const delRes = await query(`
+                UPDATE PACEntries
+                SET IsDeleted = 1, UpdatedAt = GETDATE()
+                WHERE UserID = @userId AND IsDeleted = 0 AND PACID IN (${ph.join(',')})
+            `, params);
+            deletedCount += delRes.rowsAffected?.[0] || 0;
+        }
+
+        res.json({
+            success: true,
+            deletedCount,
+            message: `${deletedCount} PAC(s) delete kiye gaye`
+        });
+    } catch (err) {
+        console.error('[PAC Bulk Delete Error]:', err);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// ============================================================================
 // 3. PUT /api/pac/:id - Update PAC Status / Details
 // ============================================================================
 router.put('/:id', async (req, res) => {

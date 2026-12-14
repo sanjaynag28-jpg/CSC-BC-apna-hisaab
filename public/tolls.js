@@ -125,6 +125,8 @@
         pacSearchAdded: '',
         pacFilterAdded: 'all',
         pacRevealedIds: new Set(),
+        pacSelectedIds: new Set(),
+        pacVisibleIds: [],
         pacSoundVol: parseFloat(localStorage.getItem('pac_sound_vol') ?? '0.6'),
         pacSoundMuted: localStorage.getItem('pac_sound_muted') === '1'
     };
@@ -2757,6 +2759,38 @@
             return diff !== 0 ? diff : ((Number(b.PACID) || 0) - (Number(a.PACID) || 0));
         });
 
+        const activeTabRows = state.pacSubTab === 'used' ? filteredUsed
+            : (state.pacSubTab === 'hold' ? filteredHold
+                : (state.pacSubTab === 'added' ? filteredAdded : []));
+        state.pacVisibleIds = activeTabRows.map(r => r.PACID);
+        const visibleIdSet = new Set(state.pacVisibleIds);
+        const selectedVisibleCount = state.pacVisibleIds.filter(id => state.pacSelectedIds.has(id)).length;
+        const allVisibleSelected = state.pacVisibleIds.length > 0 && selectedVisibleCount === state.pacVisibleIds.length;
+        const renderBulkBar = (tabMode) => {
+            if (!activeTabRows.length) return '';
+            const dis = selectedVisibleCount === 0 ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : '';
+            return `
+                <div class="pac2-card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;background:#f8fafc;border-color:#cbd5e1;padding:8px 12px;">
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                        <span style="font-weight:800;font-size:12px;color:#0f172a;">☑️ Selected: <span id="tPacSelCount" style="color:#2563eb;">${selectedVisibleCount}</span> / ${activeTabRows.length}</span>
+                        <span style="color:#94a3b8;">|</span>
+                        <span style="font-size:11.5px;color:#475569;">S.No. Range:</span>
+                        <input type="number" id="tPacRangeFrom" min="1" max="${activeTabRows.length}" placeholder="1" style="width:58px!important;padding:3px 6px!important;font-size:11.5px!important;" />
+                        <span style="font-size:11.5px;color:#475569;">to</span>
+                        <input type="number" id="tPacRangeTo" min="1" max="${activeTabRows.length}" placeholder="${Math.min(20, activeTabRows.length)}" style="width:58px!important;padding:3px 6px!important;font-size:11.5px!important;" />
+                        <button type="button" class="tolls-btn tolls-btn-gray" style="padding:4px 9px;font-size:11px;" onclick="TollsApp.selectPacRange()">Select Range</button>
+                    </div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                        ${tabMode !== 'used' ? `<button type="button" class="tolls-btn tolls-btn-blue" style="padding:4px 10px;font-size:11.5px;" onclick="TollsApp.bulkSetPacStatus('Used')" ${dis}>✅ Bulk Used</button>` : ''}
+                        <button type="button" class="tolls-btn tolls-btn-green" style="padding:4px 10px;font-size:11.5px;" onclick="TollsApp.bulkSetPacStatus('Available')" ${dis}>🔄 Bulk Restore</button>
+                        ${tabMode !== 'hold' ? `<button type="button" class="tolls-btn tolls-btn-gray" style="padding:4px 10px;font-size:11.5px;background:#fef3c7;color:#b45309;" onclick="TollsApp.bulkSetPacStatus('Hold')" ${dis}>🟡 Bulk Hold</button>` : ''}
+                        <button type="button" class="tolls-btn tolls-btn-red" style="padding:4px 10px;font-size:11.5px;" onclick="TollsApp.bulkDeletePacs()" ${dis}>🗑️ Bulk Delete</button>
+                        ${selectedVisibleCount > 0 ? `<button type="button" class="tolls-btn tolls-btn-gray" style="padding:4px 8px;font-size:11px;" onclick="TollsApp.clearPacSelection()">✕ Clear</button>` : ''}
+                    </div>
+                </div>
+            `;
+        };
+
         const last7Days = Array.from({ length: 7 }, (_, i) => {
             const d = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - (6 - i));
             const ymd = toLocalYMD(d);
@@ -2828,19 +2862,23 @@
                         <button type="button" class="tolls-btn tolls-btn-blue" onclick="TollsApp.restorePacByCode()">♻️ Restore to Bank</button>
                     </div>
                 </div>
+                ${renderBulkBar('used')}
                 <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
-                    <thead><tr style="background:#f1f5f9;text-align:left;"><th style="padding:8px;">PAC CODE</th><th style="padding:8px;">USED DATE &amp; TIME</th><th style="padding:8px;text-align:right;">ACTION</th></tr></thead>
+                    <thead><tr style="background:#f1f5f9;text-align:left;"><th style="padding:8px;width:32px;"><input type="checkbox" ${allVisibleSelected ? 'checked' : ''} onchange="TollsApp.togglePacSelectAll(this.checked)" title="Select All" /></th><th style="padding:8px;width:48px;">S.NO.</th><th style="padding:8px;">PAC CODE</th><th style="padding:8px;">USED DATE &amp; TIME</th><th style="padding:8px;text-align:right;">ACTION</th></tr></thead>
                     <tbody>
-                        ${filteredUsed.map(r => `
-                            <tr style="border-bottom:1px solid #e2e8f0;">
+                        ${filteredUsed.map((r, idx) => `
+                            <tr style="border-bottom:1px solid #e2e8f0;${state.pacSelectedIds.has(r.PACID) ? 'background:#eff6ff;' : ''}">
+                                <td style="padding:8px;"><input type="checkbox" ${state.pacSelectedIds.has(r.PACID) ? 'checked' : ''} onchange="TollsApp.togglePacSelect(${r.PACID}, this.checked)" /></td>
+                                <td style="padding:8px;font-weight:700;color:#64748b;">${idx + 1}</td>
                                 <td style="padding:8px;font-family:monospace;font-weight:800;">${escTolls(r.PACCode)}</td>
                                 <td style="padding:8px;color:#475569;white-space:nowrap;">${escTolls(fmtDt(r.UsedDate || r.UpdatedAt || r.GenerationDate))}</td>
                                 <td style="padding:8px;text-align:right;white-space:nowrap;">
                                     <button type="button" class="tolls-btn tolls-btn-green" style="padding:4px 9px;font-size:11px;" onclick="TollsApp.setPacStatus(${r.PACID}, 'Available')">🔄 Restore</button>
                                     <button type="button" class="tolls-btn tolls-btn-gray" style="padding:4px 9px;font-size:11px;background:#fef3c7;color:#b45309;" onclick="TollsApp.setPacStatus(${r.PACID}, 'Hold')">🟡 Hold</button>
+                                    <button type="button" class="tolls-btn tolls-btn-red" style="padding:4px 9px;font-size:11px;" onclick="TollsApp.deletePacRow(${r.PACID})">🗑️</button>
                                 </td>
                             </tr>
-                        `).join('') || '<tr><td colspan="3" style="padding:18px;text-align:center;color:#64748b;">No used PACs found</td></tr>'}
+                        `).join('') || '<tr><td colspan="5" style="padding:18px;text-align:center;color:#64748b;">No used PACs found</td></tr>'}
                     </tbody>
                 </table>
             ` : state.pacSubTab === 'hold' ? `
@@ -2858,11 +2896,14 @@
                         <button type="button" class="tolls-btn tolls-btn-orange" style="padding:7px 14px;" onclick="TollsApp.holdPacByCode()">🟡 Put on Hold</button>
                     </div>
                 </div>
+                ${renderBulkBar('hold')}
                 <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
-                    <thead><tr style="background:#f1f5f9;text-align:left;"><th style="padding:8px;">PAC CODE</th><th style="padding:8px;">ADDED DATE &amp; TIME</th><th style="padding:8px;">HOLD UPDATED</th><th style="padding:8px;">STATUS</th><th style="padding:8px;text-align:right;">ACTION</th></tr></thead>
+                    <thead><tr style="background:#f1f5f9;text-align:left;"><th style="padding:8px;width:32px;"><input type="checkbox" ${allVisibleSelected ? 'checked' : ''} onchange="TollsApp.togglePacSelectAll(this.checked)" title="Select All" /></th><th style="padding:8px;width:48px;">S.NO.</th><th style="padding:8px;">PAC CODE</th><th style="padding:8px;">ADDED DATE &amp; TIME</th><th style="padding:8px;">HOLD UPDATED</th><th style="padding:8px;">STATUS</th><th style="padding:8px;text-align:right;">ACTION</th></tr></thead>
                     <tbody>
-                        ${filteredHold.map(r => `
-                            <tr style="border-bottom:1px solid #e2e8f0;">
+                        ${filteredHold.map((r, idx) => `
+                            <tr style="border-bottom:1px solid #e2e8f0;${state.pacSelectedIds.has(r.PACID) ? 'background:#eff6ff;' : ''}">
+                                <td style="padding:8px;"><input type="checkbox" ${state.pacSelectedIds.has(r.PACID) ? 'checked' : ''} onchange="TollsApp.togglePacSelect(${r.PACID}, this.checked)" /></td>
+                                <td style="padding:8px;font-weight:700;color:#64748b;">${idx + 1}</td>
                                 <td style="padding:8px;font-family:monospace;font-weight:800;">${escTolls(r.PACCode)}</td>
                                 <td style="padding:8px;white-space:nowrap;">${escTolls(fmtDt(r.GenerationDate || r.CreatedAt))}</td>
                                 <td style="padding:8px;color:#64748b;white-space:nowrap;">${escTolls(fmtDt(r.UpdatedAt || r.GenerationDate))}</td>
@@ -2873,7 +2914,7 @@
                                     <button type="button" class="tolls-btn tolls-btn-red" style="padding:4px 9px;font-size:11px;" onclick="TollsApp.deletePacRow(${r.PACID})">🗑️</button>
                                 </td>
                             </tr>
-                        `).join('') || '<tr><td colspan="5" style="padding:18px;text-align:center;color:#64748b;">Koi Hold PAC nahi hai</td></tr>'}
+                        `).join('') || '<tr><td colspan="7" style="padding:18px;text-align:center;color:#64748b;">Koi Hold PAC nahi hai</td></tr>'}
                     </tbody>
                 </table>
             ` : state.pacSubTab === 'added' ? `
@@ -2907,13 +2948,16 @@
                         <option value="Used" ${state.pacFilterAdded === 'Used' ? 'selected' : ''}>Used Only</option>
                     </select>
                 </div>
+                ${renderBulkBar('added')}
                 <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
-                    <thead><tr style="background:#f1f5f9;text-align:left;"><th style="padding:8px;">PAC CODE</th><th style="padding:8px;">ADDED DATE &amp; TIME</th><th style="padding:8px;">STATUS</th><th style="padding:8px;">USED DATE &amp; TIME</th><th style="padding:8px;text-align:right;">ACTION</th></tr></thead>
+                    <thead><tr style="background:#f1f5f9;text-align:left;"><th style="padding:8px;width:32px;"><input type="checkbox" ${allVisibleSelected ? 'checked' : ''} onchange="TollsApp.togglePacSelectAll(this.checked)" title="Select All" /></th><th style="padding:8px;width:48px;">S.NO.</th><th style="padding:8px;">PAC CODE</th><th style="padding:8px;">ADDED DATE &amp; TIME</th><th style="padding:8px;">STATUS</th><th style="padding:8px;">USED DATE &amp; TIME</th><th style="padding:8px;text-align:right;">ACTION</th></tr></thead>
                     <tbody>
-                        ${filteredAdded.map(r => {
+                        ${filteredAdded.map((r, idx) => {
                             const isMasked = r.Status !== 'Used' && !state.pacRevealedIds.has(r.PACID);
                             return `
-                            <tr style="border-bottom:1px solid #e2e8f0;">
+                            <tr style="border-bottom:1px solid #e2e8f0;${state.pacSelectedIds.has(r.PACID) ? 'background:#eff6ff;' : ''}">
+                                <td style="padding:8px;"><input type="checkbox" ${state.pacSelectedIds.has(r.PACID) ? 'checked' : ''} onchange="TollsApp.togglePacSelect(${r.PACID}, this.checked)" /></td>
+                                <td style="padding:8px;font-weight:700;color:#64748b;">${idx + 1}</td>
                                 <td style="padding:8px;font-family:monospace;font-weight:800;">
                                     ${isMasked ? '••••••••' : escTolls(r.PACCode)}
                                     ${r.Status !== 'Used' ? `<button type="button" onclick="TollsApp.toggleRevealPac(${r.PACID})" style="border:none;background:transparent;cursor:pointer;font-size:13px;" title="Show/Hide">👁️</button>` : ''}
@@ -2928,7 +2972,7 @@
                                     <button type="button" class="tolls-btn tolls-btn-red" style="padding:3px 7px;font-size:11px;" onclick="TollsApp.deletePacRow(${r.PACID})">🗑️</button>
                                 </td>
                             </tr>`;
-                        }).join('') || '<tr><td colspan="5" style="padding:18px;text-align:center;color:#64748b;">No PAC records</td></tr>'}
+                        }).join('') || '<tr><td colspan="7" style="padding:18px;text-align:center;color:#64748b;">No PAC records</td></tr>'}
                     </tbody>
                 </table>
             ` : `
@@ -3774,8 +3818,76 @@
             }
             await renderPacCodeTool(t);
         },
-        setPacSub(sub) { state.pacSubTab = sub; const t = getActivePacTarget(); if (t) renderPacCodeTool(t); },
+        setPacSub(sub) { state.pacSubTab = sub; state.pacSelectedIds.clear(); const t = getActivePacTarget(); if (t) renderPacCodeTool(t); },
         setPacFilter(key, val) { state[key] = val; const t = getActivePacTarget(); if (t) renderPacCodeTool(t); },
+        togglePacSelect(id, checked) {
+            if (checked) state.pacSelectedIds.add(id);
+            else state.pacSelectedIds.delete(id);
+            const t = getActivePacTarget(); if (t) renderPacCodeTool(t);
+        },
+        togglePacSelectAll(checked) {
+            for (const id of (state.pacVisibleIds || [])) {
+                if (checked) state.pacSelectedIds.add(id);
+                else state.pacSelectedIds.delete(id);
+            }
+            const t = getActivePacTarget(); if (t) renderPacCodeTool(t);
+        },
+        selectPacRange() {
+            const fromEl = document.getElementById('tPacRangeFrom');
+            const toEl = document.getElementById('tPacRangeTo');
+            const ids = state.pacVisibleIds || [];
+            if (!ids.length) return;
+            const from = Math.max(1, parseInt(fromEl?.value || '1', 10) || 1);
+            const to = Math.min(ids.length, parseInt(toEl?.value || String(ids.length), 10) || ids.length);
+            const start = Math.min(from, to);
+            const end = Math.max(from, to);
+            for (let i = start - 1; i <= end - 1; i++) {
+                if (ids[i] != null) state.pacSelectedIds.add(ids[i]);
+            }
+            const t = getActivePacTarget(); if (t) renderPacCodeTool(t);
+        },
+        clearPacSelection() {
+            state.pacSelectedIds.clear();
+            const t = getActivePacTarget(); if (t) renderPacCodeTool(t);
+        },
+        async bulkSetPacStatus(status) {
+            const ids = (state.pacVisibleIds || []).filter(id => state.pacSelectedIds.has(id));
+            if (!ids.length) return alert('Pehle PAC select karein');
+            if (!confirm(`Kya aap ${ids.length} selected PAC(s) ko '${status}' mark karna chahte hain?`)) return;
+            try {
+                const res = await fetch('/api/pac/bulk-status', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ids, status })
+                });
+                const json = await res.json();
+                if (!res.ok || !json.success) return alert(json.error || 'Bulk update fail ho gaya');
+                state.pacSelectedIds.clear();
+                notifyPacChanged();
+                const t = getActivePacTarget(); if (t) await renderPacCodeTool(t);
+            } catch (e) {
+                alert('Error: ' + e.message);
+            }
+        },
+        async bulkDeletePacs() {
+            const ids = (state.pacVisibleIds || []).filter(id => state.pacSelectedIds.has(id));
+            if (!ids.length) return alert('Delete karne ke liye PAC select karein');
+            if (!confirm(`Kya aap ${ids.length} selected PAC(s) ko delete karna chahte hain?`)) return;
+            try {
+                const res = await fetch('/api/pac/bulk-delete', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ids })
+                });
+                const json = await res.json();
+                if (!res.ok || !json.success) return alert(json.error || 'Bulk delete fail ho gaya');
+                state.pacSelectedIds.clear();
+                notifyPacChanged();
+                const t = getActivePacTarget(); if (t) await renderPacCodeTool(t);
+            } catch (e) {
+                alert('Error: ' + e.message);
+            }
+        },
         togglePacHoldFirst(v) { state.pacUseHoldFirst = !!v; const t = getActivePacTarget(); if (t) renderPacCodeTool(t); },
         toggleRevealPac(id) {
             if (state.pacRevealedIds.has(id)) state.pacRevealedIds.delete(id);
