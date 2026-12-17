@@ -1,12 +1,12 @@
 {
-  "version": "1.0.176",
+  "version": "1.0.177",
   "critical": false,
-  "releasedAt": "2026-12-14",
+  "releasedAt": "2026-12-17",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Clean up duplicate .bat and unused report files; harden updater LF/CRLF checksum verification.",
+  "notes": "Add UCL Report sidebar page & SQLite backend (/api/ucl-report), plus RESTART.bat for instant server restart.",
   "checksums": {
-    "server.js": "530baf460771ceff5e3669cb4428ec26b544a7012adb2363ae97ae62cc8582b9",
+    "server.js": "79d8627437506c24e275d0fa8d6369dec22b1fb031df2fbc846f3b03744faa17",
     "package.json": "e5f06d951bf64a5a65e035014a907d7c9c3a9d89903919e0fd516e28240d05d7",
     "package-lock.json": "6a91489196efddddb63e358e67a226a4715a942c8701c33744888d8cc40fbc02",
     "database/sqlite_schema.sql": "fa7a66eaf221a52fb388fee22b5881eb05a7095015c6fcda878e89d0e9db9fd0",

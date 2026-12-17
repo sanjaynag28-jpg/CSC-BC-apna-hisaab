@@ -1,0 +1,1763 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aadhaar Enrolment &amp; Rejection Dashboard</title>
+  <style>
+    :root {
+      --bg: #eef2ff;
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #4f46e5;
+      --primary-hover: #4338ca;
+      --primary-soft: #eef2ff;
+      --green: #059669;
+      --green-soft: #d1fae5;
+      --amber: #d97706;
+      --amber-soft: #fef3c7;
+      --red: #e11d48;
+      --red-soft: #ffe4e6;
+      --teal: #0d9488;
+      --teal-soft: #ccfbf1;
+      --shadow: 0 4px 14px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.05);
+      --radius: 14px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+      background: linear-gradient(180deg, #e0e7ff 0%, #f1f5f9 260px, #f8fafc 100%);
+      color: var(--text);
+      line-height: 1.45;
+      padding: 20px;
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 1460px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* Header */
+    .header {
+      background: linear-gradient(135deg, #1e1b4b 0%, #3730a3 48%, #2563eb 100%);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+      box-shadow: 0 10px 25px rgba(30, 27, 75, 0.22);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      color: #ffffff;
+    }
+
+    .header-title h1 {
+      font-size: 1.45rem;
+      font-weight: 800;
+      color: #ffffff;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .header-title p {
+      font-size: 0.86rem;
+      color: #c7d2fe;
+      margin-top: 4px;
+      font-weight: 500;
+    }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 15px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+    }
+
+    .btn:hover { background: #f1f5f9; transform: translateY(-1px); }
+
+    .header .btn {
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 255, 255, 0.28);
+      color: #ffffff;
+      backdrop-filter: blur(6px);
+    }
+    .header .btn:hover {
+      background: rgba(255, 255, 255, 0.24);
+      border-color: rgba(255, 255, 255, 0.45);
+    }
+
+    .btn-primary, .header .btn-primary {
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #fff;
+      border-color: #34d399;
+      box-shadow: 0 4px 12px rgba(16, 185, 129, 0.35);
+    }
+    .btn-primary:hover, .header .btn-primary:hover {
+      background: linear-gradient(135deg, #059669, #047857);
+      border-color: #6ee7b7;
+    }
+
+    .btn-danger, .header .btn-danger {
+      color: #fecdd3;
+      border-color: rgba(251, 113, 133, 0.45);
+      background: rgba(225, 29, 72, 0.28);
+    }
+    .btn-danger:hover, .header .btn-danger:hover {
+      background: rgba(225, 29, 72, 0.48);
+      color: #fff;
+    }
+
+    /* Drop Zone */
+    .drop-zone {
+      background: linear-gradient(135deg, #ffffff 0%, #eff6ff 55%, #f5f3ff 100%);
+      border: 2px dashed #6366f1;
+      border-radius: var(--radius);
+      padding: 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      box-shadow: var(--shadow);
+    }
+
+    .drop-zone:hover {
+      border-color: #4f46e5;
+      background: linear-gradient(135deg, #eef2ff 0%, #e0e7ff 100%);
+    }
+
+    .drop-zone.dragover {
+      border-color: #10b981;
+      background: #ecfdf5;
+      transform: scale(1.005);
+    }
+
+    .drop-zone strong { color: #4338ca; font-size: 1rem; }
+    .drop-zone p { font-size: 0.86rem; color: var(--muted); margin-top: 5px; }
+    .drop-zone code {
+      background: #e0e7ff;
+      color: #3730a3;
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-weight: 700;
+    }
+
+    /* Toast */
+    .toast {
+      display: none;
+      padding: 13px 18px;
+      border-radius: 10px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      box-shadow: var(--shadow);
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .toast.show { display: flex; }
+    .toast.success { background: #ecfdf5; border-color: #6ee7b7; color: #065f46; }
+    .toast.warn { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
+    .toast.error { background: #fff1f2; border-color: #fda4af; color: #9f1239; }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+      gap: 14px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+      cursor: pointer;
+      transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+      position: relative;
+      overflow: hidden;
+      border-top: 5px solid var(--primary);
+    }
+
+    .kpi-card:hover { transform: translateY(-3px); box-shadow: 0 10px 22px rgba(15, 23, 42, 0.1); }
+    .kpi-card.active { box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.28), 0 10px 20px rgba(15, 23, 42, 0.08); }
+
+    .kpi-total { border-top-color: #4f46e5; background: linear-gradient(180deg, #eef2ff 0%, #ffffff 55%); }
+    .kpi-completed { border-top-color: #10b981; background: linear-gradient(180deg, #ecfdf5 0%, #ffffff 55%); }
+    .kpi-inprocess { border-top-color: #f59e0b; background: linear-gradient(180deg, #fffbeb 0%, #ffffff 55%); }
+    .kpi-rejected { border-top-color: #f43f5e; background: linear-gradient(180deg, #fff1f2 0%, #ffffff 55%); }
+    .kpi-amount { border-top-color: #0d9488; background: linear-gradient(180deg, #f0fdfa 0%, #ffffff 55%); }
+
+    .kpi-label {
+      font-size: 0.78rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .kpi-value {
+      font-size: 2rem;
+      font-weight: 800;
+      margin: 6px 0 6px;
+      letter-spacing: -0.02em;
+    }
+
+    .kpi-sub {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .kpi-total .kpi-value { color: #4338ca; }
+    .kpi-completed .kpi-value { color: #059669; }
+    .kpi-inprocess .kpi-value { color: #d97706; }
+    .kpi-rejected .kpi-value { color: #e11d48; }
+    .kpi-amount .kpi-value { color: #0f766e; }
+
+    /* Filters & Cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+    }
+
+    .card-title {
+      font-size: 1rem;
+      font-weight: 800;
+      color: #1e293b;
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 2px solid #f1f5f9;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .filters-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px;
+      align-items: end;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .field label {
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: #334155;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .field input, .field select {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1.5px solid #cbd5e1;
+      background: #f8fafc;
+      color: var(--text);
+      font-size: 0.86rem;
+      font-weight: 500;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .field input:focus, .field select:focus {
+      border-color: var(--primary);
+      background: #fff;
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.14);
+    }
+
+    /* Breakdown Grid */
+    .split-grid {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 16px;
+    }
+
+    @media (max-width: 960px) {
+      .split-grid { grid-template-columns: 1fr; }
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      max-height: 580px;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }
+
+    th, td {
+      padding: 10px 12px;
+      border-bottom: 1px solid #e2e8f0;
+      text-align: left;
+      white-space: nowrap;
+    }
+
+    thead th {
+      position: sticky;
+      top: 0;
+      background: linear-gradient(180deg, #f1f5f9 0%, #e2e8f0 100%);
+      font-size: 0.76rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #1e293b;
+      border-bottom: 2px solid #cbd5e1;
+      z-index: 2;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    thead th:hover { background: #e0e7ff; color: #3730a3; }
+
+    tbody tr:nth-child(even) { background: #f8fafc; }
+    tbody tr:hover { background: #eff6ff; }
+    tbody tr.selected-row { background: #dbeafe !important; }
+    tbody tr.selected-row td:first-child { border-left: 4px solid var(--primary); }
+
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.81rem; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+    .wrap-cell { white-space: normal; min-width: 220px; max-width: 380px; word-break: break-word; }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+    }
+    .badge-completed { background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; }
+    .badge-inprocess { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+    .badge-rejected { background: #ffe4e6; color: #be123c; border: 1px solid #fda4af; }
+    .badge-other { background: #e2e8f0; color: #334155; border: 1px solid #cbd5e1; }
+
+    /* Stacked bar */
+    .bar-track {
+      display: flex;
+      height: 12px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: #e2e8f0;
+      min-width: 120px;
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+    .bar-c { background: linear-gradient(90deg, #10b981, #059669); }
+    .bar-i { background: linear-gradient(90deg, #fbbf24, #d97706); }
+    .bar-r { background: linear-gradient(90deg, #fb7185, #e11d48); }
+
+    /* Pagination */
+    .pagination {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 0.83rem;
+      color: var(--muted);
+    }
+
+    .pagination-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 40px 20px;
+      color: var(--muted);
+    }
+
+    /* Export Modal */
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      backdrop-filter: blur(3px);
+      z-index: 100;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: #fff;
+      border-radius: 16px;
+      max-width: 680px;
+      width: 100%;
+      box-shadow: 0 24px 48px rgba(15, 23, 42, 0.25);
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .modal-header {
+      background: linear-gradient(135deg, #1e1b4b 0%, #3730a3 60%, #2563eb 100%);
+      color: #fff;
+      padding: 16px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .modal-header h3 { font-size: 1.05rem; font-weight: 800; }
+    .modal-body { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
+    .col-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 8px;
+      background: #f8fafc;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid #e2e8f0;
+    }
+    .col-check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: #1e293b;
+      cursor: pointer;
+    }
+    .col-check input { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
+    .preset-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .preset-btn {
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      background: #f1f5f9;
+      color: #334155;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .preset-btn:hover { background: #e0e7ff; color: #3730a3; border-color: #a5b4fc; }
+    .export-actions {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+      gap: 10px;
+      padding-top: 6px;
+    }
+    .row-chk { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
+
+    @media print {
+      body { background: #fff; padding: 0; }
+      .drop-zone, .header-actions, .filters-card, .pagination-controls { display: none !important; }
+      .card, .kpi-card, .header { box-shadow: none; border-color: #cbd5e1; }
+      .table-wrap { max-height: none; overflow: visible; }
+    }
+  </style>
+<script>(function(){const _f=window.fetch;window.fetch=function(u,o){if(typeof u==="string"&&u.startsWith("/api/ucl-report")){o=Object.assign({},o);const t=localStorage.getItem("token");o.headers=Object.assign({},o.headers||{});if(t&&!o.headers.Authorization)o.headers.Authorization="Bearer "+t;}return _f.call(this,u,o);};})();</script>
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <div class="header">
+      <div class="header-title">
+        <h1>
+          <span>Aadhaar Enrolment &amp; Rejection Dashboard</span>
+        </h1>
+        <p id="storageSummary">No data loaded yet. Import .csv or .html report files below.</p>
+      </div>
+      <div class="header-actions">
+        <input type="file" id="fileInput" multiple accept=".csv,.html,.htm" hidden />
+        <button class="btn btn-primary" onclick="document.getElementById('fileInput').click()">
+          + Import CSV / HTML
+        </button>
+        <button class="btn" onclick="openExportModal()">Export (Excel / HTML / Text)</button>
+        <button class="btn" onclick="window.print()">Print / PDF</button>
+        <button class="btn btn-danger" onclick="clearAllData()">Clear Saved Data</button>
+      </div>
+    </div>
+
+    <!-- Drop Zone -->
+    <div id="dropZone" class="drop-zone" onclick="document.getElementById('fileInput').click()">
+      <div><strong>Drop CSV or HTML report files here</strong> or click to browse (multiple files supported)</div>
+      <p>Auto-merges by <code>ENROLMENT_NO_DATE</code> without duplicates &bull; Updates status/reject reason automatically &bull; Saved locally in browser</p>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast" class="toast">
+      <span id="toastMsg"></span>
+      <button class="btn" style="padding:4px 10px;font-size:0.78rem;" onclick="hideToast()">Dismiss</button>
+    </div>
+
+    <!-- KPI Cards -->
+    <div class="kpi-grid">
+      <div class="kpi-card kpi-total active" data-status="" onclick="quickStatusFilter('')">
+        <div class="kpi-label">Filtered Packets</div>
+        <div class="kpi-value" id="kpiTotal">0</div>
+        <div class="kpi-sub">
+          <span id="kpiTypes">New: 0 | Update: 0</span>
+          <span id="kpiStored">Stored: 0</span>
+        </div>
+      </div>
+      <div class="kpi-card kpi-completed" data-status="Completed" onclick="quickStatusFilter('Completed')">
+        <div class="kpi-label">Completed</div>
+        <div class="kpi-value" id="kpiCompleted">0</div>
+        <div class="kpi-sub">
+          <span id="kpiCompletedPct">0%</span>
+          <span id="kpiCompletedAmt">&#8377;0</span>
+        </div>
+      </div>
+      <div class="kpi-card kpi-inprocess" data-status="InProcess" onclick="quickStatusFilter('InProcess')">
+        <div class="kpi-label">InProcess</div>
+        <div class="kpi-value" id="kpiInProcess">0</div>
+        <div class="kpi-sub">
+          <span id="kpiInProcessPct">0%</span>
+          <span id="kpiInProcessAmt">&#8377;0</span>
+        </div>
+      </div>
+      <div class="kpi-card kpi-rejected" data-status="REJECTED" onclick="quickStatusFilter('REJECTED')">
+        <div class="kpi-label">Rejected</div>
+        <div class="kpi-value" id="kpiRejected">0</div>
+        <div class="kpi-sub">
+          <span id="kpiRejectedPct">0%</span>
+          <span id="kpiRejectedAmt">&#8377;0</span>
+        </div>
+      </div>
+      <div class="kpi-card kpi-amount" onclick="quickStatusFilter('')">
+        <div class="kpi-label">Total Amount Charged</div>
+        <div class="kpi-value" id="kpiAmount">&#8377;0</div>
+        <div class="kpi-sub">
+          <span id="kpiBaseAmt">Update: &#8377;0</span>
+          <span id="kpiNewAmt">New: &#8377;0</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Filters -->
+    <div class="card filters-card">
+      <div class="card-title">
+        <span>Filters</span>
+        <button class="btn" style="padding:5px 10px;font-size:0.78rem;" onclick="resetFilters()">Reset All Filters</button>
+      </div>
+      <div class="filters-grid">
+        <div class="field">
+          <label for="fSearch">Search (Enrolment / Name / Error)</label>
+          <input type="text" id="fSearch" placeholder="e.g. S323945... or EMPTY_AUTH" oninput="applyFilters()" />
+        </div>
+        <div class="field">
+          <label for="fStatus">Status</label>
+          <select id="fStatus" onchange="applyFilters()">
+            <option value="">All Statuses</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="fDateFrom">From Date</label>
+          <input type="date" id="fDateFrom" onchange="applyFilters()" />
+        </div>
+        <div class="field">
+          <label for="fDateTo">To Date</label>
+          <input type="date" id="fDateTo" onchange="applyFilters()" />
+        </div>
+        <div class="field">
+          <label for="fType">Type</label>
+          <select id="fType" onchange="applyFilters()">
+            <option value="">All Types</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="fOperator">Operator ID</label>
+          <select id="fOperator" onchange="applyFilters()">
+            <option value="">All Operators</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="fReason">Reject Reason</label>
+          <select id="fReason" onchange="applyFilters()">
+            <option value="">All Reasons</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- Summary Breakdowns -->
+    <div class="split-grid">
+      <div class="card">
+        <div class="card-title">
+          <span>Date-wise Breakdown</span>
+          <span style="font-size:0.78rem;color:var(--muted);font-weight:500;" id="dateCountLabel">0 dates</span>
+        </div>
+        <div class="table-wrap" style="max-height: 280px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th class="num">Total</th>
+                <th class="num">Completed</th>
+                <th class="num">InProcess</th>
+                <th class="num">Rejected</th>
+                <th>Ratio</th>
+                <th class="num">Amount</th>
+              </tr>
+            </thead>
+            <tbody id="dateSummaryBody">
+              <tr><td colspan="7" class="empty-state">No data</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Rejection Reason Breakdown</span>
+          <span style="font-size:0.78rem;color:var(--muted);font-weight:500;" id="reasonCountLabel">0 reasons</span>
+        </div>
+        <div class="table-wrap" style="max-height: 280px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Error / Reject Reason</th>
+                <th class="num">Count</th>
+                <th class="num">Share</th>
+                <th class="num">Amount</th>
+              </tr>
+            </thead>
+            <tbody id="reasonSummaryBody">
+              <tr><td colspan="4" class="empty-state">No rejections in current filter</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Records Table -->
+    <div class="card">
+      <div class="card-title">
+        <span>Records (<span id="filteredCount">0</span>) <span id="selectedBadge" style="display:none;margin-left:8px;background:#4f46e5;color:#fff;padding:3px 10px;border-radius:999px;font-size:0.78rem;cursor:pointer;" onclick="openExportModal()" title="Click to export selected rows">0 selected &rarr; Export</span></span>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-weight:500;font-size:0.8rem;">
+          <span style="display:inline-flex;align-items:center;gap:4px;background:#f1f5f9;padding:3px 7px;border-radius:7px;border:1px solid #cbd5e1;">
+            <strong style="color:#3730a3;">Portal S.No:</strong>
+            <input type="number" id="selFrom" min="1" placeholder="10" style="width:58px;padding:3px 6px;border:1px solid #cbd5e1;border-radius:5px;font-size:0.78rem;" onkeydown="if(event.key==='Enter')selectPortalRange()" />
+            <span>to</span>
+            <input type="number" id="selTo" min="1" placeholder="15" style="width:58px;padding:3px 6px;border:1px solid #cbd5e1;border-radius:5px;font-size:0.78rem;" onkeydown="if(event.key==='Enter')selectPortalRange()" />
+            <button class="preset-btn" style="background:#4f46e5;color:#fff;border-color:#4f46e5;" onclick="selectPortalRange()">Select Range</button>
+          </span>
+          <button class="preset-btn" onclick="selectAllFiltered()">Select All Filtered</button>
+          <button class="preset-btn" onclick="clearSelection()">Clear Selection</button>
+          <button class="preset-btn" style="background:#059669;color:#fff;border-color:#059669;" onclick="openExportModal()">Export (Excel / HTML / Text)</button>
+          <label for="pageSize">Rows:</label>
+          <select id="pageSize" onchange="changePageSize()" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);">
+            <option value="50">50</option>
+            <option value="100" selected>100</option>
+            <option value="250">250</option>
+            <option value="999999">All</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:36px;text-align:center;"><input type="checkbox" id="chkPageAll" class="row-chk" title="Select/Deselect current page" onchange="togglePageSelection(this.checked)" /></th>
+              <th>Portal S.No</th>
+              <th onclick="sortBy('slno')">File S.No &#9660;</th>
+              <th onclick="sortBy('enrolmentNo')">Enrolment No.</th>
+              <th onclick="sortBy('dateTimeKey')">Date &amp; Time</th>
+              <th onclick="sortBy('type')">Type</th>
+              <th onclick="sortBy('operatorId')">Operator ID</th>
+              <th onclick="sortBy('residentName')">Resident</th>
+              <th onclick="sortBy('status')">Status</th>
+              <th onclick="sortBy('totalAmount')" class="num">Amount (&#8377;)</th>
+              <th onclick="sortBy('rejectReason')">Reject Reason</th>
+              <th onclick="sortBy('sourceFile')">Source File</th>
+            </tr>
+          </thead>
+          <tbody id="recordsBody">
+            <tr><td colspan="12" class="empty-state">Import a CSV or HTML report file to view records.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="pagination">
+        <div id="pageInfo">Showing 0 of 0</div>
+        <div class="pagination-controls">
+          <button class="btn" style="padding:5px 10px;" onclick="prevPage()">Prev</button>
+          <span id="pageNum">Page 1 / 1</span>
+          <button class="btn" style="padding:5px 10px;" onclick="nextPage()">Next</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export Modal -->
+  <div id="exportModal" class="modal-backdrop" onclick="if(event.target===this) closeExportModal()">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Export Selected / Filtered Data</h3>
+        <button class="btn" style="padding:4px 10px;background:rgba(255,255,255,0.2);color:#fff;border-color:rgba(255,255,255,0.35);" onclick="closeExportModal()">Close</button>
+      </div>
+      <div class="modal-body">
+        <div id="exportScopeInfo" style="padding:10px 12px;border-radius:8px;background:#eef2ff;color:#3730a3;font-weight:700;font-size:0.86rem;">
+          Exporting 0 rows
+        </div>
+        <div>
+          <div style="font-size:0.8rem;font-weight:800;color:#334155;text-transform:uppercase;margin-bottom:8px;">
+            1. Select Columns (jo export karna ho tick karein):
+          </div>
+          <div class="preset-row" style="margin-bottom:10px;">
+            <button class="preset-btn" onclick="applyColPreset('all')">All Columns</button>
+            <button class="preset-btn" onclick="applyColPreset('none')">Clear All</button>
+            <button class="preset-btn" onclick="applyColPreset('fileSlno')">Only File S.No</button>
+            <button class="preset-btn" onclick="applyColPreset('portalSlno')">Only Portal S.No</button>
+            <button class="preset-btn" onclick="applyColPreset('enrolmentOnly')">Only Enrolment No.</button>
+            <button class="preset-btn" onclick="applyColPreset('rejectSummary')">S.No + Enrolment + Status + Reason</button>
+          </div>
+          <div id="exportColGrid" class="col-grid"></div>
+        </div>
+        <div>
+          <div style="font-size:0.8rem;font-weight:800;color:#334155;text-transform:uppercase;margin-bottom:8px;">
+            2. Download Format Chunein:
+          </div>
+          <div class="export-actions">
+            <button class="btn" style="background:#059669;color:#fff;border-color:#059669;justify-content:center;" onclick="runExport('excel')">Excel (.xls)</button>
+            <button class="btn" style="background:#0284c7;color:#fff;border-color:#0284c7;justify-content:center;" onclick="runExport('csv')">CSV (.csv)</button>
+            <button class="btn" style="background:#4f46e5;color:#fff;border-color:#4f46e5;justify-content:center;" onclick="runExport('html')">HTML (.html)</button>
+            <button class="btn" style="background:#334155;color:#fff;border-color:#334155;justify-content:center;" onclick="runExport('text')">Text (.txt)</button>
+          </div>
+          <button class="btn" style="width:100%;margin-top:10px;justify-content:center;background:linear-gradient(135deg,#059669,#4f46e5);color:#fff;border:none;padding:11px;" onclick="runExportAll3()">
+            Download All 3 Together (Excel + HTML + Text)
+          </button>
+          <div id="exportModalStatus" style="margin-top:8px;font-size:0.83rem;font-weight:700;color:#059669;min-height:18px;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'aadhaar_enrolment_dashboard_v1';
+    const IS_SERVER = window.location.protocol.startsWith('http');
+
+    let allRecords = [];
+    let filteredRecords = [];
+    let selectedSet = new Set();
+    let currentPage = 1;
+    let pageSize = 100;
+    let sortField = 'slno';
+    let sortDir = 'desc';
+
+    // Initialize
+    window.addEventListener('DOMContentLoaded', () => {
+      loadFromStorage();
+      setupDragDrop();
+      document.getElementById('fileInput').addEventListener('change', (e) => {
+        if (e.target.files.length) handleFiles(e.target.files);
+        e.target.value = '';
+      });
+    });
+
+    function setupDragDrop() {
+      const dz = document.getElementById('dropZone');
+      ['dragenter', 'dragover'].forEach(ev => {
+        dz.addEventListener(ev, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dz.classList.add('dragover');
+        });
+      });
+      ['dragleave', 'drop'].forEach(ev => {
+        dz.addEventListener(ev, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dz.classList.remove('dragover');
+        });
+      });
+      dz.addEventListener('drop', (e) => {
+        if (e.dataTransfer.files && e.dataTransfer.files.length) {
+          handleFiles(e.dataTransfer.files);
+        }
+      });
+    }
+
+    async function loadFromStorage() {
+      if (IS_SERVER) {
+        try {
+          const res = await fetch('/api/ucl-report/records');
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.records)) allRecords = data.records;
+          }
+        } catch (err) {
+          console.error('Failed to load from SQLite server:', err);
+        }
+      } else {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) allRecords = parsed;
+          }
+        } catch (err) {
+          console.error('Failed to read localStorage:', err);
+        }
+      }
+      refreshFilterDropdowns();
+      applyFilters();
+      updateStorageSummary();
+    }
+
+    function saveToStorage() {
+      if (IS_SERVER) {
+        updateStorageSummary();
+        return;
+      }
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(allRecords));
+      } catch (err) {
+        showToast('Warning: Browser storage limit reached; data is active in this tab only.', 'warn');
+      }
+      updateStorageSummary();
+    }
+
+    function updateStorageSummary() {
+      const el = document.getElementById('storageSummary');
+      const modeLabel = IS_SERVER ? 'SQLite DB (aadhaar_records.db)' : 'Browser localStorage';
+      if (!allRecords.length) {
+        el.textContent = `No data loaded yet (${modeLabel}). Import .csv or .html report files below.`;
+        return;
+      }
+      const ops = new Set(allRecords.map(r => r.operatorId).filter(Boolean));
+      const dates = allRecords.map(r => r.dateIso).filter(Boolean).sort();
+      const range = dates.length ? `${dates[0]} to ${dates[dates.length - 1]}` : 'Unknown dates';
+      el.textContent = `${allRecords.length} total records (${modeLabel}) | Range: ${range} | Operators: ${[...ops].join(', ') || '-'}`;
+    }
+
+    async function handleFiles(fileList) {
+      let added = 0, updated = 0, skipped = 0, filesProcessed = 0;
+
+      if (IS_SERVER) {
+        for (const file of fileList) {
+          const text = await file.text();
+          const lower = file.name.toLowerCase();
+          let parsedRows = [];
+          if (lower.endsWith('.csv')) parsedRows = parseCSVReport(text, file.name);
+          else if (lower.endsWith('.html') || lower.endsWith('.htm')) parsedRows = parseHTMLReport(text, file.name);
+          else parsedRows = text.trim().startsWith('<') ? parseHTMLReport(text, file.name) : parseCSVReport(text, file.name);
+
+          if (!parsedRows.length) continue;
+          filesProcessed++;
+          const res = await fetch('/api/ucl-report/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ records: parsedRows, fileName: file.name })
+          });
+          if (res.ok) {
+            const stats = await res.json();
+            added += stats.added || 0;
+            updated += stats.updated || 0;
+            skipped += stats.skipped || 0;
+          }
+        }
+        await loadFromStorage();
+      } else {
+        const map = new Map(allRecords.map(r => [r.enrolmentNo, r]));
+
+        for (const file of fileList) {
+          const text = await file.text();
+          const lower = file.name.toLowerCase();
+          let parsedRows = [];
+
+          if (lower.endsWith('.csv')) {
+            parsedRows = parseCSVReport(text, file.name);
+          } else if (lower.endsWith('.html') || lower.endsWith('.htm')) {
+            parsedRows = parseHTMLReport(text, file.name);
+          } else {
+            parsedRows = text.trim().startsWith('<') ? parseHTMLReport(text, file.name) : parseCSVReport(text, file.name);
+          }
+
+          if (parsedRows.length) filesProcessed++;
+
+          for (const rec of parsedRows) {
+            if (!rec.enrolmentNo) continue;
+            const existing = map.get(rec.enrolmentNo);
+            if (!existing) {
+              map.set(rec.enrolmentNo, rec);
+              added++;
+            } else {
+              const merged = mergeRecord(existing, rec);
+              if (merged.changed) {
+                map.set(rec.enrolmentNo, merged.record);
+                updated++;
+              } else {
+                skipped++;
+              }
+            }
+          }
+        }
+
+        allRecords = Array.from(map.values());
+        saveToStorage();
+        refreshFilterDropdowns();
+        applyFilters();
+      }
+
+      if (filesProcessed === 0) {
+        showToast('No valid Aadhaar enrolment records found in the selected file(s).', 'error');
+      } else {
+        showToast(
+          `Imported ${filesProcessed} file(s): ${added} new added, ${updated} updated, ${skipped} duplicate(s) skipped. Total: ${allRecords.length}.`,
+          'success'
+        );
+      }
+    }
+
+    function mergeRecord(oldRec, newRec) {
+      let changed = false;
+      const merged = { ...oldRec };
+
+      // Prefer non-empty values; if status changed (e.g. InProcess -> Completed/REJECTED), update it
+      const fields = [
+        'appointmentId', 'type', 'mandatoryBio', 'isNri', 'tinNo',
+        'operatorId', 'introducer', 'proof', 'residentName',
+        'processingState', 'rejectReason', 'packetSkipped', 'foreignResident'
+      ];
+      for (const f of fields) {
+        if (newRec[f] && newRec[f] !== merged[f]) {
+          merged[f] = newRec[f];
+          changed = true;
+        }
+      }
+
+      if (newRec.status && newRec.status !== merged.status) {
+        // Don't downgrade Completed/REJECTED back to InProcess unless old was empty
+        if (!(merged.status !== 'InProcess' && newRec.status === 'InProcess')) {
+          merged.status = newRec.status;
+          changed = true;
+        }
+      }
+
+      for (const nf of ['gstAmount', 'newAmount', 'updateAmount', 'totalAmount']) {
+        if (newRec[nf] > 0 && newRec[nf] !== merged[nf]) {
+          merged[nf] = newRec[nf];
+          changed = true;
+        }
+      }
+
+      if (changed && newRec.sourceFile) {
+        merged.sourceFile = newRec.sourceFile;
+      }
+
+      return { changed, record: merged };
+    }
+
+    // RFC-4180 compliant CSV parser
+    function parseCSVLine(text) {
+      const rows = [];
+      let row = [], cell = '', inQuotes = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i + 1];
+        if (inQuotes) {
+          if (ch === '"' && next === '"') {
+            cell += '"';
+            i++;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            cell += ch;
+          }
+        } else {
+          if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === ',') {
+            row.push(cell.trim());
+            cell = '';
+          } else if (ch === '\r' && next === '\n') {
+            row.push(cell.trim());
+            rows.push(row);
+            row = [];
+            cell = '';
+            i++;
+          } else if (ch === '\n' || ch === '\r') {
+            row.push(cell.trim());
+            rows.push(row);
+            row = [];
+            cell = '';
+          } else {
+            cell += ch;
+          }
+        }
+      }
+      if (cell.length || row.length) {
+        row.push(cell.trim());
+        rows.push(row);
+      }
+      return rows;
+    }
+
+    function parseCSVReport(text, fileName) {
+      const rows = parseCSVLine(text);
+      if (rows.length < 2) return [];
+      const headers = rows[0].map(h => h.toUpperCase().trim());
+      const idx = (name) => headers.indexOf(name);
+
+      const iEnrol = idx('ENROLMENT_NO_DATE');
+      if (iEnrol === -1) return [];
+
+      const out = [];
+      for (let r = 1; r < rows.length; r++) {
+        const cols = rows[r];
+        if (!cols || cols.length < 2) continue;
+        const enrolmentNo = (cols[iEnrol] || '').trim();
+        if (!enrolmentNo) continue;
+
+        const dt = extractDateTime(enrolmentNo);
+        out.push({
+          slno: parseInt(cols[idx('SLNO')] || r, 10) || r,
+          enrolmentNo,
+          dateIso: dt.dateIso,
+          timeStr: dt.timeStr,
+          dateTimeKey: dt.dateTimeKey,
+          appointmentId: cols[idx('APPOINTMENT_ID')] || '',
+          type: (cols[idx('TYPE')] || '').toUpperCase(),
+          mandatoryBio: cols[idx('MANDATORY_BIO_METRIC_UPDATE_ONLY')] || '',
+          isNri: cols[idx('IS_NRI')] || '',
+          tinNo: cols[idx('TIN_NO')] || '',
+          operatorId: cols[idx('OPERATOR_ID')] || '',
+          introducer: cols[idx('INTRODUCER')] || '',
+          proof: cols[idx('PROOF')] || '',
+          residentName: cols[idx('RESIDENT_NAME')] || '',
+          status: normalizeStatus(cols[idx('STATUS')] || ''),
+          gstAmount: parseFloat(cols[idx('GST_AMOUNT')] || '0') || 0,
+          newAmount: parseFloat(cols[idx('AMOUNT_CHARGED_FOR_NEW_ENROLMENT')] || '0') || 0,
+          updateAmount: parseFloat(cols[idx('AMOUNT_CHARGED_FOR_UPDATE_ENROLMENT')] || '0') || 0,
+          totalAmount: parseFloat(cols[idx('TOTAL_AMOUNT_CHARGED')] || '0') || 0,
+          processingState: cols[idx('PROCESSING_STATE_DESCRIPTION')] || '',
+          rejectReason: cols[idx('REJECT_REASON_DESCRIPTION')] || '',
+          packetSkipped: cols[idx('PACKET_SKIPPED')] || '',
+          foreignResident: cols[idx('FOREIGN_RESIDENT')] || '',
+          sourceFile: fileName
+        });
+      }
+      return out;
+    }
+
+    function parseHTMLReport(htmlText, fileName) {
+      const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+      const table = doc.querySelector('.details_view table') || Array.from(doc.querySelectorAll('table')).find(t => t.textContent.includes('Enrolment No.'));
+      if (!table) return [];
+
+      const headerCells = Array.from(table.querySelectorAll('thead th, tr:first-child th')).map(th => th.textContent.trim().toLowerCase());
+      const findCol = (needle) => headerCells.findIndex(h => h.includes(needle));
+
+      const iSlno = findCol('s.no');
+      const iEnrol = findCol('enrolment no');
+      const iAppt = findCol('appointment');
+      const iType = findCol('type');
+      const iBio = findCol('biometric');
+      const iNri = findCol('is_nri');
+      const iTin = findCol('tin');
+      const iOp = findCol('operator');
+      const iIntro = headerCells.findIndex(h => h === 'introducer');
+      const iProof = findCol('proof');
+      const iRes = findCol('resident');
+      const iStatus = headerCells.findIndex(h => h === 'status');
+      const iGst = findCol('gst');
+      const iNewAmt = findCol('new enrolment');
+      const iUpdAmt = findCol('update enrolment');
+      const iTotAmt = findCol('total amount');
+
+      if (iEnrol === -1) return [];
+
+      const rows = Array.from(table.querySelectorAll('tbody tr'));
+      const out = [];
+      rows.forEach((tr, idxRow) => {
+        const tds = Array.from(tr.querySelectorAll('td')).map(td => td.textContent.trim());
+        if (!tds.length) return;
+        const enrolmentNo = tds[iEnrol] || '';
+        if (!enrolmentNo) return;
+
+        const dt = extractDateTime(enrolmentNo);
+        out.push({
+          slno: parseInt(tds[iSlno] || (idxRow + 1), 10) || (idxRow + 1),
+          enrolmentNo,
+          dateIso: dt.dateIso,
+          timeStr: dt.timeStr,
+          dateTimeKey: dt.dateTimeKey,
+          appointmentId: iAppt >= 0 ? tds[iAppt] : '',
+          type: (iType >= 0 ? tds[iType] : '').toUpperCase(),
+          mandatoryBio: iBio >= 0 ? tds[iBio] : '',
+          isNri: iNri >= 0 ? tds[iNri] : '',
+          tinNo: iTin >= 0 ? tds[iTin] : '',
+          operatorId: iOp >= 0 ? tds[iOp] : '',
+          introducer: iIntro >= 0 ? tds[iIntro] : '',
+          proof: iProof >= 0 ? tds[iProof] : '',
+          residentName: iRes >= 0 ? tds[iRes] : '',
+          status: normalizeStatus(iStatus >= 0 ? tds[iStatus] : ''),
+          gstAmount: parseFloat(iGst >= 0 ? tds[iGst] : '0') || 0,
+          newAmount: parseFloat(iNewAmt >= 0 ? tds[iNewAmt] : '0') || 0,
+          updateAmount: parseFloat(iUpdAmt >= 0 ? tds[iUpdAmt] : '0') || 0,
+          totalAmount: parseFloat(iTotAmt >= 0 ? tds[iTotAmt] : '0') || 0,
+          processingState: '',
+          rejectReason: '',
+          packetSkipped: '',
+          foreignResident: '',
+          sourceFile: fileName
+        });
+      });
+      return out;
+    }
+
+    function extractDateTime(enrolNo) {
+      // Standard UIDAI format: S3258038402520 + YYYYMMDDHHMMSS (28 chars, timestamp in last 14 chars)
+      const m = enrolNo.match(/(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/);
+      if (!m) return { dateIso: '', timeStr: '', dateTimeKey: '' };
+      const [, y, mo, d, hh, mm, ss] = m;
+      return {
+        dateIso: `${y}-${mo}-${d}`,
+        timeStr: `${hh}:${mm}:${ss}`,
+        dateTimeKey: `${y}-${mo}-${d} ${hh}:${mm}:${ss}`
+      };
+    }
+
+    function normalizeStatus(s) {
+      const low = (s || '').trim().toLowerCase();
+      if (low === 'completed') return 'Completed';
+      if (low === 'inprocess' || low === 'in process') return 'InProcess';
+      if (low === 'rejected') return 'REJECTED';
+      return s.trim() || 'Unknown';
+    }
+
+    function refreshFilterDropdowns() {
+      populateSelect('fStatus', [...new Set(allRecords.map(r => r.status).filter(Boolean))].sort(), 'All Statuses');
+      populateSelect('fType', [...new Set(allRecords.map(r => r.type).filter(Boolean))].sort(), 'All Types');
+      populateSelect('fOperator', [...new Set(allRecords.map(r => r.operatorId).filter(Boolean))].sort(), 'All Operators');
+
+      const reasons = [...new Set(allRecords.map(r => r.rejectReason).filter(Boolean))].sort();
+      const selReason = document.getElementById('fReason');
+      const prev = selReason.value;
+      selReason.innerHTML = '<option value="">All Reasons</option><option value="__ANY__">Any Reject Reason (Non-empty)</option>';
+      reasons.forEach(r => {
+        const opt = document.createElement('option');
+        opt.value = r;
+        opt.textContent = r.length > 55 ? r.slice(0, 52) + '...' : r;
+        opt.title = r;
+        selReason.appendChild(opt);
+      });
+      if ([...selReason.options].some(o => o.value === prev)) selReason.value = prev;
+    }
+
+    function populateSelect(id, values, defaultLabel) {
+      const sel = document.getElementById(id);
+      const prev = sel.value;
+      sel.innerHTML = `<option value="">${defaultLabel}</option>`;
+      values.forEach(v => {
+        const opt = document.createElement('option');
+        opt.value = v;
+        opt.textContent = v;
+        sel.appendChild(opt);
+      });
+      if (values.includes(prev)) sel.value = prev;
+    }
+
+    function quickStatusFilter(status) {
+      document.getElementById('fStatus').value = status;
+      applyFilters();
+    }
+
+    function resetFilters() {
+      document.getElementById('fSearch').value = '';
+      document.getElementById('fStatus').value = '';
+      document.getElementById('fDateFrom').value = '';
+      document.getElementById('fDateTo').value = '';
+      document.getElementById('fType').value = '';
+      document.getElementById('fOperator').value = '';
+      document.getElementById('fReason').value = '';
+      sortField = 'slno';
+      sortDir = 'desc';
+      applyFilters();
+    }
+
+    function applyFilters() {
+      const q = document.getElementById('fSearch').value.trim().toLowerCase();
+      const status = document.getElementById('fStatus').value;
+      const dFrom = document.getElementById('fDateFrom').value;
+      const dTo = document.getElementById('fDateTo').value;
+      const type = document.getElementById('fType').value;
+      const op = document.getElementById('fOperator').value;
+      const reason = document.getElementById('fReason').value;
+
+      filteredRecords = allRecords.filter(r => {
+        if (status && r.status !== status) return false;
+        if (type && r.type !== type) return false;
+        if (op && r.operatorId !== op) return false;
+        if (dFrom && r.dateIso && r.dateIso < dFrom) return false;
+        if (dTo && r.dateIso && r.dateIso > dTo) return false;
+        if (reason === '__ANY__' && !r.rejectReason) return false;
+        if (reason && reason !== '__ANY__' && r.rejectReason !== reason) return false;
+        if (q) {
+          const hay = `${r.enrolmentNo} ${r.residentName} ${r.operatorId} ${r.appointmentId} ${r.rejectReason} ${r.sourceFile}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      // Highlight active KPI card
+      document.querySelectorAll('.kpi-card[data-status]').forEach(card => {
+        card.classList.toggle('active', card.dataset.status === status);
+      });
+
+      sortRecords();
+      currentPage = 1;
+      renderKPIs();
+      renderDateSummary();
+      renderReasonSummary();
+      renderTable();
+    }
+
+    function sortBy(field) {
+      if (sortField === field) {
+        sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+      } else {
+        sortField = field;
+        sortDir = (field === 'slno' || field === 'dateTimeKey' || field === 'totalAmount') ? 'desc' : 'asc';
+      }
+      sortRecords();
+      renderTable();
+    }
+
+    function sortRecords() {
+      filteredRecords.sort((a, b) => {
+        const va = a[sortField] ?? '';
+        const vb = b[sortField] ?? '';
+        let cmp = 0;
+        if (typeof va === 'number' && typeof vb === 'number') {
+          cmp = va - vb;
+        } else {
+          cmp = String(va).localeCompare(String(vb));
+        }
+        if (cmp === 0 && sortField !== 'dateTimeKey') {
+          return String(b.dateTimeKey ?? '').localeCompare(String(a.dateTimeKey ?? ''));
+        }
+        return sortDir === 'asc' ? cmp : -cmp;
+      });
+    }
+
+    function fmtINR(n) {
+      return '\u20B9' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+    }
+
+    function renderKPIs() {
+      const total = filteredRecords.length;
+      let comp = 0, inp = 0, rej = 0;
+      let compAmt = 0, inpAmt = 0, rejAmt = 0, totAmt = 0, updAmt = 0, newAmt = 0;
+      let newCount = 0, updCount = 0;
+
+      for (const r of filteredRecords) {
+        totAmt += r.totalAmount;
+        updAmt += r.updateAmount;
+        newAmt += r.newAmount;
+        if (r.type === 'N') newCount++;
+        else if (r.type === 'U') updCount++;
+
+        if (r.status === 'Completed') { comp++; compAmt += r.totalAmount; }
+        else if (r.status === 'InProcess') { inp++; inpAmt += r.totalAmount; }
+        else if (r.status === 'REJECTED') { rej++; rejAmt += r.totalAmount; }
+      }
+
+      const pct = (v) => total ? ((v / total) * 100).toFixed(1) + '%' : '0%';
+
+      document.getElementById('kpiTotal').textContent = total;
+      document.getElementById('kpiTypes').textContent = `New: ${newCount} | Update: ${updCount}`;
+      document.getElementById('kpiStored').textContent = `Stored: ${allRecords.length}`;
+
+      document.getElementById('kpiCompleted').textContent = comp;
+      document.getElementById('kpiCompletedPct').textContent = pct(comp);
+      document.getElementById('kpiCompletedAmt').textContent = fmtINR(compAmt);
+
+      document.getElementById('kpiInProcess').textContent = inp;
+      document.getElementById('kpiInProcessPct').textContent = pct(inp);
+      document.getElementById('kpiInProcessAmt').textContent = fmtINR(inpAmt);
+
+      document.getElementById('kpiRejected').textContent = rej;
+      document.getElementById('kpiRejectedPct').textContent = pct(rej);
+      document.getElementById('kpiRejectedAmt').textContent = fmtINR(rejAmt);
+
+      document.getElementById('kpiAmount').textContent = fmtINR(totAmt);
+      document.getElementById('kpiBaseAmt').textContent = `Update: ${fmtINR(updAmt)}`;
+      document.getElementById('kpiNewAmt').textContent = `New: ${fmtINR(newAmt)}`;
+    }
+
+    function renderDateSummary() {
+      const byDate = new Map();
+      for (const r of filteredRecords) {
+        const d = r.dateIso || 'Unknown';
+        if (!byDate.has(d)) byDate.set(d, { date: d, total: 0, c: 0, i: 0, r: 0, amt: 0 });
+        const entry = byDate.get(d);
+        entry.total++;
+        entry.amt += r.totalAmount;
+        if (r.status === 'Completed') entry.c++;
+        else if (r.status === 'InProcess') entry.i++;
+        else if (r.status === 'REJECTED') entry.r++;
+      }
+
+      const list = Array.from(byDate.values()).sort((a, b) => b.date.localeCompare(a.date));
+      document.getElementById('dateCountLabel').textContent = `${list.length} date(s)`;
+      const tbody = document.getElementById('dateSummaryBody');
+
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No data</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = list.map(d => {
+        const cp = (d.c / d.total) * 100;
+        const ip = (d.i / d.total) * 100;
+        const rp = (d.r / d.total) * 100;
+        return `
+          <tr>
+            <td class="mono">${escapeHtml(d.date)}</td>
+            <td class="num"><strong>${d.total}</strong></td>
+            <td class="num" style="color:var(--green);font-weight:600;">${d.c}</td>
+            <td class="num" style="color:var(--amber);font-weight:600;">${d.i}</td>
+            <td class="num" style="color:var(--red);font-weight:600;">${d.r}</td>
+            <td>
+              <div class="bar-track" title="Completed ${cp.toFixed(0)}% | InProcess ${ip.toFixed(0)}% | Rejected ${rp.toFixed(0)}%">
+                <div class="bar-c" style="width:${cp}%"></div>
+                <div class="bar-i" style="width:${ip}%"></div>
+                <div class="bar-r" style="width:${rp}%"></div>
+              </div>
+            </td>
+            <td class="num">${fmtINR(d.amt)}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderReasonSummary() {
+      const map = new Map();
+      let totalRej = 0;
+      for (const r of filteredRecords) {
+        if (r.status !== 'REJECTED' && !r.rejectReason) continue;
+        totalRej++;
+        const key = r.rejectReason || '(No reason description in HTML/CSV)';
+        if (!map.has(key)) map.set(key, { reason: key, count: 0, amt: 0 });
+        const item = map.get(key);
+        item.count++;
+        item.amt += r.totalAmount;
+      }
+
+      const list = Array.from(map.values()).sort((a, b) => b.count - a.count);
+      document.getElementById('reasonCountLabel').textContent = `${list.length} reason(s)`;
+      const tbody = document.getElementById('reasonSummaryBody');
+
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="empty-state">No rejections in current filter</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = list.map(x => `
+        <tr>
+          <td class="wrap-cell mono">${escapeHtml(x.reason)}</td>
+          <td class="num" style="color:var(--red);font-weight:700;">${x.count}</td>
+          <td class="num">${totalRej ? ((x.count / totalRej) * 100).toFixed(1) + '%' : '0%'}</td>
+          <td class="num">${fmtINR(x.amt)}</td>
+        </tr>
+      `).join('');
+    }
+
+    function renderTable() {
+      const total = filteredRecords.length;
+      document.getElementById('filteredCount').textContent = total;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      if (currentPage > totalPages) currentPage = totalPages;
+
+      const start = (currentPage - 1) * pageSize;
+      const slice = filteredRecords.slice(start, start + pageSize);
+
+      const tbody = document.getElementById('recordsBody');
+      if (!slice.length) {
+        tbody.innerHTML = '<tr><td colspan="12" class="empty-state">No matching records found.</td></tr>';
+      } else {
+        tbody.innerHTML = slice.map((r, idx) => {
+          const portalSlno = start + idx + 1;
+          const isChecked = selectedSet.has(r.enrolmentNo) ? 'checked' : '';
+          const badgeClass =
+            r.status === 'Completed' ? 'badge-completed' :
+            r.status === 'InProcess' ? 'badge-inprocess' :
+            r.status === 'REJECTED' ? 'badge-rejected' : 'badge-other';
+          const typeBadge = r.type === 'U'
+            ? '<span class="badge" style="background:#e0e7ff;color:#3730a3;border:1px solid #a5b4fc;">U</span>'
+            : r.type === 'N'
+            ? '<span class="badge" style="background:#f3e8ff;color:#6b21a8;border:1px solid #d8b4fe;">N</span>'
+            : escapeHtml(r.type || '-');
+          return `
+            <tr class="${isChecked ? 'selected-row' : ''}">
+              <td style="text-align:center;"><input type="checkbox" class="row-chk" data-enrol="${escapeHtml(r.enrolmentNo)}" ${isChecked} onchange="toggleRowSelection(this, this.dataset.enrol)" /></td>
+              <td><span class="badge" style="background:#eef2ff;color:#3730a3;">${portalSlno}</span></td>
+              <td style="color:#475569;font-weight:700;">#${r.slno}</td>
+              <td class="mono" style="font-weight:600;color:#0f172a;">${escapeHtml(r.enrolmentNo)}</td>
+              <td class="mono" style="color:#334155;">${escapeHtml(r.dateTimeKey || '-')}</td>
+              <td>${typeBadge}</td>
+              <td class="mono">${escapeHtml(r.operatorId || '-')}</td>
+              <td>${escapeHtml(r.residentName || '-')}</td>
+              <td><span class="badge ${badgeClass}">${escapeHtml(r.status)}</span></td>
+              <td class="num" style="color:#0f766e;">${fmtINR(r.totalAmount)}</td>
+              <td class="wrap-cell mono" style="color:${r.rejectReason ? '#be123c' : '#94a3b8'};font-weight:${r.rejectReason ? '600' : '400'};">
+                ${escapeHtml(r.rejectReason || '-')}
+              </td>
+              <td style="color:#64748b;">${escapeHtml(r.sourceFile || '-')}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      const end = Math.min(start + slice.length, total);
+      document.getElementById('pageInfo').textContent = total ? `Showing ${start + 1}–${end} of ${total}` : 'Showing 0 of 0';
+      document.getElementById('pageNum').textContent = `Page ${currentPage} / ${totalPages}`;
+      syncSelectionUI(slice);
+    }
+
+    function toggleRowSelection(chkEl, enrolNo) {
+      if (chkEl.checked) selectedSet.add(enrolNo);
+      else selectedSet.delete(enrolNo);
+      const tr = chkEl.closest('tr');
+      if (tr) tr.classList.toggle('selected-row', chkEl.checked);
+      const start = (currentPage - 1) * pageSize;
+      syncSelectionUI(filteredRecords.slice(start, start + pageSize));
+    }
+
+    function togglePageSelection(checked) {
+      const start = (currentPage - 1) * pageSize;
+      const slice = filteredRecords.slice(start, start + pageSize);
+      slice.forEach(r => {
+        if (checked) selectedSet.add(r.enrolmentNo);
+        else selectedSet.delete(r.enrolmentNo);
+      });
+      renderTable();
+    }
+
+    function selectPortalRange() {
+      if (!filteredRecords.length) return;
+      const fromVal = parseInt(document.getElementById('selFrom').value, 10);
+      const toVal = parseInt(document.getElementById('selTo').value, 10);
+      let from = Number.isFinite(fromVal) && fromVal > 0 ? fromVal : 1;
+      let to = Number.isFinite(toVal) && toVal > 0 ? toVal : from;
+      if (from > to) [from, to] = [to, from];
+
+      let count = 0;
+      for (let i = from - 1; i < Math.min(to, filteredRecords.length); i++) {
+        if (i >= 0) {
+          selectedSet.add(filteredRecords[i].enrolmentNo);
+          count++;
+        }
+      }
+      renderTable();
+      showToast(`Selected Portal S.No ${from} to ${Math.min(to, filteredRecords.length)} (${count} row(s)).`, 'success');
+    }
+
+    function selectAllFiltered() {
+      filteredRecords.forEach(r => selectedSet.add(r.enrolmentNo));
+      renderTable();
+    }
+
+    function clearSelection() {
+      selectedSet.clear();
+      renderTable();
+    }
+
+    function syncSelectionUI(slice) {
+      const selectedInFilter = filteredRecords.filter(r => selectedSet.has(r.enrolmentNo)).length;
+      const badge = document.getElementById('selectedBadge');
+      if (selectedInFilter > 0) {
+        badge.style.display = 'inline-block';
+        badge.textContent = `${selectedInFilter} selected \u2192 Export`;
+      } else {
+        badge.style.display = 'none';
+      }
+      const chkAll = document.getElementById('chkPageAll');
+      if (chkAll) {
+        chkAll.checked = slice.length > 0 && slice.every(r => selectedSet.has(r.enrolmentNo));
+      }
+    }
+
+    const EXPORT_COLUMNS = [
+      { key: 'portalSlno', label: 'Portal S.No', textFmt: false, get: (r, idx) => idx + 1 },
+      { key: 'slno', label: 'File S.No', textFmt: false, get: (r) => r.slno },
+      { key: 'enrolmentNo', label: 'Enrolment No.', textFmt: true, get: (r) => r.enrolmentNo },
+      { key: 'dateIso', label: 'Date', textFmt: true, get: (r) => r.dateIso },
+      { key: 'timeStr', label: 'Time', textFmt: true, get: (r) => r.timeStr },
+      { key: 'appointmentId', label: 'Appointment ID', textFmt: true, get: (r) => r.appointmentId },
+      { key: 'type', label: 'Type', textFmt: true, get: (r) => r.type },
+      { key: 'operatorId', label: 'Operator ID', textFmt: true, get: (r) => r.operatorId },
+      { key: 'residentName', label: 'Resident Name', textFmt: true, get: (r) => r.residentName },
+      { key: 'status', label: 'Status', textFmt: true, get: (r) => r.status },
+      { key: 'gstAmount', label: 'GST (%)', textFmt: false, get: (r) => r.gstAmount },
+      { key: 'newAmount', label: 'New Amount', textFmt: false, get: (r) => r.newAmount },
+      { key: 'updateAmount', label: 'Update Amount', textFmt: false, get: (r) => r.updateAmount },
+      { key: 'totalAmount', label: 'Total Amount', textFmt: false, get: (r) => r.totalAmount },
+      { key: 'rejectReason', label: 'Reject Reason', textFmt: true, get: (r) => r.rejectReason },
+      { key: 'sourceFile', label: 'Source File', textFmt: true, get: (r) => r.sourceFile }
+    ];
+
+    let exportColsBuilt = false;
+    function openExportModal() {
+      const targetRows = getExportRows();
+      if (!targetRows.length) {
+        showToast('Export karne ke liye koi record nahi hai.', 'warn');
+        return;
+      }
+      if (!exportColsBuilt) {
+        const grid = document.getElementById('exportColGrid');
+        grid.innerHTML = EXPORT_COLUMNS.map(c => `
+          <label class="col-check">
+            <input type="checkbox" name="expCol" value="${c.key}" checked />
+            <span>${escapeHtml(c.label)}</span>
+          </label>
+        `).join('');
+        exportColsBuilt = true;
+      }
+      const selectedInFilter = filteredRecords.filter(r => selectedSet.has(r.enrolmentNo)).length;
+      document.getElementById('exportScopeInfo').textContent = selectedInFilter > 0
+        ? `Exporting ${selectedInFilter} manually selected row(s) from current filter.`
+        : `No rows manually ticked — exporting all ${filteredRecords.length} filtered row(s).`;
+      document.getElementById('exportModalStatus').textContent = '';
+      document.getElementById('exportModal').classList.add('open');
+    }
+
+    function closeExportModal() {
+      document.getElementById('exportModal').classList.remove('open');
+    }
+
+    function applyColPreset(preset) {
+      const checks = document.querySelectorAll('input[name="expCol"]');
+      const map = {
+        all: () => true,
+        none: () => false,
+        fileSlno: (k) => k === 'slno',
+        portalSlno: (k) => k === 'portalSlno',
+        enrolmentOnly: (k) => k === 'enrolmentNo',
+        rejectSummary: (k) => ['portalSlno', 'slno', 'enrolmentNo', 'dateIso', 'status', 'rejectReason'].includes(k)
+      };
+      const fn = map[preset] || map.all;
+      checks.forEach(ch => { ch.checked = fn(ch.value); });
+    }
+
+    function getExportRows() {
+      if (selectedSet.size > 0) {
+        const chosen = filteredRecords.filter(r => selectedSet.has(r.enrolmentNo));
+        if (chosen.length) return chosen;
+      }
+      return filteredRecords;
+    }
+
+    function downloadFile(content, filename, mimeType) {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function runExport(format) {
+      const rows = getExportRows();
+      if (!rows.length) {
+        showToast('No records to export.', 'warn');
+        return;
+      }
+      const checkedKeys = new Set(Array.from(document.querySelectorAll('input[name="expCol"]:checked')).map(c => c.value));
+      const cols = EXPORT_COLUMNS.filter(c => checkedKeys.has(c.key));
+      if (!cols.length) {
+        alert('Kam se kam 1 column select karein!');
+        return;
+      }
+
+      const stamp = new Date().toISOString().slice(0, 10);
+
+      if (format === 'csv') {
+        const csvEscape = (v) => {
+          const s = String(v ?? '');
+          return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+        };
+        const lines = [cols.map(c => csvEscape(c.label)).join(',')];
+        rows.forEach((r, idx) => {
+          lines.push(cols.map(c => csvEscape(c.get(r, idx))).join(','));
+        });
+        downloadFile('\uFEFF' + lines.join('\r\n'), `aadhaar_export_${stamp}.csv`, 'text/csv;charset=utf-8;');
+      } else if (format === 'excel') {
+        const ths = cols.map(c => `<th style="background:#3730a3;color:#ffffff;font-weight:bold;padding:6px 10px;border:1px solid #cbd5e1;">${escapeHtml(c.label)}</th>`).join('');
+        const trs = rows.map((r, idx) => {
+          const tds = cols.map(c => {
+            const val = c.get(r, idx);
+            const style = c.textFmt ? ' style="mso-number-format:\\@;border:1px solid #cbd5e1;padding:5px 8px;"' : ' style="border:1px solid #cbd5e1;padding:5px 8px;"';
+            return `<td${style}>${escapeHtml(val)}</td>`;
+          }).join('');
+          return `<tr>${tds}</tr>`;
+        }).join('');
+        const xls = `<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></body></html>`;
+        downloadFile('\uFEFF' + xls, `aadhaar_export_${stamp}.xls`, 'application/vnd.ms-excel;charset=utf-8;');
+      } else if (format === 'html') {
+        const ths = cols.map(c => `<th>${escapeHtml(c.label)}</th>`).join('');
+        const trs = rows.map((r, idx) => `<tr>${cols.map(c => `<td>${escapeHtml(c.get(r, idx) ?? '')}</td>`).join('')}</tr>`).join('');
+        const docHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Aadhaar Export (${stamp})</title><style>body{font-family:Segoe UI,Arial,sans-serif;padding:20px;background:#f8fafc;color:#0f172a}h2{margin-bottom:6px;color:#3730a3}p{margin-bottom:14px;color:#475569;font-size:13px}table{width:100%;border-collapse:collapse;background:#fff;font-size:13px}th{background:#3730a3;color:#fff;padding:8px 10px;text-align:left;border:1px solid #cbd5e1}td{padding:7px 10px;border:1px solid #e2e8f0}tr:nth-child(even){background:#f8fafc}</style></head><body><h2>Aadhaar Enrolment Export</h2><p>Date: ${stamp} | Total Rows: ${rows.length} | Columns: ${cols.map(c => escapeHtml(c.label)).join(', ')}</p><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></body></html>`;
+        downloadFile(docHtml, `aadhaar_export_${stamp}.html`, 'text/html;charset=utf-8;');
+      } else if (format === 'text') {
+        let txt = '';
+        if (cols.length === 1) {
+          txt = rows.map((r, idx) => String(cols[0].get(r, idx) ?? '')).join('\r\n');
+        } else {
+          const header = cols.map(c => c.label).join('\t');
+          const body = rows.map((r, idx) => cols.map(c => String(c.get(r, idx) ?? '')).join('\t')).join('\r\n');
+          txt = header + '\r\n' + body;
+        }
+        downloadFile(txt, `aadhaar_export_${stamp}.txt`, 'text/plain;charset=utf-8;');
+      }
+
+      const statusEl = document.getElementById('exportModalStatus');
+      if (statusEl) statusEl.textContent = `Downloaded ${format.toUpperCase()} (${rows.length} rows, ${cols.length} columns)!`;
+      showToast(`Exported ${rows.length} row(s) (${cols.length} column(s)) as ${format.toUpperCase()}.`, 'success');
+    }
+
+    function runExportAll3() {
+      const checkedKeys = Array.from(document.querySelectorAll('input[name="expCol"]:checked'));
+      if (!checkedKeys.length) {
+        alert('Kam se kam 1 column select karein!');
+        return;
+      }
+      runExport('excel');
+      setTimeout(() => runExport('html'), 250);
+      setTimeout(() => runExport('text'), 500);
+      const statusEl = document.getElementById('exportModalStatus');
+      if (statusEl) statusEl.textContent = 'Downloaded all 3 files: Excel (.xls), HTML (.html), and Text (.txt)!';
+    }
+
+    function changePageSize() {
+      pageSize = parseInt(document.getElementById('pageSize').value, 10) || 100;
+      currentPage = 1;
+      renderTable();
+    }
+
+    function prevPage() {
+      if (currentPage > 1) { currentPage--; renderTable(); }
+    }
+
+    function nextPage() {
+      const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
+      if (currentPage < totalPages) { currentPage++; renderTable(); }
+    }
+
+    function exportFilteredCSV() {
+      if (!filteredRecords.length) {
+        showToast('No records to export in the current filter.', 'warn');
+        return;
+      }
+      const headers = [
+        'PORTAL_SLNO', 'FILE_SLNO', 'ENROLMENT_NO_DATE', 'DATE', 'TIME', 'APPOINTMENT_ID', 'TYPE',
+        'OPERATOR_ID', 'RESIDENT_NAME', 'STATUS', 'GST_AMOUNT',
+        'AMOUNT_CHARGED_FOR_NEW_ENROLMENT', 'AMOUNT_CHARGED_FOR_UPDATE_ENROLMENT',
+        'TOTAL_AMOUNT_CHARGED', 'REJECT_REASON_DESCRIPTION', 'SOURCE_FILE'
+      ];
+      const csvEscape = (v) => {
+        const s = String(v ?? '');
+        return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const lines = [headers.join(',')];
+      filteredRecords.forEach((r, idx) => {
+        lines.push([
+          idx + 1, r.slno, r.enrolmentNo, r.dateIso, r.timeStr, r.appointmentId, r.type,
+          r.operatorId, r.residentName, r.status, r.gstAmount,
+          r.newAmount, r.updateAmount, r.totalAmount, r.rejectReason, r.sourceFile
+        ].map(csvEscape).join(','));
+      });
+      const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `aadhaar_filtered_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`Exported ${filteredRecords.length} filtered record(s) to CSV.`, 'success');
+    }
+
+    async function clearAllData() {
+      if (!allRecords.length) return;
+      if (!confirm(`Clear all ${allRecords.length} saved records from this dashboard?`)) return;
+      allRecords = [];
+      if (IS_SERVER) {
+        await fetch('/api/ucl-report/clear', { method: 'POST' });
+      } else {
+        localStorage.removeItem(STORAGE_KEY);
+      }
+      refreshFilterDropdowns();
+      applyFilters();
+      updateStorageSummary();
+      showToast('All saved dashboard data cleared.', 'warn');
+    }
+
+    function showToast(msg, type = 'success') {
+      const t = document.getElementById('toast');
+      t.className = `toast show ${type}`;
+      document.getElementById('toastMsg').textContent = msg;
+    }
+
+    function hideToast() {
+      document.getElementById('toast').classList.remove('show');
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+  </script>
+</body>
+</html>

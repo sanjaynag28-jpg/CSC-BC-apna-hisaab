@@ -698,7 +698,7 @@
     // ------------------------------------------------------------------------
     const CM_PAGE_KEYS = [
         'dashboard', 'bc', 'transactions', 'accounts', 'parties', 'customers',
-        'billing', 'khatabook', 'documents', 'csc', 'billpayments', 'ucl',
+        'billing', 'khatabook', 'documents', 'csc', 'billpayments', 'ucl', 'ucl-report',
         'pac', 'tolls', 'budgets', 'bills', 'reports', 'categories',
         'recyclebin', 'history', 'settings'
     ];
@@ -715,6 +715,7 @@
         csc: 'CSC Services',
         billpayments: 'Bill Payments',
         ucl: 'UCL',
+        'ucl-report': 'UCL Report',
         pac: 'PAC',
         tolls: 'Tolls',
         budgets: 'Budgets',

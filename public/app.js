@@ -3571,6 +3571,12 @@ function showPage(page, navEl) {
         csc: loadCSCPage,
         billpayments: loadBillPaymentsPage,
         ucl: typeof loadUCLPage === 'function' ? loadUCLPage : (() => {}),
+        'ucl-report': () => {
+            const frame = document.getElementById('uclReportFrame');
+            if (frame && !frame.getAttribute('src')) {
+                frame.setAttribute('src', frame.dataset.src || '/ucl-report.html');
+            }
+        },
         pac: typeof loadPACPage === 'function' ? loadPACPage : (() => {}),
         tolls: typeof loadTollsPage === 'function' ? loadTollsPage : (() => {}),
         history: loadHistoryPage,
@@ -3582,6 +3588,7 @@ function showPage(page, navEl) {
         csc: 'CSC Sewayein Load Ho Rahi Hain...',
         billpayments: 'Bill & EMI Payments Load Ho Rahi Hain...',
         ucl: 'Aadhaar UCL Update Service Load Ho Rahi Hai...',
+        'ucl-report': 'UCL Rejection & Enrolment Report Load Ho Rahi Hai...',
         pac: 'PAC Code Management Load Ho Raha Hai...',
         tolls: 'Tolls Suite Load Ho Rahi Hai...',
         transactions: 'Transactions & Rokad Bahi Load Ho Rahi Hai...',

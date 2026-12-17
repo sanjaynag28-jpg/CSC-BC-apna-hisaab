@@ -1282,6 +1282,7 @@ async function mountDeferredRoutesAndFinalize() {
     app.use('/api/service', require('./routes/service_records'));
     app.use('/api/bill-payments', require('./routes/bill_payments'));
     app.use('/api/ucl', require('./routes/ucl'));
+    app.use('/api/ucl-report', require('./routes/ucl_report'));
     app.use('/api/pac', require('./routes/pac'));
     app.use('/api/recurring', require('./routes/recurring'));
     app.use('/api/settings', require('./routes/settings'));

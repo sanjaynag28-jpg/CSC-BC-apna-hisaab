@@ -1628,6 +1628,11 @@
                 <span class="nav-badge" id="badge-ucl"
                     style="background: rgba(6, 182, 212, 0.18); color: #0891b2; font-weight: 700;">0</span>
             </a>
+            <a href="#ucl-report" class="nav-item" onclick="showPage('ucl-report', this); return false;" id="nav-ucl-report"
+                title="UCL Rejection &amp; Enrolment CSV Report">
+                <i data-lucide="file-spreadsheet" style="color: #0ea5e9;"></i>
+                <span>UCL Report</span>
+            </a>
             <a href="#pac" class="nav-item" onclick="showPage('pac', this); return false;" id="nav-pac"
                 title="PAC Code Management / ऑपरेटर पीएसी कोड व वॉलेट">
                 <i data-lucide="key" style="color: #8b5cf6;"></i>
@@ -4610,6 +4615,14 @@
                 <div style="padding: 40px; text-align: center; color: var(--text-muted);">Universe PAC v2.0 Pro load ho raha hai...</div>
             </div>
         </div><!-- /page-pac -->
+
+        <!-- ============================================================== -->
+        <!-- UCL REPORT PAGE (Merged from D:\data recject)                  -->
+        <!-- ============================================================== -->
+        <div id="page-ucl-report" class="page" style="padding: 0; height: calc(100vh - 68px);">
+            <iframe id="uclReportFrame" data-src="/ucl-report.html" title="UCL Report"
+                style="width: 100%; height: 100%; min-height: 760px; border: none; border-radius: 12px; background: #fff;"></iframe>
+        </div><!-- /page-ucl-report -->
 
         <!-- Database Explorer has been moved into Settings (pane-settings-database) -->
         <div id="page-database" class="page" style="display:none;"></div>
