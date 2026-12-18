@@ -1,10 +1,10 @@
 {
-  "version": "1.0.177",
+  "version": "1.0.178",
   "critical": false,
-  "releasedAt": "2026-12-17",
+  "releasedAt": "2026-12-18",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Add UCL Report sidebar page & SQLite backend (/api/ucl-report), plus RESTART.bat for instant server restart.",
+  "notes": "Update UCL Report with ZIP import support (zip.min.js) from D:\\data recject.",
   "checksums": {
     "server.js": "79d8627437506c24e275d0fa8d6369dec22b1fb031df2fbc846f3b03744faa17",
     "package.json": "e5f06d951bf64a5a65e035014a907d7c9c3a9d89903919e0fd516e28240d05d7",

@@ -330,11 +330,11 @@
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 0.85rem;
+      font-size: 0.92rem;
     }
 
     th, td {
-      padding: 10px 12px;
+      padding: 8px 9px;
       border-bottom: 1px solid #e2e8f0;
       text-align: left;
       white-space: nowrap;
@@ -344,7 +344,7 @@
       position: sticky;
       top: 0;
       background: linear-gradient(180deg, #f1f5f9 0%, #e2e8f0 100%);
-      font-size: 0.76rem;
+      font-size: 0.82rem;
       font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.04em;
@@ -362,9 +362,16 @@
     tbody tr.selected-row { background: #dbeafe !important; }
     tbody tr.selected-row td:first-child { border-left: 4px solid var(--primary); }
 
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.81rem; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.86rem; }
     .num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
-    .wrap-cell { white-space: normal; min-width: 220px; max-width: 380px; word-break: break-word; }
+    .wrap-cell { white-space: normal; min-width: 140px; max-width: 260px; word-break: break-word; }
+    .compact-wrap { white-space: normal; max-width: 150px; word-break: break-word; line-height: 1.25; }
+    .ellipsis-cell {
+      max-width: 110px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
 
     /* Badges */
     .badge {
@@ -372,7 +379,7 @@
       align-items: center;
       padding: 4px 10px;
       border-radius: 999px;
-      font-size: 0.76rem;
+      font-size: 0.8rem;
       font-weight: 800;
       letter-spacing: 0.02em;
     }
@@ -492,9 +499,89 @@
     }
     .row-chk { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
 
+    /* Quick Search Bar above Records Table */
+    .table-search-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 10px;
+    }
+    .table-search-input-wrap {
+      position: relative;
+      flex: 1 1 320px;
+      display: flex;
+      align-items: center;
+    }
+    .table-search-icon {
+      position: absolute;
+      left: 11px;
+      color: #64748b;
+      pointer-events: none;
+      display: inline-flex;
+      align-items: center;
+    }
+    .table-search-input-wrap input {
+      width: 100%;
+      padding: 9px 36px 9px 34px;
+      border-radius: 8px;
+      border: 1.5px solid #cbd5e1;
+      background: #ffffff;
+      color: var(--text);
+      font-size: 0.88rem;
+      font-weight: 500;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .table-search-input-wrap input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.14);
+    }
+    .table-search-clear {
+      position: absolute;
+      right: 8px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border: none;
+      border-radius: 6px;
+      background: #e2e8f0;
+      color: #334155;
+      font-size: 0.82rem;
+      font-weight: 800;
+      cursor: pointer;
+      line-height: 1;
+    }
+    .table-search-clear:hover {
+      background: #cbd5e1;
+      color: #0f172a;
+    }
+    .table-search-clear.visible {
+      display: inline-flex;
+    }
+    .table-search-info {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: #4f46e5;
+      background: #eef2ff;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid #c7d2fe;
+      display: none;
+    }
+    .table-search-info.visible {
+      display: inline-block;
+    }
+
     @media print {
       body { background: #fff; padding: 0; }
-      .drop-zone, .header-actions, .filters-card, .pagination-controls { display: none !important; }
+      .drop-zone, .header-actions, .filters-card, .table-search-bar, .pagination-controls { display: none !important; }
       .card, .kpi-card, .header { box-shadow: none; border-color: #cbd5e1; }
       .table-wrap { max-height: none; overflow: visible; }
     }
@@ -512,9 +599,9 @@
         <p id="storageSummary">No data loaded yet. Import .csv or .html report files below.</p>
       </div>
       <div class="header-actions">
-        <input type="file" id="fileInput" multiple accept=".csv,.html,.htm" hidden />
+        <input type="file" id="fileInput" multiple accept=".csv,.html,.htm,.zip" hidden />
         <button class="btn btn-primary" onclick="document.getElementById('fileInput').click()">
-          + Import CSV / HTML
+          + Import CSV / HTML / ZIP
         </button>
         <button class="btn" onclick="openExportModal()">Export (Excel / HTML / Text)</button>
         <button class="btn" onclick="window.print()">Print / PDF</button>
@@ -524,8 +611,8 @@
 
     <!-- Drop Zone -->
     <div id="dropZone" class="drop-zone" onclick="document.getElementById('fileInput').click()">
-      <div><strong>Drop CSV or HTML report files here</strong> or click to browse (multiple files supported)</div>
-      <p>Auto-merges by <code>ENROLMENT_NO_DATE</code> without duplicates &bull; Updates status/reject reason automatically &bull; Saved locally in browser</p>
+      <div><strong>Drop CSV, HTML, or ZIP files here</strong> or click to browse (multiple files supported)</div>
+      <p>Password-protected <code>.zip</code> supported (auto-extract &amp; import) &bull; Auto-merges by <code>ENROLMENT_NO_DATE</code> &bull; Saved locally</p>
     </div>
 
     <!-- Toast -->
@@ -540,7 +627,6 @@
         <div class="kpi-label">Filtered Packets</div>
         <div class="kpi-value" id="kpiTotal">0</div>
         <div class="kpi-sub">
-          <span id="kpiTypes">New: 0 | Update: 0</span>
           <span id="kpiStored">Stored: 0</span>
         </div>
       </div>
@@ -549,7 +635,6 @@
         <div class="kpi-value" id="kpiCompleted">0</div>
         <div class="kpi-sub">
           <span id="kpiCompletedPct">0%</span>
-          <span id="kpiCompletedAmt">&#8377;0</span>
         </div>
       </div>
       <div class="kpi-card kpi-inprocess" data-status="InProcess" onclick="quickStatusFilter('InProcess')">
@@ -557,7 +642,6 @@
         <div class="kpi-value" id="kpiInProcess">0</div>
         <div class="kpi-sub">
           <span id="kpiInProcessPct">0%</span>
-          <span id="kpiInProcessAmt">&#8377;0</span>
         </div>
       </div>
       <div class="kpi-card kpi-rejected" data-status="REJECTED" onclick="quickStatusFilter('REJECTED')">
@@ -565,15 +649,6 @@
         <div class="kpi-value" id="kpiRejected">0</div>
         <div class="kpi-sub">
           <span id="kpiRejectedPct">0%</span>
-          <span id="kpiRejectedAmt">&#8377;0</span>
-        </div>
-      </div>
-      <div class="kpi-card kpi-amount" onclick="quickStatusFilter('')">
-        <div class="kpi-label">Total Amount Charged</div>
-        <div class="kpi-value" id="kpiAmount">&#8377;0</div>
-        <div class="kpi-sub">
-          <span id="kpiBaseAmt">Update: &#8377;0</span>
-          <span id="kpiNewAmt">New: &#8377;0</span>
         </div>
       </div>
     </div>
@@ -586,8 +661,8 @@
       </div>
       <div class="filters-grid">
         <div class="field">
-          <label for="fSearch">Search (Enrolment / Name / Error)</label>
-          <input type="text" id="fSearch" placeholder="e.g. S323945... or EMPTY_AUTH" oninput="applyFilters()" />
+          <label for="fSearch">Search (All Columns)</label>
+          <input type="text" id="fSearch" placeholder="e.g. S323945... or EMPTY_AUTH" oninput="onSearchInput(this.value, 'fSearch')" />
         </div>
         <div class="field">
           <label for="fStatus">Status</label>
@@ -602,18 +677,6 @@
         <div class="field">
           <label for="fDateTo">To Date</label>
           <input type="date" id="fDateTo" onchange="applyFilters()" />
-        </div>
-        <div class="field">
-          <label for="fType">Type</label>
-          <select id="fType" onchange="applyFilters()">
-            <option value="">All Types</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="fOperator">Operator ID</label>
-          <select id="fOperator" onchange="applyFilters()">
-            <option value="">All Operators</option>
-          </select>
         </div>
         <div class="field">
           <label for="fReason">Reject Reason</label>
@@ -641,11 +704,10 @@
                 <th class="num">InProcess</th>
                 <th class="num">Rejected</th>
                 <th>Ratio</th>
-                <th class="num">Amount</th>
               </tr>
             </thead>
             <tbody id="dateSummaryBody">
-              <tr><td colspan="7" class="empty-state">No data</td></tr>
+              <tr><td colspan="6" class="empty-state">No data</td></tr>
             </tbody>
           </table>
         </div>
@@ -663,11 +725,10 @@
                 <th>Error / Reject Reason</th>
                 <th class="num">Count</th>
                 <th class="num">Share</th>
-                <th class="num">Amount</th>
               </tr>
             </thead>
             <tbody id="reasonSummaryBody">
-              <tr><td colspan="4" class="empty-state">No rejections in current filter</td></tr>
+              <tr><td colspan="3" class="empty-state">No rejections in current filter</td></tr>
             </tbody>
           </table>
         </div>
@@ -699,26 +760,33 @@
         </div>
       </div>
 
+      <div class="table-search-bar">
+        <div class="table-search-input-wrap">
+          <span class="table-search-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          </span>
+          <input type="text" id="tableQuickSearch" placeholder="Quick search records (S.No, Enrolment No, Date, Type, Operator, Name, Status, Amount, Reject Reason, File)..." oninput="onSearchInput(this.value, 'tableQuickSearch')" onkeydown="if(event.key==='Escape') clearQuickSearch()" />
+          <button type="button" id="tableQuickSearchClear" class="table-search-clear" title="Clear search (Esc)" onclick="clearQuickSearch()">&times;</button>
+        </div>
+        <span id="tableQuickSearchInfo" class="table-search-info"></span>
+      </div>
+
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th style="width:36px;text-align:center;"><input type="checkbox" id="chkPageAll" class="row-chk" title="Select/Deselect current page" onchange="togglePageSelection(this.checked)" /></th>
-              <th>Portal S.No</th>
-              <th onclick="sortBy('slno')">File S.No &#9660;</th>
+              <th style="width:32px;text-align:center;"><input type="checkbox" id="chkPageAll" class="row-chk" title="Select/Deselect current page" onchange="togglePageSelection(this.checked)" /></th>
+              <th title="Portal S.No">P.No</th>
+              <th onclick="sortBy('slno')" title="File S.No">F.No &#9660;</th>
               <th onclick="sortBy('enrolmentNo')">Enrolment No.</th>
-              <th onclick="sortBy('dateTimeKey')">Date &amp; Time</th>
-              <th onclick="sortBy('type')">Type</th>
-              <th onclick="sortBy('operatorId')">Operator ID</th>
+              <th onclick="sortBy('dateTimeKey')">Date / Time</th>
               <th onclick="sortBy('residentName')">Resident</th>
               <th onclick="sortBy('status')">Status</th>
-              <th onclick="sortBy('totalAmount')" class="num">Amount (&#8377;)</th>
               <th onclick="sortBy('rejectReason')">Reject Reason</th>
-              <th onclick="sortBy('sourceFile')">Source File</th>
             </tr>
           </thead>
           <tbody id="recordsBody">
-            <tr><td colspan="12" class="empty-state">Import a CSV or HTML report file to view records.</td></tr>
+            <tr><td colspan="8" class="empty-state">Import a CSV or HTML report file to view records.</td></tr>
           </tbody>
         </table>
       </div>
@@ -778,6 +846,31 @@
     </div>
   </div>
 
+  <!-- ZIP Password Modal -->
+  <div id="zipPasswordModal" class="modal-backdrop">
+    <div class="modal" style="max-width:440px;">
+      <div class="modal-header">
+        <h3>ZIP Password Required</h3>
+        <button class="btn" style="padding:4px 10px;background:rgba(255,255,255,0.2);color:#fff;border-color:rgba(255,255,255,0.35);" onclick="submitZipPassword(null)">Cancel</button>
+      </div>
+      <div class="modal-body">
+        <div style="font-size:0.88rem;color:#334155;">
+          File <strong id="zipModalFileName" style="color:#1e1b4b;"></strong> password protected hai. Password daalein — file auto-extract hokar upload ho jayegi:
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input type="password" id="zipPasswordInput" placeholder="Enter ZIP password..." style="flex:1;padding:10px 12px;border-radius:8px;border:1.5px solid #cbd5e1;font-size:0.92rem;outline:none;" onkeydown="if(event.key==='Enter') submitZipPassword(document.getElementById('zipPasswordInput').value)" />
+          <button type="button" class="btn" id="zipToggleVisBtn" style="padding:9px 12px;" onclick="toggleZipPasswordVisibility()">Show</button>
+        </div>
+        <div id="zipPasswordError" style="font-size:0.82rem;font-weight:700;color:#e11d48;min-height:18px;"></div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;">
+          <button type="button" class="btn" onclick="submitZipPassword(null)">Cancel</button>
+          <button type="button" class="btn btn-primary" onclick="submitZipPassword(document.getElementById('zipPasswordInput').value)">Unlock &amp; Import</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="zip.min.js"></script>
   <script>
     const STORAGE_KEY = 'aadhaar_enrolment_dashboard_v1';
     const IS_SERVER = window.location.protocol.startsWith('http');
@@ -876,24 +969,122 @@
       el.textContent = `${allRecords.length} total records (${modeLabel}) | Range: ${range} | Operators: ${[...ops].join(', ') || '-'}`;
     }
 
+    let zipPasswordResolver = null;
+
+    function toggleZipPasswordVisibility() {
+      const inp = document.getElementById('zipPasswordInput');
+      const btn = document.getElementById('zipToggleVisBtn');
+      const isPwd = inp.type === 'password';
+      inp.type = isPwd ? 'text' : 'password';
+      btn.textContent = isPwd ? 'Hide' : 'Show';
+      inp.focus();
+    }
+
+    function promptZipPassword(fileName, errorMsg = '') {
+      return new Promise((resolve) => {
+        zipPasswordResolver = resolve;
+        document.getElementById('zipModalFileName').textContent = fileName;
+        document.getElementById('zipPasswordError').textContent = errorMsg;
+        const inp = document.getElementById('zipPasswordInput');
+        inp.type = 'password';
+        inp.value = '';
+        document.getElementById('zipToggleVisBtn').textContent = 'Show';
+        document.getElementById('zipPasswordModal').classList.add('open');
+        setTimeout(() => inp.focus(), 40);
+      });
+    }
+
+    function submitZipPassword(val) {
+      document.getElementById('zipPasswordModal').classList.remove('open');
+      if (zipPasswordResolver) {
+        const res = zipPasswordResolver;
+        zipPasswordResolver = null;
+        res(val);
+      }
+    }
+
+    async function extractZipSources(file) {
+      if (typeof zip === 'undefined') {
+        showToast('ZIP library (zip.min.js) load nahi ho saki.', 'error');
+        return [];
+      }
+      zip.configure({ useWebWorkers: false });
+      const reader = new zip.ZipReader(new zip.BlobReader(file));
+      try {
+        const entries = await reader.getEntries();
+        const reportEntries = entries.filter(e => {
+          if (e.directory) return false;
+          const low = e.filename.toLowerCase();
+          return low.endsWith('.csv') || low.endsWith('.html') || low.endsWith('.htm');
+        });
+        if (!reportEntries.length) {
+          showToast(`"${file.name}" ke andar koi .csv ya .html file nahi mili.`, 'error');
+          return [];
+        }
+
+        let password = undefined;
+        const needsPwd = reportEntries.some(e => e.encrypted);
+        if (needsPwd) {
+          password = await promptZipPassword(file.name);
+          if (password === null) return [];
+        }
+
+        while (true) {
+          try {
+            const sources = [];
+            for (const entry of reportEntries) {
+              const opts = password !== undefined ? { password } : {};
+              const text = await entry.getData(new zip.TextWriter(), opts);
+              const baseName = entry.filename.split('/').pop().split('\\').pop() || entry.filename;
+              sources.push({ name: baseName, text });
+            }
+            return sources;
+          } catch (err) {
+            const msg = String(err?.message || err || '').toLowerCase();
+            const isPwdErr = msg.includes('password') || msg.includes('encrypted') || msg.includes('invalid') || msg.includes('decrypt');
+            if (!isPwdErr) throw err;
+            password = await promptZipPassword(file.name, 'Galat password! Kripya sahi password dalein.');
+            if (password === null) return [];
+          }
+        }
+      } finally {
+        await reader.close();
+      }
+    }
+
+    function parseSourceRecords(name, text) {
+      const lower = name.toLowerCase();
+      if (lower.endsWith('.csv')) return parseCSVReport(text, name);
+      if (lower.endsWith('.html') || lower.endsWith('.htm')) return parseHTMLReport(text, name);
+      return text.trim().startsWith('<') ? parseHTMLReport(text, name) : parseCSVReport(text, name);
+    }
+
     async function handleFiles(fileList) {
       let added = 0, updated = 0, skipped = 0, filesProcessed = 0;
+      const sources = [];
+
+      for (const file of fileList) {
+        if (file.name.toLowerCase().endsWith('.zip')) {
+          try {
+            const extracted = await extractZipSources(file);
+            sources.push(...extracted);
+          } catch (err) {
+            showToast(`ZIP error (${file.name}): ${err?.message || err}`, 'error');
+          }
+        } else {
+          sources.push({ name: file.name, text: await file.text() });
+        }
+      }
 
       if (IS_SERVER) {
-        for (const file of fileList) {
-          const text = await file.text();
-          const lower = file.name.toLowerCase();
-          let parsedRows = [];
-          if (lower.endsWith('.csv')) parsedRows = parseCSVReport(text, file.name);
-          else if (lower.endsWith('.html') || lower.endsWith('.htm')) parsedRows = parseHTMLReport(text, file.name);
-          else parsedRows = text.trim().startsWith('<') ? parseHTMLReport(text, file.name) : parseCSVReport(text, file.name);
-
+        for (const src of sources) {
+          const parsedRows = parseSourceRecords(src.name, src.text);
           if (!parsedRows.length) continue;
           filesProcessed++;
           const res = await fetch('/api/ucl-report/import', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ records: parsedRows, fileName: file.name })
+            body: JSON.stringify({ records: parsedRows, fileName: src.name })
           });
           if (res.ok) {
             const stats = await res.json();
@@ -906,19 +1097,8 @@
       } else {
         const map = new Map(allRecords.map(r => [r.enrolmentNo, r]));
 
-        for (const file of fileList) {
-          const text = await file.text();
-          const lower = file.name.toLowerCase();
-          let parsedRows = [];
-
-          if (lower.endsWith('.csv')) {
-            parsedRows = parseCSVReport(text, file.name);
-          } else if (lower.endsWith('.html') || lower.endsWith('.htm')) {
-            parsedRows = parseHTMLReport(text, file.name);
-          } else {
-            parsedRows = text.trim().startsWith('<') ? parseHTMLReport(text, file.name) : parseCSVReport(text, file.name);
-          }
-
+        for (const src of sources) {
+          const parsedRows = parseSourceRecords(src.name, src.text);
           if (parsedRows.length) filesProcessed++;
 
           for (const rec of parsedRows) {
@@ -1174,8 +1354,6 @@
 
     function refreshFilterDropdowns() {
       populateSelect('fStatus', [...new Set(allRecords.map(r => r.status).filter(Boolean))].sort(), 'All Statuses');
-      populateSelect('fType', [...new Set(allRecords.map(r => r.type).filter(Boolean))].sort(), 'All Types');
-      populateSelect('fOperator', [...new Set(allRecords.map(r => r.operatorId).filter(Boolean))].sort(), 'All Operators');
 
       const reasons = [...new Set(allRecords.map(r => r.rejectReason).filter(Boolean))].sort();
       const selReason = document.getElementById('fReason');
@@ -1209,13 +1387,32 @@
       applyFilters();
     }
 
+    function syncSearchInputs(val, sourceId) {
+      const fEl = document.getElementById('fSearch');
+      const qEl = document.getElementById('tableQuickSearch');
+      if (fEl && sourceId !== 'fSearch') fEl.value = val;
+      if (qEl && sourceId !== 'tableQuickSearch') qEl.value = val;
+      const clearBtn = document.getElementById('tableQuickSearchClear');
+      if (clearBtn) clearBtn.classList.toggle('visible', Boolean(val.trim()));
+    }
+
+    function onSearchInput(val, sourceId) {
+      syncSearchInputs(val, sourceId);
+      applyFilters();
+    }
+
+    function clearQuickSearch() {
+      syncSearchInputs('', '');
+      applyFilters();
+      const qEl = document.getElementById('tableQuickSearch');
+      if (qEl) qEl.focus();
+    }
+
     function resetFilters() {
-      document.getElementById('fSearch').value = '';
+      syncSearchInputs('', '');
       document.getElementById('fStatus').value = '';
       document.getElementById('fDateFrom').value = '';
       document.getElementById('fDateTo').value = '';
-      document.getElementById('fType').value = '';
-      document.getElementById('fOperator').value = '';
       document.getElementById('fReason').value = '';
       sortField = 'slno';
       sortDir = 'desc';
@@ -1227,24 +1424,32 @@
       const status = document.getElementById('fStatus').value;
       const dFrom = document.getElementById('fDateFrom').value;
       const dTo = document.getElementById('fDateTo').value;
-      const type = document.getElementById('fType').value;
-      const op = document.getElementById('fOperator').value;
       const reason = document.getElementById('fReason').value;
 
       filteredRecords = allRecords.filter(r => {
         if (status && r.status !== status) return false;
-        if (type && r.type !== type) return false;
-        if (op && r.operatorId !== op) return false;
         if (dFrom && r.dateIso && r.dateIso < dFrom) return false;
         if (dTo && r.dateIso && r.dateIso > dTo) return false;
         if (reason === '__ANY__' && !r.rejectReason) return false;
         if (reason && reason !== '__ANY__' && r.rejectReason !== reason) return false;
         if (q) {
-          const hay = `${r.enrolmentNo} ${r.residentName} ${r.operatorId} ${r.appointmentId} ${r.rejectReason} ${r.sourceFile}`.toLowerCase();
-          if (!hay.includes(q)) return false;
+          const hay = `${r.slno} #${r.slno} ${r.enrolmentNo} ${r.dateTimeKey} ${r.dateIso} ${r.timeStr} ${r.type} ${r.operatorId} ${r.residentName} ${r.status} ${r.totalAmount} ${r.rejectReason} ${r.processingState} ${r.appointmentId} ${r.proof} ${r.tinNo} ${r.introducer} ${r.sourceFile}`.toLowerCase();
+          const tokens = q.split(/\s+/).filter(Boolean);
+          if (!tokens.every(t => hay.includes(t))) return false;
         }
         return true;
       });
+
+      const qInfo = document.getElementById('tableQuickSearchInfo');
+      if (qInfo) {
+        if (q) {
+          qInfo.textContent = `${filteredRecords.length} match${filteredRecords.length === 1 ? '' : 'es'}`;
+          qInfo.classList.add('visible');
+        } else {
+          qInfo.textContent = '';
+          qInfo.classList.remove('visible');
+        }
+      }
 
       // Highlight active KPI card
       document.querySelectorAll('.kpi-card[data-status]').forEach(card => {
@@ -1294,52 +1499,35 @@
     function renderKPIs() {
       const total = filteredRecords.length;
       let comp = 0, inp = 0, rej = 0;
-      let compAmt = 0, inpAmt = 0, rejAmt = 0, totAmt = 0, updAmt = 0, newAmt = 0;
-      let newCount = 0, updCount = 0;
 
       for (const r of filteredRecords) {
-        totAmt += r.totalAmount;
-        updAmt += r.updateAmount;
-        newAmt += r.newAmount;
-        if (r.type === 'N') newCount++;
-        else if (r.type === 'U') updCount++;
-
-        if (r.status === 'Completed') { comp++; compAmt += r.totalAmount; }
-        else if (r.status === 'InProcess') { inp++; inpAmt += r.totalAmount; }
-        else if (r.status === 'REJECTED') { rej++; rejAmt += r.totalAmount; }
+        if (r.status === 'Completed') comp++;
+        else if (r.status === 'InProcess') inp++;
+        else if (r.status === 'REJECTED') rej++;
       }
 
       const pct = (v) => total ? ((v / total) * 100).toFixed(1) + '%' : '0%';
 
       document.getElementById('kpiTotal').textContent = total;
-      document.getElementById('kpiTypes').textContent = `New: ${newCount} | Update: ${updCount}`;
       document.getElementById('kpiStored').textContent = `Stored: ${allRecords.length}`;
 
       document.getElementById('kpiCompleted').textContent = comp;
       document.getElementById('kpiCompletedPct').textContent = pct(comp);
-      document.getElementById('kpiCompletedAmt').textContent = fmtINR(compAmt);
 
       document.getElementById('kpiInProcess').textContent = inp;
       document.getElementById('kpiInProcessPct').textContent = pct(inp);
-      document.getElementById('kpiInProcessAmt').textContent = fmtINR(inpAmt);
 
       document.getElementById('kpiRejected').textContent = rej;
       document.getElementById('kpiRejectedPct').textContent = pct(rej);
-      document.getElementById('kpiRejectedAmt').textContent = fmtINR(rejAmt);
-
-      document.getElementById('kpiAmount').textContent = fmtINR(totAmt);
-      document.getElementById('kpiBaseAmt').textContent = `Update: ${fmtINR(updAmt)}`;
-      document.getElementById('kpiNewAmt').textContent = `New: ${fmtINR(newAmt)}`;
     }
 
     function renderDateSummary() {
       const byDate = new Map();
       for (const r of filteredRecords) {
         const d = r.dateIso || 'Unknown';
-        if (!byDate.has(d)) byDate.set(d, { date: d, total: 0, c: 0, i: 0, r: 0, amt: 0 });
+        if (!byDate.has(d)) byDate.set(d, { date: d, total: 0, c: 0, i: 0, r: 0 });
         const entry = byDate.get(d);
         entry.total++;
-        entry.amt += r.totalAmount;
         if (r.status === 'Completed') entry.c++;
         else if (r.status === 'InProcess') entry.i++;
         else if (r.status === 'REJECTED') entry.r++;
@@ -1350,7 +1538,7 @@
       const tbody = document.getElementById('dateSummaryBody');
 
       if (!list.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No data</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No data</td></tr>';
         return;
       }
 
@@ -1372,7 +1560,6 @@
                 <div class="bar-r" style="width:${rp}%"></div>
               </div>
             </td>
-            <td class="num">${fmtINR(d.amt)}</td>
           </tr>
         `;
       }).join('');
@@ -1385,10 +1572,8 @@
         if (r.status !== 'REJECTED' && !r.rejectReason) continue;
         totalRej++;
         const key = r.rejectReason || '(No reason description in HTML/CSV)';
-        if (!map.has(key)) map.set(key, { reason: key, count: 0, amt: 0 });
-        const item = map.get(key);
-        item.count++;
-        item.amt += r.totalAmount;
+        if (!map.has(key)) map.set(key, { reason: key, count: 0 });
+        map.get(key).count++;
       }
 
       const list = Array.from(map.values()).sort((a, b) => b.count - a.count);
@@ -1396,7 +1581,7 @@
       const tbody = document.getElementById('reasonSummaryBody');
 
       if (!list.length) {
-        tbody.innerHTML = '<tr><td colspan="4" class="empty-state">No rejections in current filter</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="3" class="empty-state">No rejections in current filter</td></tr>';
         return;
       }
 
@@ -1405,7 +1590,6 @@
           <td class="wrap-cell mono">${escapeHtml(x.reason)}</td>
           <td class="num" style="color:var(--red);font-weight:700;">${x.count}</td>
           <td class="num">${totalRej ? ((x.count / totalRej) * 100).toFixed(1) + '%' : '0%'}</td>
-          <td class="num">${fmtINR(x.amt)}</td>
         </tr>
       `).join('');
     }
@@ -1421,7 +1605,7 @@
 
       const tbody = document.getElementById('recordsBody');
       if (!slice.length) {
-        tbody.innerHTML = '<tr><td colspan="12" class="empty-state">No matching records found.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="empty-state">No matching records found.</td></tr>';
       } else {
         tbody.innerHTML = slice.map((r, idx) => {
           const portalSlno = start + idx + 1;
@@ -1430,11 +1614,6 @@
             r.status === 'Completed' ? 'badge-completed' :
             r.status === 'InProcess' ? 'badge-inprocess' :
             r.status === 'REJECTED' ? 'badge-rejected' : 'badge-other';
-          const typeBadge = r.type === 'U'
-            ? '<span class="badge" style="background:#e0e7ff;color:#3730a3;border:1px solid #a5b4fc;">U</span>'
-            : r.type === 'N'
-            ? '<span class="badge" style="background:#f3e8ff;color:#6b21a8;border:1px solid #d8b4fe;">N</span>'
-            : escapeHtml(r.type || '-');
           return `
             <tr class="${isChecked ? 'selected-row' : ''}">
               <td style="text-align:center;"><input type="checkbox" class="row-chk" data-enrol="${escapeHtml(r.enrolmentNo)}" ${isChecked} onchange="toggleRowSelection(this, this.dataset.enrol)" /></td>
@@ -1442,15 +1621,11 @@
               <td style="color:#475569;font-weight:700;">#${r.slno}</td>
               <td class="mono" style="font-weight:600;color:#0f172a;">${escapeHtml(r.enrolmentNo)}</td>
               <td class="mono" style="color:#334155;">${escapeHtml(r.dateTimeKey || '-')}</td>
-              <td>${typeBadge}</td>
-              <td class="mono">${escapeHtml(r.operatorId || '-')}</td>
-              <td>${escapeHtml(r.residentName || '-')}</td>
+              <td class="compact-wrap">${escapeHtml(r.residentName || '-')}</td>
               <td><span class="badge ${badgeClass}">${escapeHtml(r.status)}</span></td>
-              <td class="num" style="color:#0f766e;">${fmtINR(r.totalAmount)}</td>
               <td class="wrap-cell mono" style="color:${r.rejectReason ? '#be123c' : '#94a3b8'};font-weight:${r.rejectReason ? '600' : '400'};">
                 ${escapeHtml(r.rejectReason || '-')}
               </td>
-              <td style="color:#64748b;">${escapeHtml(r.sourceFile || '-')}</td>
             </tr>
           `;
         }).join('');
