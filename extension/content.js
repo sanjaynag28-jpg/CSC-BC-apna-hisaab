@@ -2649,6 +2649,67 @@
             return null;
         }
 
+        function isPacInSessionSaved(pacCode) {
+            try {
+                const raw = sessionStorage.getItem('cm_saved_csc_pacs_v1');
+                const arr = raw ? JSON.parse(raw) : [];
+                return Array.isArray(arr) && arr.includes(pacCode);
+            } catch (_) { return false; }
+        }
+
+        function checkPacExistsOnServer(pacCode) {
+            return new Promise((resolve) => {
+                const timer = setTimeout(() => resolve({ ok: false, reason: 'Save verify timeout' }), 4500);
+                try {
+                    chrome.runtime.sendMessage({
+                        action: 'PROXY_API',
+                        path: `/api/pac?search=${encodeURIComponent(pacCode)}`,
+                        method: 'GET'
+                    }, (res) => {
+                        clearTimeout(timer);
+                        if (chrome.runtime.lastError || !res || !res.success) {
+                            return resolve({ ok: false, reason: chrome.runtime.lastError?.message || res?.error || 'Server verify failed' });
+                        }
+                        const rows = Array.isArray(res.data?.data)
+                            ? res.data.data
+                            : (Array.isArray(res.data) ? res.data : []);
+                        const found = rows.some(r => String(r.PACCode || '').trim() === pacCode);
+                        resolve({ ok: found, reason: found ? '' : 'PAC database me nahi mila' });
+                    });
+                } catch (e) {
+                    clearTimeout(timer);
+                    resolve({ ok: false, reason: e?.message || 'Runtime error' });
+                }
+            });
+        }
+
+        async function verifyPacSavedOnServer(pacCode) {
+            // Wait up to 3.5s for initCscPacAutoCapture() to save & mark in sessionStorage
+            const deadline = Date.now() + 3500;
+            while (Date.now() < deadline) {
+                if (isPacInSessionSaved(pacCode)) {
+                    const srv = await checkPacExistsOnServer(pacCode);
+                    if (srv.ok) return { ok: true };
+                }
+                await sleep(300);
+            }
+            // Check server directly; if missing, try one direct fallback POST /api/pac
+            let srv = await checkPacExistsOnServer(pacCode);
+            if (srv.ok) return { ok: true };
+            await new Promise((resolve) => {
+                const t = setTimeout(resolve, 4000);
+                try {
+                    chrome.runtime.sendMessage({
+                        action: 'PROXY_API',
+                        path: '/api/pac',
+                        method: 'POST',
+                        body: { pacCode, walletDeduction: 75, notes: 'Auto PAC Batch Verified Save' }
+                    }, () => { clearTimeout(t); resolve(); });
+                } catch (_) { clearTimeout(t); resolve(); }
+            });
+            return await checkPacExistsOnServer(pacCode);
+        }
+
         function setBarStatus(msg, tone = 'info') {
             const el = document.getElementById('cm-pac-batch-status');
             if (!el) return;
@@ -2864,9 +2925,14 @@
 
                     generatedCount++;
                     lastPac = outcome.pacCode;
-                    setBarStatus(`✅ ${generatedCount}/${totalCount} PAC bana: ${lastPac} (Auto-Save ho raha hai...)`, 'success');
-                    // Allow initCscPacAutoCapture() to capture and POST /api/pac before switching tab
-                    await sleep(1400);
+                    setBarStatus(`⏳ ${generatedCount}/${totalCount} PAC bana (${lastPac}); server save verify ho raha hai...`, 'info');
+                    const savedCheck = await verifyPacSavedOnServer(lastPac);
+                    if (!savedCheck.ok) {
+                        setBarStatus(`❌ Roka gaya: PAC ${lastPac} server me save nahi hua (${savedCheck.reason || 'server error'})!`, 'error');
+                        break;
+                    }
+                    setBarStatus(`✅ ${generatedCount}/${totalCount} PAC bana & Server me Save verified: ${lastPac}`, 'success');
+                    await sleep(400);
                 }
 
                 if (!stopRequested && generatedCount === totalCount) {

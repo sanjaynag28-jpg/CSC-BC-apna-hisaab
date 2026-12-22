@@ -228,14 +228,10 @@ router.post('/import', (req, res) => {
 });
 
 router.post('/clear', (req, res) => {
-    try {
-        const db = getUclReportDb();
-        db.exec('DELETE FROM records; DELETE FROM import_logs;');
-        res.json({ ok: true });
-    } catch (err) {
-        console.error('[UCL Report Clear Error]:', err);
-        res.status(500).json({ error: err.message });
-    }
+    res.status(403).json({
+        ok: false,
+        error: 'Clear Saved Data is disabled to protect saved UCL records.'
+    });
 });
 
 module.exports = router;

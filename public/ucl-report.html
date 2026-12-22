@@ -605,7 +605,7 @@
         </button>
         <button class="btn" onclick="openExportModal()">Export (Excel / HTML / Text)</button>
         <button class="btn" onclick="window.print()">Print / PDF</button>
-        <button class="btn btn-danger" onclick="clearAllData()">Clear Saved Data</button>
+        <button class="btn btn-danger" disabled style="opacity:0.45;cursor:not-allowed;" title="Disabled — Saved UCL Report data surakshit hai">Clear Saved Data (Disabled)</button>
       </div>
     </div>
 
@@ -1901,18 +1901,8 @@
     }
 
     async function clearAllData() {
-      if (!allRecords.length) return;
-      if (!confirm(`Clear all ${allRecords.length} saved records from this dashboard?`)) return;
-      allRecords = [];
-      if (IS_SERVER) {
-        await fetch('/api/ucl-report/clear', { method: 'POST' });
-      } else {
-        localStorage.removeItem(STORAGE_KEY);
-      }
-      refreshFilterDropdowns();
-      applyFilters();
-      updateStorageSummary();
-      showToast('All saved dashboard data cleared.', 'warn');
+      if (typeof showToast === 'function') showToast('Clear Saved Data disabled hai — data surakshit hai.', 'info');
+      return;
     }
 
     function showToast(msg, type = 'success') {

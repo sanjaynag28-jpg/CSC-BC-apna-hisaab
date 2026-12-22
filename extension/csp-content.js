@@ -362,8 +362,28 @@
     return IS_DIGIPAY_WEB;
   }
 
+  function isOtpOrAuthModalVisible() {
+    const modals = document.querySelectorAll('.modal.show,[role="dialog"],.swal2-popup,.swal-modal,.mat-dialog-container,.mat-mdc-dialog-container,.cdk-overlay-pane');
+    for (const m of modals) {
+      if (!visible(m) || inPanel(m)) continue;
+      const t = norm(m.innerText || m.textContent);
+      if (/\b(otp|one\s*time\s*password|verify\s*otp|resend\s*otp|enter\s*otp|verification\s*code)\b/i.test(t)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function isLoginPage() {
-    return /login|signin|auth/i.test(location.pathname);
+    if (/login|signin|auth/i.test(location.pathname)) return true;
+    // DigiPay Lite login lives at root "/" — detect login form or OTP modal
+    if (isOtpOrAuthModalVisible()) return true;
+    const hasPwd = [...document.querySelectorAll('input[type="password"]')].some(el => visible(el) && !inPanel(el));
+    if (hasPwd) {
+      const bodyTxt = norm((document.body?.innerText || "").slice(0, 3000));
+      if (/welcome back|sign in|forgot password|remember me|enter username/i.test(bodyTxt)) return true;
+    }
+    return false;
   }
 
   function isAepsFormPage() {
@@ -630,7 +650,7 @@
       try {
         const resp = await fetch(`${base}${path}`, {
           method: "GET",
-          credentials: "include",
+          credentials: "omit",
           cache: "no-store",
           headers: { Accept: "application/json" },
           signal: ctrl.signal
@@ -661,6 +681,7 @@
   }
 
   function checkAadhaarFromDom() {
+    if (isLoginPage()) return;
     const digits = readLiveAadhaarDigits();
     // Har 3.5s scan par bhi DB se force re-fetch karein — taaki save ke baad lock
     // cache ki wajah se na chute, aur popup band hone ke baad bhi laga rahe.
@@ -2513,12 +2534,16 @@
   }
 
   function dismissBlockingPopups(manual = false) {
-    if (!licenseAllowed) return "";
+    if (!licenseAllowed || isLoginPage()) return "";
     if (!manual && !extensionEnabled) return "";
     const modals = findVisibleModals();
     for (const modal of modals) {
       if (modal.closest?.("#csp-addcust-overlay")) continue; // apna Add Customer modal kabhi na band karein
       const txt = norm(modal.innerText || modal.textContent);
+      // NEVER touch OTP / Login / Verification modals!
+      if (/\b(otp|one\s*time\s*password|verify\s*otp|resend\s*otp|enter\s*otp|verification\s*code|2fa|mpin)\b/i.test(txt)) {
+        continue;
+      }
 
       // 0. DigiPay "Kindly Choose <Mantra/Startek/Morpho/...> Device..." popup -> click Okay & select that exact device!
       const devHint = txt.match(/kindly choose\s+(mantra|startek|morpho|tatvik|precision|iris)/i);
@@ -2583,7 +2608,7 @@
           return r.width >= 240 && r.height >= 140;
         });
         const isAnnouncementText = /kyc process|cashout imps|sbi is now live|wallet top up|good news|important notice/i.test(txt);
-        if ((!hasInputs && hasBannerImg) || isAnnouncementText) {
+        if (!hasInputs && (hasBannerImg || isAnnouncementText)) {
           const closeBtn = findModalCloseButton(modal);
           if (closeBtn) {
             realClick(closeBtn);
@@ -4024,48 +4049,64 @@
   };
 
   loadPrefs().then(async () => {
-    const initialCsc = detectPageCscId();
-    if (initialCsc) lastDetectedCscId = initialCsc;
-    logEvent("INFO", "init", {
-      path: location.pathname,
-      hotReload: wasHotReloaded,
-      workMode: extensionEnabled ? "auto" : "manual",
-      license: licenseState?.reason || "local",
-      autoSkipPopups,
-      preferredDevice: preferredDevice || "none",
-      panelMode
-    });
-    if (prevPos) savedBoxPos = prevPos;
-    buildPanel();
-    if (prevPos && panelMode === "panel") {
-      const p = document.getElementById("csp-helper-panel");
-      if (p) {
-        if (prevPos.left) p.style.left = prevPos.left;
-        if (prevPos.top) p.style.top = prevPos.top;
-        if (prevPos.right) p.style.right = prevPos.right;
+    const bootHelper = async () => {
+      const initialCsc = detectPageCscId();
+      if (initialCsc) lastDetectedCscId = initialCsc;
+      logEvent("INFO", "init", {
+        path: location.pathname,
+        hotReload: wasHotReloaded,
+        workMode: extensionEnabled ? "auto" : "manual",
+        license: licenseState?.reason || "local",
+        autoSkipPopups,
+        preferredDevice: preferredDevice || "none",
+        panelMode
+      });
+      if (prevPos) savedBoxPos = prevPos;
+      buildPanel();
+      if (prevPos && panelMode === "panel") {
+        const p = document.getElementById("csp-helper-panel");
+        if (p) {
+          if (prevPos.left) p.style.left = prevPos.left;
+          if (prevPos.top) p.style.top = prevPos.top;
+          if (prevPos.right) p.style.right = prevPos.right;
+        }
       }
+      applyLicenseState();
+      syncDetectedCscId();
+      clearInterval(cscPollTimer);
+      cscPollTimer = setInterval(() => { syncDetectedCscId(); checkAadhaarFromDom(); }, 3500);
+      refreshMemory();
+      if (licenseAllowed) {
+        if (extensionEnabled) {
+          lastActiveTab = getActiveTabSignature();
+          schedulePopupAndDeviceCheck();
+          if (wasHotReloaded) showStatus("✓ Extension अपडेट हो गया (⚡ Auto मोड)।");
+        } else {
+          showStatus("✋ Manual मोड चालू — डेटा हमेशा अपने आप याद होगा; भरने के लिए बटन दबाएँ।");
+        }
+      }
+      // Sync license asynchronously in background so offline server never delays CSP startup
+      send("CSP_LICENSE_GET", {cscId: initialCsc}).then((licRes) => {
+        if (licRes?.status) {
+          licenseState = {...licenseState, ...licRes.status};
+          licenseAllowed = licenseState.allowed !== false;
+          applyLicenseState();
+        }
+      }).catch(() => {});
+    };
+
+    // Login / OTP screen par extension ko poori tarah silent rakho —
+    // koi panel, observer, hook ya background fetch mat chalao jab tak login poora na ho.
+    if (isLoginPage()) {
+      const loginWaitTimer = setInterval(() => {
+        if (!isLoginPage()) {
+          clearInterval(loginWaitTimer);
+          bootHelper();
+        }
+      }, 1500);
+      return;
     }
-    applyLicenseState();
-    syncDetectedCscId();
-    clearInterval(cscPollTimer);
-    cscPollTimer = setInterval(() => { syncDetectedCscId(); checkAadhaarFromDom(); }, 3500);
-    refreshMemory();
-    if (licenseAllowed) {
-      if (extensionEnabled) {
-        lastActiveTab = getActiveTabSignature();
-        schedulePopupAndDeviceCheck();
-        if (wasHotReloaded) showStatus("✓ Extension अपडेट हो गया (⚡ Auto मोड)।");
-      } else {
-        showStatus("✋ Manual मोड चालू — डेटा हमेशा अपने आप याद होगा; भरने के लिए बटन दबाएँ।");
-      }
-    }
-    // Sync license asynchronously in background so offline server never delays CSP startup
-    send("CSP_LICENSE_GET", {cscId: initialCsc}).then((licRes) => {
-      if (licRes?.status) {
-        licenseState = {...licenseState, ...licRes.status};
-        licenseAllowed = licenseState.allowed !== false;
-        applyLicenseState();
-      }
-    }).catch(() => {});
+
+    await bootHelper();
   });
 })();

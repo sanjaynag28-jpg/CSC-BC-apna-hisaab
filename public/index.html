@@ -10,7 +10,11 @@
                 localStorage.setItem('cash_bc_build_ver', CURRENT_BUILD);
             }
 
-            var t = localStorage.getItem('cash_mgmt_theme') || 'dark';
+            if (!localStorage.getItem('cash_mgmt_theme_default_light_v1')) {
+                localStorage.setItem('cash_mgmt_theme', 'light');
+                localStorage.setItem('cash_mgmt_theme_default_light_v1', '1');
+            }
+            var t = localStorage.getItem('cash_mgmt_theme') || 'light';
             document.documentElement.setAttribute('data-theme', t);
 
             // Offline Splash Guard: ensures bookmarked/pinned tabs never show "This site can't be reached"

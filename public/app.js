@@ -10530,12 +10530,16 @@ function numberToWordsINR(amount) {
    ============================================================ */
 
 function initTheme() {
-    const savedTheme = localStorage.getItem('cash_mgmt_theme') || 'dark';
+    if (!localStorage.getItem('cash_mgmt_theme_default_light_v1')) {
+        localStorage.setItem('cash_mgmt_theme', 'light');
+        localStorage.setItem('cash_mgmt_theme_default_light_v1', '1');
+    }
+    const savedTheme = localStorage.getItem('cash_mgmt_theme') || 'light';
     applyTheme(savedTheme, false);
 }
 
 function toggleTheme() {
-    const currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
+    const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
     const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
     localStorage.setItem('cash_mgmt_theme', newTheme);
     applyTheme(newTheme, true);
