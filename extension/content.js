@@ -3410,4 +3410,41 @@
         } catch (_) { }
     }
 
+    // ========================================================================
+    // AUTO-CLOSE CONSENT CALLBACK TAB (http://localhost:9009/consent/callback)
+    // ========================================================================
+    (function initConsentCallbackAutoClose() {
+        const host = (location.hostname || '').toLowerCase();
+        const path = (location.pathname || '').toLowerCase();
+        if ((host !== 'localhost' && host !== '127.0.0.1') || location.port !== '9009' || !path.startsWith('/consent/callback')) {
+            return;
+        }
+        let closed = false;
+        function checkAndClose() {
+            if (closed) return;
+            const txt = (document.body?.innerText || '').replace(/\s+/g, ' ').trim();
+            if (/authentication\s+successful/i.test(txt) && /you\s+can\s+close\s+this\s+window\s+now/i.test(txt)) {
+                closed = true;
+                setTimeout(() => {
+                    try {
+                        chrome.runtime.sendMessage({ action: 'CLOSE_SELF_TAB' }, () => {
+                            try { window.close(); } catch (_) { }
+                        });
+                    } catch (_) {
+                        try { window.close(); } catch (__) { }
+                    }
+                }, 600);
+            }
+        }
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', checkAndClose);
+        } else {
+            checkAndClose();
+        }
+        if (document.body) {
+            const obs = new MutationObserver(checkAndClose);
+            obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+        }
+    })();
+
 })();

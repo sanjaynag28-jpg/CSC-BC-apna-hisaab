@@ -577,6 +577,18 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return false;
     }
 
+    if (request.action === 'CLOSE_SELF_TAB') {
+        const tabId = sender && sender.tab ? sender.tab.id : null;
+        const tabUrl = sender && sender.tab ? String(sender.tab.url || '') : '';
+        if (tabId && /^https?:\/\/(localhost|127\.0\.0\.1):9009\/consent\/callback/i.test(tabUrl)) {
+            chrome.tabs.remove(tabId).catch(() => {});
+            sendResponse({ success: true });
+        } else {
+            sendResponse({ success: false });
+        }
+        return false;
+    }
+
     if (request.action === 'GET_GRABBER_MODE') {
         chrome.storage.local.get(['cm_grabber_mode']).then(res => {
             sendResponse({ success: true, mode: res.cm_grabber_mode || 'project_tab' });
