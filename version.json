@@ -1,10 +1,10 @@
 {
-  "version": "1.0.181",
+  "version": "1.0.182",
   "critical": false,
   "releasedAt": "2026-12-26",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Add official UIDAI Verhoeff Aadhaar validation, fix AEPS major bank chip capture & isValidBankName filter, and fix Mobile Connect port 4000 URL.",
+  "notes": "Desktop shortcut (silent-launch.ps1) now checks & applies latest update on cold start before launching server.",
   "checksums": {
     "server.js": "79d8627437506c24e275d0fa8d6369dec22b1fb031df2fbc846f3b03744faa17",
     "package.json": "e5f06d951bf64a5a65e035014a907d7c9c3a9d89903919e0fd516e28240d05d7",

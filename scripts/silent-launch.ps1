@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$ProjectDir = '',
     [ValidateSet('boot', 'logon', 'open', 'supervisor', 'repair')][string]$Mode = 'logon'
 )
@@ -538,6 +538,30 @@ try {
     } catch { }
 
     if (-not $supRunning) {
+        # Cold-start: server chalane se pehle latest GitHub update check + apply karein (RESTART_AND_UPDATE logic)
+        if ($Mode -eq 'open' -and $resolvedNode -and (Test-Path -LiteralPath (Join-Path $ProjectDir 'utils\autoUpdater.js'))) {
+            $autoUpdDisabled = $false
+            try {
+                $envRaw = Get-Content -LiteralPath (Join-Path $ProjectDir '.env') -Raw -ErrorAction SilentlyContinue
+                if ($envRaw -match '(?m)^\s*AUTO_UPDATE_DISABLED\s*=\s*true\s*$') { $autoUpdDisabled = $true }
+            } catch { }
+            if (-not $autoUpdDisabled) {
+                Write-BootStatusJs -Pct 14 -Step 1 -Stage 'updating' `
+                    -Title 'Latest Update Check Ho Raha Hai...' `
+                    -Detail 'Server start hone se pehle latest update check & apply ho raha hai...' `
+                    -Port $port
+                $updCmd = "const u=require('./utils/autoUpdater');u.runSilentAutoUpdate({force:true,allowImmediateApply:true,restartOnUpdate:false,isCli:true}).then(()=>process.exit(0)).catch(()=>process.exit(0));"
+                $updArg = Format-ArgumentLine -Items @('-e', $updCmd)
+                $updProc = Start-HiddenProcess -FilePath $resolvedNode -ArgumentLine $updArg -WorkDir $ProjectDir
+                if ($updProc) {
+                    try { $null = $updProc.WaitForExit(45000) } catch { }
+                    if (-not $updProc.HasExited) {
+                        try { $updProc.Kill() } catch { }
+                    }
+                }
+            }
+        }
+
         Write-BootStatusJs -Pct 18 -Step 2 -Stage 'launching_node' `
             -Title 'Node.js Server Start Ho Raha Hai...' `
             -Detail "Port $port par background supervisor launch ho raha hai..." `
