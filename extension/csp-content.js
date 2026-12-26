@@ -1128,11 +1128,19 @@
     return "";
   }
 
+  function isValidBankName(name) {
+    const clean = (name || "").replace(/\s+/g, " ").trim();
+    if (!clean || clean.length < 2 || clean.length > 120) return false;
+    if (/^(others?(\s+banks?)?|select.*bank|choose.*bank|bank|balance enquiry|cash withdrawal|mini statement|aadhaar pay|dashboard|home|logout|profile|reports?|--.*|rs\.?\s*\d[\d,]*|\d[\d,]*)$/i.test(clean)) return false;
+    if (/aapko\s+(lena|dena)\s+hai|udhaar|debit|jama|credit|khata|aadhaar|mobile|amount|customer|grahak|password|login|otp|wallet|commission|receipt|status|success|failed|connect\s+device|please\s+wait/i.test(clean)) return false;
+    if (MAJOR_BANKS.some(x => norm(x) === norm(clean))) return true;
+    return /\b(bank|gramin|grameen|sahakari|co-?op|cooperative|kshetriya|payments?|finance|financial|rural|ippb|fino|airtel|jio|paytm|baroda|punjab|maharashtra|canara|hdfc|icici|axis|kotak|idbi|idfc|indusind|federal|bandhan|uco|saraswat|utkarsh|ujjivan|equitas|esaf|suryoday|fincare|shivalik|aryavart|prathama|sarva|kisan|urban|central|union|indian|state)\b/i.test(clean);
+  }
+
   async function rememberBankOption(name) {
     if (suppressAutoSave || !isAepsFormPage()) return;
     const clean = (name || "").replace(/\s+/g, " ").trim();
-    if (!clean || clean.length < 2 || clean.length > 120) return;
-    if (/^(others?(\s+banks?)?|select.*bank|choose.*bank|bank|balance enquiry|cash withdrawal|mini statement|aadhaar pay|dashboard|home|logout|profile|reports?|--.*|rs\.?\s*\d[\d,]*|\d[\d,]*)$/i.test(clean)) return;
+    if (!isValidBankName(clean)) return;
     if (clean === selectedBank && bankCategory === "Other") return;
     selectedBank = clean;
     bankCategory = "Other";
@@ -1200,10 +1208,12 @@
 
     if (!isAepsFormPage()) return;
 
-    // Check bank toggle ("Other" or Major banks) even if rendered as div/span/card
-    const chipEl = clickable || e.target.closest?.('div,span,p,li');
-    const chipTxt = norm(chipEl?.innerText || "");
-    if (chipTxt && chipTxt.length <= 30) {
+    // Check bank toggle ("Other" or Major banks) by walking up from e.target (handles img/span/button/div chips)
+    let chipCursor = e.target;
+    for (let depth = 0; depth < 4 && chipCursor && chipCursor !== document.body && !inPanel(chipCursor); depth++, chipCursor = chipCursor.parentElement) {
+      if (chipCursor.closest?.('nav,.navbar,.sidebar,aside,header')) break;
+      const chipTxt = norm(cleanTextWithoutIcons(chipCursor) || chipCursor.getAttribute?.('alt') || "");
+      if (!chipTxt || chipTxt.length > 30) continue;
       if (isOtherText(chipTxt)) {
         bankCategory = "Other";
         const wasMajor = MAJOR_BANKS.some(x => norm(x) === norm(selectedBank));
@@ -1408,6 +1418,7 @@
   async function applyBank(data, mobileEl, aadhaarEl, manual = false) {
     if (!manual && !extensionEnabled) return false;
     if (!data.bank && !data.bankCategory) return false;
+    if (data.bank && !isValidBankName(data.bank)) return false;
 
     const majorFullNames = {
       sbi: "State Bank of India",

@@ -12047,6 +12047,12 @@ function autoFillCustomerFromAadhaar(opts) {
             const data = await res.json();
             if (!data || !data.success) return;
 
+            if (data.invalidAadhaar) {
+                if (chip) chip.innerHTML = `<span class="badge" style="background: rgba(239, 68, 68, 0.14); color: #dc2626; font-size: 10.5px;">❌ Galat Aadhaar Number</span>`;
+                if (typeof showToast === 'function') showToast(data.message || 'Galat Aadhaar Number! Sahi 12-digit Aadhaar check karein.', 'warning', 'Invalid Aadhaar');
+                return;
+            }
+
             if (data.exists && data.customer) {
                 // Pehle se darj customer mila — form auto-fill karein (Aadhaar has TOP priority)
                 applyCustomerToForm(data.customer, opts);
@@ -13221,6 +13227,18 @@ function handleCustomerAadhaarChange() {
             const res = await fetch(`${API}/customers/check-aadhaar?aadhaar=${encodeURIComponent(cleanDigits)}&excludeId=${custId || ''}`);
             const data = await res.json();
             if (!data.success) return;
+
+            if (data.invalidAadhaar) {
+                if (feedback) {
+                    feedback.style.display = 'block';
+                    feedback.style.background = '#fef2f2';
+                    feedback.style.border = '1.5px solid #ef4444';
+                    feedback.style.color = '#7f1d1d';
+                    feedback.innerHTML = `<div style="display:flex;align-items:center;gap:8px;padding:2px 4px;font-size:12.5px;font-weight:700;"><span>❌ Galat Aadhaar Number:</span><span>${escapeHtml(data.message || 'UIDAI Verhoeff check fail hua — kripya sahi 12-digit Aadhaar check karein.')}</span></div>`;
+                }
+                if (typeof showToast === 'function') showToast(data.message || 'Galat Aadhaar Number!', 'error', 'Invalid Aadhaar');
+                return;
+            }
 
             if (data.exists) {
                 // Duplicate found! Turant ek prominent toast popup bhi dikhao
@@ -27776,7 +27794,7 @@ async function openMobileConnectModal() {
         const res = await nativeFetch('/api/network-info');
         const d = await res.json();
         if (d && d.success && d.ip) {
-            const url = `http://${d.ip}:3000`;
+            const url = d.url || `http://${d.ip}:${d.port || 4000}`;
             const qrImg = document.getElementById('mobileQrImg');
             const linkEl = document.getElementById('mobileDirectLink');
             if (qrImg) qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=190x190&data=${encodeURIComponent(url)}`;

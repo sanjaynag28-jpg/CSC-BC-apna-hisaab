@@ -1,10 +1,10 @@
 {
-  "version": "1.0.180",
+  "version": "1.0.181",
   "critical": false,
   "releasedAt": "2026-12-26",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Extension auto-close for localhost:9009/consent/callback when Authentication Successful appears.",
+  "notes": "Add official UIDAI Verhoeff Aadhaar validation, fix AEPS major bank chip capture & isValidBankName filter, and fix Mobile Connect port 4000 URL.",
   "checksums": {
     "server.js": "79d8627437506c24e275d0fa8d6369dec22b1fb031df2fbc846f3b03744faa17",
     "package.json": "e5f06d951bf64a5a65e035014a907d7c9c3a9d89903919e0fd516e28240d05d7",

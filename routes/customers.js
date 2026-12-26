@@ -9,7 +9,7 @@ const { query, withTransaction } = require('../database/db');
 const { exportCustomersToExcel, getCustomersTemplateExcel, importCustomersFromExcel } = require('./excel_manager');
 const { logAudit } = require('../utils/auditLogger');
 const { clampInt, escapeLike } = require('../utils/helpers');
-const { resolveOrCreateCustomer, isDummyPhone } = require('../database/customerAutoRegister');
+const { resolveOrCreateCustomer, isDummyPhone, isValidAadhaar } = require('../database/customerAutoRegister');
 const { registerGlobalTransaction } = require('../database/globalTxnRegistry');
 
 // Helper to normalize phone number (digits only, last 10 digits; dummy numbers return null)
@@ -48,6 +48,15 @@ router.get('/check-aadhaar', async (req, res) => {
                 invalidLength: true,
                 length: cleanAadhaar.length,
                 message: `Aadhaar theek 12 anko ka hona chahiye (abhi ${cleanAadhaar.length} ank hain)`
+            });
+        }
+
+        if (!isValidAadhaar(cleanAadhaar)) {
+            return res.json({
+                success: true,
+                exists: false,
+                invalidAadhaar: true,
+                message: '❌ Galat Aadhaar Number! UIDAI check fail hua — kripya sahi 12-digit Aadhaar check karein.'
             });
         }
 
@@ -875,6 +884,18 @@ router.post('/', async (req, res) => {
                     error: `⚠️ Aadhaar Error: Aadhaar number theek 12 anko (digits) ka hona zaroori hai! (Abhi ${cleanAadhaar.length} ank hain)`
                 });
             }
+            if (!isValidAadhaar(cleanAadhaar)) {
+                return res.status(400).json({
+                    success: false,
+                    error: `⚠️ Aadhaar Error: Yeh Aadhaar number (${cleanAadhaar}) galat hai (UIDAI Verhoeff checksum fail)! Sahi 12-digit Aadhaar darj karein.`
+                });
+            }
+            if (!isValidAadhaar(cleanAadhaar)) {
+                return res.status(400).json({
+                    success: false,
+                    error: `⚠️ Aadhaar Error: Yeh Aadhaar number (${cleanAadhaar}) galat hai (UIDAI Verhoeff checksum fail)! Sahi 12-digit Aadhaar darj karein.`
+                });
+            }
 
             const aadhaarDup = await query(`
                 SELECT CustomerID, CustomerName, Phone, AadhaarNumber
@@ -1116,6 +1137,18 @@ router.put('/:id', async (req, res) => {
                 return res.status(400).json({
                     success: false,
                     error: `⚠️ Aadhaar Error: Aadhaar number theek 12 anko (digits) ka hona zaroori hai! (Abhi ${cleanAadhaar.length} ank hain)`
+                });
+            }
+            if (!isValidAadhaar(cleanAadhaar)) {
+                return res.status(400).json({
+                    success: false,
+                    error: `⚠️ Aadhaar Error: Yeh Aadhaar number (${cleanAadhaar}) galat hai (UIDAI Verhoeff checksum fail)! Sahi 12-digit Aadhaar darj karein.`
+                });
+            }
+            if (!isValidAadhaar(cleanAadhaar)) {
+                return res.status(400).json({
+                    success: false,
+                    error: `⚠️ Aadhaar Error: Yeh Aadhaar number (${cleanAadhaar}) galat hai (UIDAI Verhoeff checksum fail)! Sahi 12-digit Aadhaar darj karein.`
                 });
             }
 
