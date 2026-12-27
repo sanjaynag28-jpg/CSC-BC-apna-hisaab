@@ -1243,6 +1243,7 @@ async function runAgentSyncCycle(options = {}) {
         let totalConfirmed = 0;
         let totalDeleted = 0;
         let lastError = null;
+        let rediscoveredMasterThisCycle = false;
         let seenMasterVersion = null;
         let seenLanUpdateEnabled = false;
 
@@ -1271,6 +1272,16 @@ async function runAgentSyncCycle(options = {}) {
                     signal: ctrl.signal
                 });
             } catch (err) {
+                // Router / Wi-Fi badalne par Master PC ka IP change ho sakta hai:
+                // paired SyncKey ke saath current subnet par Master ko auto-rediscover karein.
+                if (!rediscoveredMasterThisCycle) {
+                    rediscoveredMasterThisCycle = true;
+                    const newMasterUrl = await rediscoverPairedMasterUrl(db, cfg);
+                    if (newMasterUrl) {
+                        cfg.masterUrl = newMasterUrl;
+                        continue;
+                    }
+                }
                 lastError = err;
                 break;
             } finally {
@@ -1584,6 +1595,42 @@ async function discoverMastersOnLan(port = 4000) {
         }
     }
     return masters;
+}
+
+let lastMasterRediscoveryAt = 0;
+async function rediscoverPairedMasterUrl(db, cfg) {
+    const now = Date.now();
+    if (now - lastMasterRediscoveryAt < 30000) return null;
+    lastMasterRediscoveryAt = now;
+    try {
+        let port = 4000;
+        try {
+            const u = new URL(cfg.masterUrl);
+            if (u.port) port = Number(u.port) || 4000;
+        } catch (_) { }
+        const masters = await discoverMastersOnLan(port);
+        for (const m of masters) {
+            if (!m || !m.url || m.url === cfg.masterUrl) continue;
+            const ctrl = new AbortController();
+            const t = setTimeout(() => ctrl.abort(), 2000);
+            try {
+                const r = await fetch(`${m.url}/api/sync/agent-profile`, {
+                    headers: { 'X-Sync-Key': cfg.syncKey || '' },
+                    signal: ctrl.signal
+                });
+                if (r.ok) {
+                    db.prepare('UPDATE "LanSyncConfig" SET "MasterUrl" = ?, "UpdatedAt" = datetime(\'now\', \'localtime\') WHERE "ConfigID" = 1')
+                        .run(m.url);
+                    console.log(`🔄 [LAN Sync] Master IP auto-updated: ${cfg.masterUrl} -> ${m.url}`);
+                    return m.url;
+                }
+            } catch (_) {
+            } finally {
+                clearTimeout(t);
+            }
+        }
+    } catch (_) { }
+    return null;
 }
 
 async function discoverMasterOnLan(port = 4000) {

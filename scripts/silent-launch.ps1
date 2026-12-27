@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$ProjectDir = '',
     [ValidateSet('boot', 'logon', 'open', 'supervisor', 'repair')][string]$Mode = 'logon'
 )
@@ -538,8 +538,8 @@ try {
     } catch { }
 
     if (-not $supRunning) {
-        # Cold-start: server chalane se pehle latest GitHub update check + apply karein (RESTART_AND_UPDATE logic)
-        if ($Mode -eq 'open' -and $resolvedNode -and (Test-Path -LiteralPath (Join-Path $ProjectDir 'utils\autoUpdater.js'))) {
+        # Cold-start (boot/logon/open): server chalane se pehle latest update check + apply karein
+        if (($Mode -in @('open', 'logon', 'boot')) -and $resolvedNode -and (Test-Path -LiteralPath (Join-Path $ProjectDir 'utils\autoUpdater.js'))) {
             $autoUpdDisabled = $false
             try {
                 $envRaw = Get-Content -LiteralPath (Join-Path $ProjectDir '.env') -Raw -ErrorAction SilentlyContinue
