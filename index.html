@@ -270,18 +270,28 @@
       return Math.max(1, Math.round(bytes / 1024)) + ' KB';
     }
 
-    fetch('https://api.github.com/repos/sanjaynag28-jpg/CSC-BC-apna-hisaab/releases/latest')
-      .then(r => r.ok ? r.json() : null)
-      .then(rel => {
-        if (!rel) return;
-        if (rel.tag_name) document.getElementById('verVal').textContent = rel.tag_name;
-        if (rel.published_at) {
-          document.getElementById('dateVal').textContent = new Date(rel.published_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    Promise.all([
+      fetch('https://api.github.com/repos/sanjaynag28-jpg/CSC-BC-apna-hisaab/releases/latest').then(r => r.ok ? r.json() : null).catch(() => null),
+      fetch('https://raw.githubusercontent.com/sanjaynag28-jpg/CSC-BC-apna-hisaab/sqlite/version.json').then(r => r.ok ? r.json() : null).catch(() => null)
+    ]).then(([rel, ver]) => {
+        if (ver && ver.version) {
+          document.getElementById('verVal').textContent = 'v' + ver.version.replace(/^v/i, '');
+        } else if (rel && rel.tag_name) {
+          document.getElementById('verVal').textContent = rel.tag_name;
         }
-        if (rel.body && rel.body.trim()) {
+
+        const dateSrc = (ver && ver.releasedAt) || (rel && rel.published_at);
+        if (dateSrc) {
+          document.getElementById('dateVal').textContent = new Date(dateSrc).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+        }
+
+        const notesSrc = (ver && ver.notes && ver.notes.trim()) || (rel && rel.body && rel.body.trim());
+        if (notesSrc) {
           document.getElementById('notesBox').style.display = 'block';
-          document.getElementById('notesText').textContent = rel.body.trim();
+          document.getElementById('notesText').textContent = notesSrc;
         }
+
+        if (!rel) return;
         const assets = rel.assets || [];
         const primary =
           assets.find(a => /^SETUP\.bat$/i.test(a.name)) ||

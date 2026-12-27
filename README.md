@@ -1,12 +1,12 @@
 <div align="center">
 
 <a href="https://sanjaynag28-jpg.github.io/CSC-BC-apna-hisaab/">
-  <img src="./hero-banner.svg" alt="CSC & BC Apna Hisaab - SQLite Edition" width="100%" />
+  <img src="./hero-banner-v2.svg" alt="CSC & BC Apna Hisaab - SQLite Edition" width="100%" />
 </a>
 
 <br/><br/>
 
-<a href="https://sanjaynag28-jpg.github.io/CSC-BC-apna-hisaab/"><img src="./download-cta.svg" width="580" alt="Open 1-Click Download Portal" /></a>
+<a href="https://sanjaynag28-jpg.github.io/CSC-BC-apna-hisaab/"><img src="./download-cta-v2.svg" width="580" alt="Open 1-Click Download Portal" /></a>
 
 <br/>
 
