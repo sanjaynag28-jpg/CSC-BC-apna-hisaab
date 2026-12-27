@@ -47,11 +47,18 @@ function isAuthorizedAdmin(req) {
     return isStrictLoopback(req) || userRole === 'SuperAdmin' || userRole === 'Admin' || userId === 1;
 }
 
+function isDeveloperMasterAdmin(req) {
+    if (String(process.env.LICENSE_MASTER_ADMIN || '').trim().toLowerCase() !== 'true') {
+        return false;
+    }
+    return isAuthorizedAdmin(req);
+}
+
 // GET /api/license/status - Get current license state
 router.get('/status', async (req, res) => {
     try {
         const status = lm.getLicenseStatus();
-        res.json({ success: true, license: status });
+        res.json({ success: true, license: status, isDeveloperMaster: isDeveloperMasterAdmin(req) });
     } catch (err) {
         console.error('[LicenseRoute] Error getting status:', err.message);
         res.status(500).json({ success: false, error: err.message });
@@ -106,8 +113,8 @@ router.post('/sync', async (req, res) => {
 
 // GET /api/license/admin/cloud-config - Read config/licenses.json
 router.get('/admin/cloud-config', (req, res) => {
-    if (!isAuthorizedAdmin(req)) {
-        return res.status(403).json({ success: false, error: 'अनुमति नहीं है (Admin Only)' });
+    if (!isDeveloperMasterAdmin(req)) {
+        return res.status(403).json({ success: false, error: 'अनुमति नहीं है (Master Developer PC Only)' });
     }
     try {
         if (!fs.existsSync(LOCAL_CONFIG_PATH)) {
@@ -157,8 +164,8 @@ function enqueueConfigPush() {
 
 // POST /api/license/admin/cloud-config - Save config/licenses.json & Auto-Push to GitHub
 router.post('/admin/cloud-config', async (req, res) => {
-    if (!isAuthorizedAdmin(req)) {
-        return res.status(403).json({ success: false, error: 'अनुमति नहीं है (Admin Only)' });
+    if (!isDeveloperMasterAdmin(req)) {
+        return res.status(403).json({ success: false, error: 'अनुमति नहीं है (Master Developer PC Only)' });
     }
     const { universalKeys, blacklistedHardwareIds, announcement, adminContact } = req.body || {};
     if (!universalKeys || typeof universalKeys !== 'object' || Array.isArray(universalKeys)) {
@@ -234,8 +241,8 @@ router.post('/admin/cloud-config', async (req, res) => {
 
 // POST /api/license/admin/launch-wizard - Launch native desktop PowerShell WPF wizard on host PC
 router.post('/admin/launch-wizard', (req, res) => {
-    if (!isAuthorizedAdmin(req)) {
-        return res.status(403).json({ success: false, error: 'अनुमति नहीं है (Admin Only)' });
+    if (!isDeveloperMasterAdmin(req)) {
+        return res.status(403).json({ success: false, error: 'अनुमति नहीं है (Master Developer PC Only)' });
     }
     const projectDir = path.join(__dirname, '..');
     const psScript = path.join(projectDir, 'scripts', 'license_control_wizard.ps1');
