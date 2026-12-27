@@ -102,25 +102,40 @@
       box-shadow: 0 16px 34px rgba(16, 185, 129, 0.48);
     }
     .files-box {
-      margin-top: 18px;
-      background: rgba(30, 41, 59, 0.55);
-      border: 1px solid rgba(148, 163, 184, 0.18);
+      margin-top: 16px;
+      background: rgba(30, 41, 59, 0.45);
+      border: 1px solid rgba(148, 163, 184, 0.16);
       border-radius: 14px;
-      padding: 14px 16px;
+      padding: 10px 14px;
       display: none;
     }
-    .files-title {
-      font-size: 11px;
-      text-transform: uppercase;
-      color: #38bdf8;
-      font-weight: 800;
-      letter-spacing: 0.5px;
-      margin-bottom: 10px;
+    .files-summary {
+      font-size: 12px;
+      color: #7dd3fc;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+    .files-summary::-webkit-details-marker { display: none; }
+    .files-summary::after {
+      content: '▾';
+      font-size: 13px;
+      color: #94a3b8;
+      transition: transform 0.15s ease;
+    }
+    .files-box[open] .files-summary::after {
+      transform: rotate(180deg);
     }
     .files-list {
       display: flex;
       flex-direction: column;
       gap: 8px;
+      margin-top: 12px;
     }
     .file-item {
       display: flex;
@@ -224,10 +239,10 @@
       ⬇️ Download SETUP.bat (1-Click Installer)
     </a>
 
-    <div id="filesBox" class="files-box">
-      <div class="files-title" id="filesTitle">📁 All Files in This Release</div>
+    <details id="filesBox" class="files-box">
+      <summary class="files-summary" id="filesTitle">📁 Other Release Files</summary>
       <div class="files-list" id="filesList"></div>
-    </div>
+    </details>
 
     <div class="links-row">
       <a class="sec-link" href="https://github.com/sanjaynag28-jpg/CSC-BC-apna-hisaab/releases" target="_blank" rel="noopener">
@@ -283,12 +298,13 @@
           const totalDownloads = assets.reduce((sum, a) => sum + (typeof a.download_count === 'number' ? a.download_count : 0), 0);
           document.getElementById('dlCount').textContent = totalDownloads.toLocaleString('en-IN');
         }
-        if (assets.length > 0) {
+        const otherAssets = primary ? assets.filter(a => a.name !== primary.name) : assets;
+        if (otherAssets.length > 0) {
           const filesBox = document.getElementById('filesBox');
           const filesTitle = document.getElementById('filesTitle');
           const filesList = document.getElementById('filesList');
-          filesTitle.textContent = `📁 All Files in This Release (${assets.length})`;
-          assets.forEach(a => {
+          filesTitle.textContent = `📁 Other Installer & Utility Files (${otherAssets.length})`;
+          otherAssets.forEach(a => {
             const item = document.createElement('div');
             item.className = 'file-item';
 
