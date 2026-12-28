@@ -443,20 +443,37 @@ router.get('/fleet/overview', async (req, res) => {
             adminKey,
             method: 'GET'
         });
+        if (cfg.adminKey && data && data.success && Array.isArray(data.recentErrors)) {
+            telemetry.writeFleetErrorsToLocalLog(data.recentErrors);
+        }
         res.json(data);
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
 });
 
+function resolveFleetAdminContext(req, res) {
+    const telemetry = require('../utils/telemetryAgent');
+    const cfg = telemetry.getTelemetryConfig();
+    const adminKey = String(req.headers['x-fleet-admin-key'] || req.query.adminKey || cfg.adminKey || '').trim();
+    if (!cfg.endpoint) {
+        res.status(400).json({ success: false, unconfigured: true, error: 'Cloudflare Worker URL set nahi hai.' });
+        return null;
+    }
+    if (!adminKey) {
+        res.status(400).json({ success: false, needsAdminKey: true, error: 'Apna Cloudflare Worker Admin Key dalein.' });
+        return null;
+    }
+    return { telemetry, cfg, adminKey };
+}
+
 router.get('/fleet/device/:hwid', async (req, res) => {
     try {
-        const telemetry = require('../utils/telemetryAgent');
-        const cfg = telemetry.getTelemetryConfig();
-        const adminKey = String(req.headers['x-fleet-admin-key'] || req.query.adminKey || cfg.adminKey || '').trim();
-        const data = await telemetry.postToWorker(`/api/admin/device/${encodeURIComponent(req.params.hwid)}`, null, {
-            endpoint: cfg.endpoint,
-            adminKey,
+        const ctx = resolveFleetAdminContext(req, res);
+        if (!ctx) return;
+        const data = await ctx.telemetry.postToWorker(`/api/admin/device/${encodeURIComponent(req.params.hwid)}`, null, {
+            endpoint: ctx.cfg.endpoint,
+            adminKey: ctx.adminKey,
             method: 'GET'
         });
         res.json(data);
@@ -467,12 +484,26 @@ router.get('/fleet/device/:hwid', async (req, res) => {
 
 router.post('/fleet/errors/:id/resolve', async (req, res) => {
     try {
-        const telemetry = require('../utils/telemetryAgent');
-        const cfg = telemetry.getTelemetryConfig();
-        const adminKey = String(req.headers['x-fleet-admin-key'] || cfg.adminKey || '').trim();
-        const data = await telemetry.postToWorker(`/api/admin/errors/${encodeURIComponent(req.params.id)}/resolve`, req.body || {}, {
-            endpoint: cfg.endpoint,
-            adminKey,
+        const ctx = resolveFleetAdminContext(req, res);
+        if (!ctx) return;
+        const data = await ctx.telemetry.postToWorker(`/api/admin/errors/${encodeURIComponent(req.params.id)}/resolve`, req.body || {}, {
+            endpoint: ctx.cfg.endpoint,
+            adminKey: ctx.adminKey,
+            method: 'POST'
+        });
+        res.json(data);
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+router.post('/fleet/errors/clear', async (req, res) => {
+    try {
+        const ctx = resolveFleetAdminContext(req, res);
+        if (!ctx) return;
+        const data = await ctx.telemetry.postToWorker('/api/admin/errors/clear', req.body || {}, {
+            endpoint: ctx.cfg.endpoint,
+            adminKey: ctx.adminKey,
             method: 'POST'
         });
         res.json(data);

@@ -1035,17 +1035,10 @@
         }
 
         // SuperAdmin specific UI buttons (Shops/Staff management tab in Settings)
+        // Note: #btn-tab-errors & #btn-tab-fleet are Master/Developer-PC only (controlled by syncFleetTabVisibility)
         const tenantTabBtn = document.getElementById('btn-tab-tenants');
-        const errorsTabBtn = document.getElementById('btn-tab-errors');
-        const fleetTabBtn = document.getElementById('btn-tab-fleet');
         if (tenantTabBtn) {
             tenantTabBtn.style.display = (user.Role === 'SuperAdmin') ? 'flex' : 'none';
-        }
-        if (errorsTabBtn) {
-            errorsTabBtn.style.display = (user.Role === 'SuperAdmin') ? 'flex' : 'none';
-        }
-        if (fleetTabBtn) {
-            fleetTabBtn.style.display = (user.Role === 'SuperAdmin') ? 'flex' : 'none';
         }
 
         // Staff / LAN-Agent: sidebar ke saare options lock kar do (gray + 🔒, non-clickable)

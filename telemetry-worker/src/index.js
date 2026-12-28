@@ -93,14 +93,30 @@ async function handleHeartbeat(request, env) {
     const country = clip(request.cf && request.cf.country ? request.cf.country : '', 12);
     const port = Math.max(1, Math.min(65535, Number(body.port) || 4000));
     const uptime = Math.max(0, Number(body.uptimeSeconds) || 0);
+    const licensePlan = clip(body.licensePlan, 120);
+    const licenseStatus = clip(body.licenseStatus, 40);
+    const licenseKey = clip(body.licenseKey, 60);
+    const licenseExpiry = clip(body.licenseExpiryDate, 40);
+    const licenseActivation = clip(body.licenseActivationDate, 40);
+    const licenseDaysLeft = Number.isFinite(Number(body.licenseDaysRemaining))
+        ? Math.round(Number(body.licenseDaysRemaining))
+        : 0;
+    let statsJson = '{}';
+    if (body.stats && typeof body.stats === 'object') {
+        try {
+            const rawStats = JSON.stringify(body.stats);
+            if (rawStats.length <= 4096) statsJson = rawStats;
+        } catch (_) { }
+    }
 
     await env.DB.prepare(`
         INSERT INTO devices (
             hwid, shop_name, owner_name, csp_code, hostname, windows_user,
             os_version, arch, node_version, app_version, port,
             autostart_status, last_update_status, uptime_seconds, country,
-            first_seen_at, last_seen_at, total_heartbeats
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+            first_seen_at, last_seen_at, total_heartbeats,
+            license_plan, license_status, license_key, license_expiry, license_activation, license_days_left, stats_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(hwid) DO UPDATE SET
             shop_name = CASE WHEN excluded.shop_name <> '' THEN excluded.shop_name ELSE devices.shop_name END,
             owner_name = CASE WHEN excluded.owner_name <> '' THEN excluded.owner_name ELSE devices.owner_name END,
@@ -117,7 +133,14 @@ async function handleHeartbeat(request, env) {
             uptime_seconds = excluded.uptime_seconds,
             country = excluded.country,
             last_seen_at = excluded.last_seen_at,
-            total_heartbeats = devices.total_heartbeats + 1
+            total_heartbeats = devices.total_heartbeats + 1,
+            license_plan = CASE WHEN excluded.license_plan <> '' THEN excluded.license_plan ELSE devices.license_plan END,
+            license_status = CASE WHEN excluded.license_status <> '' THEN excluded.license_status ELSE devices.license_status END,
+            license_key = CASE WHEN excluded.license_key <> '' THEN excluded.license_key ELSE devices.license_key END,
+            license_expiry = CASE WHEN excluded.license_expiry <> '' THEN excluded.license_expiry ELSE devices.license_expiry END,
+            license_activation = CASE WHEN excluded.license_activation <> '' THEN excluded.license_activation ELSE devices.license_activation END,
+            license_days_left = excluded.license_days_left,
+            stats_json = CASE WHEN excluded.stats_json <> '{}' THEN excluded.stats_json ELSE devices.stats_json END
     `).bind(
         hwid,
         clip(body.shopName, 160),
@@ -135,7 +158,14 @@ async function handleHeartbeat(request, env) {
         uptime,
         country,
         now,
-        now
+        now,
+        licensePlan,
+        licenseStatus,
+        licenseKey,
+        licenseExpiry,
+        licenseActivation,
+        licenseDaysLeft,
+        statsJson
     ).run();
 
     return jsonResponse({ success: true, hwid, recordedAt: now });

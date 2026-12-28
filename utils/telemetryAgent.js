@@ -18,6 +18,8 @@ const CFG_DIR = path.join(ROOT_DIR, 'config');
 const CONFIG_FILE = path.join(CFG_DIR, 'telemetry.json');
 const ADMIN_LOCAL_FILE = path.join(CFG_DIR, 'telemetry-admin.local.json');
 const QUEUE_FILE = path.join(LOG_DIR, 'telemetry-queue.json');
+const FLEET_ERRORS_LOG = path.join(LOG_DIR, 'fleet-pc-errors.log');
+const FLEET_ERRORS_STATE = path.join(LOG_DIR, 'fleet-errors-state.json');
 const MAX_QUEUE_SIZE = 50;
 
 let periodicTimer = null;
@@ -160,8 +162,118 @@ function getLastUpdateSummary() {
     return '';
 }
 
+function getLocalLicenseSnapshot() {
+    try {
+        const lm = require('./licenseManager');
+        const lic = lm.getLicenseStatus();
+        if (!lic) return {};
+        return {
+            licensePlan: String(lic.plan || '').slice(0, 120),
+            licenseStatus: String(lic.status || '').slice(0, 40),
+            licenseKey: String(lic.licenseKey || '').slice(0, 60),
+            licenseExpiryDate: String(lic.expiryDate || '').slice(0, 40),
+            licenseActivationDate: String(lic.activationDate || '').slice(0, 40),
+            licenseDaysRemaining: Number.isFinite(lic.rawDaysRemaining)
+                ? Number(lic.rawDaysRemaining)
+                : (Number(lic.daysRemaining) || 0)
+        };
+    } catch (_) {
+        return {};
+    }
+}
+
+function fmtLocalYmd(dateObj) {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const d = String(dateObj.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+function getStatsDateRanges() {
+    const now = new Date();
+    const today = fmtLocalYmd(now);
+    const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const yesterday = fmtLocalYmd(yest);
+    const thisMonthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+    const lastMonthFirst = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const lastMonthEndObj = new Date(now.getFullYear(), now.getMonth(), 0);
+    const lastMonthStart = fmtLocalYmd(lastMonthFirst);
+    const lastMonthEnd = fmtLocalYmd(lastMonthEndObj);
+    return { today, yesterday, thisMonthStart, lastMonthStart, lastMonthEnd };
+}
+
+async function countTablePeriods(queryFn, tableName, dateExpr, whereClause, ranges) {
+    try {
+        const res = await queryFn(`
+            SELECT
+                COUNT(*) AS total,
+                COALESCE(SUM(CASE WHEN substr(${dateExpr}, 1, 10) = '${ranges.today}' THEN 1 ELSE 0 END), 0) AS today,
+                COALESCE(SUM(CASE WHEN substr(${dateExpr}, 1, 10) = '${ranges.yesterday}' THEN 1 ELSE 0 END), 0) AS yesterday,
+                COALESCE(SUM(CASE WHEN substr(${dateExpr}, 1, 10) >= '${ranges.thisMonthStart}' AND substr(${dateExpr}, 1, 10) <= '${ranges.today}' THEN 1 ELSE 0 END), 0) AS thisMonth,
+                COALESCE(SUM(CASE WHEN substr(${dateExpr}, 1, 10) >= '${ranges.lastMonthStart}' AND substr(${dateExpr}, 1, 10) <= '${ranges.lastMonthEnd}' THEN 1 ELSE 0 END), 0) AS lastMonth
+            FROM "${tableName}"
+            WHERE ${whereClause}
+        `);
+        const row = res && res.recordset && res.recordset[0] ? res.recordset[0] : {};
+        return {
+            today: Number(row.today || 0),
+            yesterday: Number(row.yesterday || 0),
+            thisMonth: Number(row.thisMonth || 0),
+            lastMonth: Number(row.lastMonth || 0),
+            total: Number(row.total || 0)
+        };
+    } catch (_) {
+        return { today: 0, yesterday: 0, thisMonth: 0, lastMonth: 0, total: 0 };
+    }
+}
+
+async function getLocalTxnStatsSnapshot() {
+    const out = {
+        today: 0,
+        yesterday: 0,
+        thisMonth: 0,
+        lastMonth: 0,
+        total: 0,
+        customers: 0,
+        modules: {},
+        updatedAt: new Date().toISOString()
+    };
+    try {
+        const { query } = require('../database/db');
+        const ranges = getStatsDateRanges();
+        const sources = [
+            { key: 'bc', table: 'BCTransactions', dateExpr: 'COALESCE(TransDate, CreatedAt)', where: '1=1' },
+            { key: 'csc', table: 'CSCApplications', dateExpr: 'COALESCE(ApplyDate, CreatedAt)', where: 'COALESCE(IsActive, 1) = 1' },
+            { key: 'pac', table: 'PACEntries', dateExpr: 'COALESCE(GenerationDate, CreatedAt)', where: 'COALESCE(IsDeleted, 0) = 0' },
+            { key: 'ucl', table: 'UCLUpdates', dateExpr: 'COALESCE(UpdateDate, CreatedAt)', where: 'COALESCE(IsDeleted, 0) = 0' },
+            { key: 'bill', table: 'BillPayments', dateExpr: 'COALESCE(PaymentDate, CreatedAt)', where: 'COALESCE(IsDeleted, 0) = 0' },
+            { key: 'cash', table: 'Transactions', dateExpr: 'COALESCE(TransDate, CreatedAt)', where: 'COALESCE(IsDeleted, 0) = 0' },
+            { key: 'khata', table: 'KhataEntries', dateExpr: 'COALESCE(EntryDate, CreatedAt)', where: '1=1' },
+            { key: 'service', table: 'ServiceRecords', dateExpr: 'COALESCE(RecordDate, CreatedAt)', where: 'COALESCE(IsDeleted, 0) = 0' }
+        ];
+        for (const s of sources) {
+            const c = await countTablePeriods(query, s.table, s.dateExpr, s.where, ranges);
+            out.today += c.today;
+            out.yesterday += c.yesterday;
+            out.thisMonth += c.thisMonth;
+            out.lastMonth += c.lastMonth;
+            out.total += c.total;
+            out.modules[s.key] = { today: c.today, total: c.total };
+        }
+        try {
+            const cRes = await query('SELECT COUNT(*) AS cnt FROM Customers WHERE COALESCE(IsActive, 1) = 1');
+            if (cRes && cRes.recordset && cRes.recordset[0]) {
+                out.customers = Number(cRes.recordset[0].cnt || 0);
+            }
+        } catch (_) { }
+    } catch (_) { }
+    return out;
+}
+
 async function collectDeviceSnapshot(extra = {}) {
     const profile = await getShopProfileSnapshot();
+    const lic = getLocalLicenseSnapshot();
+    const stats = await getLocalTxnStatsSnapshot();
     const version = extra.appVersion || getLocalAppVersion();
     const autostartObj = extra.autostartStatus && typeof extra.autostartStatus === 'object'
         ? `wsh=${extra.autostartStatus.wshEnabled};task=${extra.autostartStatus.scheduledTask};run=${extra.autostartStatus.runKey}`
@@ -181,7 +293,14 @@ async function collectDeviceSnapshot(extra = {}) {
         port: Number(extra.port || process.env.PORT || 4000),
         autostartStatus: autostartObj.slice(0, 240),
         lastUpdateStatus: String(extra.lastUpdateStatus || getLastUpdateSummary()).slice(0, 180),
-        uptimeSeconds: Math.round(process.uptime())
+        uptimeSeconds: Math.round(process.uptime()),
+        licensePlan: lic.licensePlan || '',
+        licenseStatus: lic.licenseStatus || '',
+        licenseKey: lic.licenseKey || '',
+        licenseExpiryDate: lic.licenseExpiryDate || '',
+        licenseActivationDate: lic.licenseActivationDate || '',
+        licenseDaysRemaining: lic.licenseDaysRemaining ?? 0,
+        stats
     };
 }
 
@@ -306,6 +425,64 @@ async function reportError(errPayload = {}) {
     }
 }
 
+function writeFleetErrorsToLocalLog(errors = []) {
+    try {
+        if (!Array.isArray(errors) || errors.length === 0) return { appended: 0 };
+        ensureDir(LOG_DIR);
+        const state = readJsonSafe(FLEET_ERRORS_STATE) || {};
+        const seen = (state && typeof state.seen === 'object' && state.seen) ? state.seen : {};
+        const lines = [];
+        let appended = 0;
+
+        for (const e of errors) {
+            if (!e || e.resolved) continue;
+            const idKey = String(e.id || `${e.hwid}|${e.source}|${e.message}`);
+            const sig = `${e.last_seen_at || ''}|${e.count || 1}`;
+            if (seen[idKey] === sig) continue;
+            seen[idKey] = sig;
+            appended++;
+
+            const header = `[${e.last_seen_at || e.created_at || new Date().toISOString()}] #${e.id || '-'} | Shop: ${e.shop_name || 'Unknown'} | HWID: ${e.hwid || '-'} | v${e.app_version || '?'} | ${e.source || 'app'}:${e.error_type || 'error'} (x${e.count || 1})`;
+            const parts = [header, `Message: ${e.message || ''}`];
+            if (e.page_url) parts.push(`URL: ${e.page_url}`);
+            if (e.stack) parts.push(`Stack:\n${e.stack}`);
+            parts.push('-'.repeat(80));
+            lines.push(parts.join('\n'));
+        }
+
+        if (lines.length > 0) {
+            fs.appendFileSync(FLEET_ERRORS_LOG, lines.join('\n') + '\n', 'utf8');
+            // Keep state compact (max 1500 entries)
+            const keys = Object.keys(seen);
+            if (keys.length > 1500) {
+                for (const k of keys.slice(0, keys.length - 1500)) delete seen[k];
+            }
+            writeJsonSafe(FLEET_ERRORS_STATE, { updatedAt: new Date().toISOString(), seen });
+        }
+        return { appended };
+    } catch (_) {
+        return { appended: 0 };
+    }
+}
+
+async function syncFleetErrorsToLocalLog() {
+    const cfg = getTelemetryConfig();
+    if (!cfg.endpoint || !cfg.adminKey) return { skipped: true };
+    try {
+        const data = await postToWorker('/api/admin/fleet', null, {
+            endpoint: cfg.endpoint,
+            adminKey: cfg.adminKey,
+            method: 'GET'
+        });
+        if (data && data.success && Array.isArray(data.recentErrors)) {
+            return writeFleetErrorsToLocalLog(data.recentErrors);
+        }
+        return { appended: 0 };
+    } catch (err) {
+        return { appended: 0, error: err.message };
+    }
+}
+
 function startPeriodicTelemetry(options = {}) {
     stopPeriodicTelemetry();
     const getSnapshotArgs = () => ({
@@ -314,15 +491,16 @@ function startPeriodicTelemetry(options = {}) {
         autostartStatus: typeof options.getAutostartStatus === 'function' ? options.getAutostartStatus() : ''
     });
 
-    const bootTimer = setTimeout(() => {
+    const runCycle = () => {
         sendHeartbeat(getSnapshotArgs()).catch(() => { });
-    }, 15000);
+        syncFleetErrorsToLocalLog().catch(() => { });
+    };
+
+    const bootTimer = setTimeout(runCycle, 15000);
     if (typeof bootTimer.unref === 'function') bootTimer.unref();
 
     const intervalMs = Number(options.intervalMs || 20 * 60 * 1000);
-    periodicTimer = setInterval(() => {
-        sendHeartbeat(getSnapshotArgs()).catch(() => { });
-    }, intervalMs);
+    periodicTimer = setInterval(runCycle, intervalMs);
     if (typeof periodicTimer.unref === 'function') periodicTimer.unref();
 }
 
@@ -344,6 +522,8 @@ module.exports = {
     reportError,
     flushErrorQueue,
     postToWorker,
+    writeFleetErrorsToLocalLog,
+    syncFleetErrorsToLocalLog,
     startPeriodicTelemetry,
     stopPeriodicTelemetry
 };

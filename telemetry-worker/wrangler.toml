@@ -9,4 +9,4 @@ enabled = true
 [[d1_databases]]
 binding = "DB"
 database_name = "cmbc-fleet-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "e3a06329-c671-46b4-ac1b-09136b0a5e40"

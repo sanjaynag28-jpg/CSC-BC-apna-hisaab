@@ -34,11 +34,12 @@ public/uploads/*
 # Logs & Runtime Temp Files
 logs/
 config/node-path.txt
-config/telemetry.json
 config/telemetry-admin.local.json
+config/personal_keys_history.json
 telemetry-worker/node_modules/
 telemetry-worker/.wrangler/
 telemetry-worker/.dev.vars
+telemetry-worker/package-lock.json
 *.log
 npm-debug.log*
 .auto-update-tmp/

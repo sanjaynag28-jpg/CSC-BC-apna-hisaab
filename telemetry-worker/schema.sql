@@ -24,7 +24,14 @@ CREATE TABLE IF NOT EXISTS devices (
     total_heartbeats INTEGER DEFAULT 1,
     error_count INTEGER DEFAULT 0,
     last_error_at TEXT DEFAULT '',
-    last_error_msg TEXT DEFAULT ''
+    last_error_msg TEXT DEFAULT '',
+    license_plan TEXT DEFAULT '',
+    license_status TEXT DEFAULT '',
+    license_key TEXT DEFAULT '',
+    license_expiry TEXT DEFAULT '',
+    license_activation TEXT DEFAULT '',
+    license_days_left INTEGER DEFAULT 0,
+    stats_json TEXT DEFAULT '{}'
 );
 
 CREATE INDEX IF NOT EXISTS idx_devices_last_seen ON devices(last_seen_at DESC);

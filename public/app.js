@@ -18742,8 +18742,13 @@ function applyShopBrandingToDOM() {
 /* ==========================================================================
    18. SETTINGS PAGE (Modular Tabbed Control Center & Dedicated Sub-Pages)
    ========================================================================== */
+let _isMasterTelemetryPC = false;
+
 function switchSettingsTab(tabKey) {
     if (!tabKey) tabKey = 'shop';
+    if ((tabKey === 'fleet' || tabKey === 'errors') && !_isMasterTelemetryPC) {
+        tabKey = 'shop';
+    }
     try { localStorage.setItem('activeSettingsTab', tabKey); } catch (e) { }
 
     // 1. Toggle active state on all horizontal tab buttons
@@ -18980,7 +18985,10 @@ function renderFleetDeviceRows(devices) {
                 <td style="padding:10px 14px;" class="font-mono">${escapeHtml(String(d.port || 4000))}</td>
                 <td style="padding:10px 14px;">${escapeHtml(agoTxt)}</td>
                 <td style="padding:10px 14px;">${Number(d.error_count) > 0 ? `<span class="badge" style="background:rgba(239,68,68,0.16);color:#f87171;">${d.error_count}</span>` : '0'}</td>
-                <td style="padding:10px 14px;text-align:right;"><button type="button" class="btn btn-ghost btn-sm" onclick="viewFleetDeviceErrors('${escapeInlineArg(d.hwid)}')">Logs Dekhein</button></td>
+                <td style="padding:10px 14px;text-align:right;white-space:nowrap;">
+                    <button type="button" class="btn btn-primary btn-sm" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;border:none;padding:5px 11px;border-radius:7px;font-weight:700;margin-right:6px;cursor:pointer;" onclick="openFleetDeviceDetailModal('${escapeInlineArg(d.hwid)}')">Show Detail</button>
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="viewFleetDeviceErrors('${escapeInlineArg(d.hwid)}')">Logs Dekhein</button>
+                </td>
             </tr>
         `;
     }).join('');
@@ -19038,10 +19046,290 @@ async function resolveFleetError(id, hwid) {
     try {
         await apiFetch(`/admin/fleet/errors/${id}/resolve`, { method: 'POST', body: { resolved: true } });
         if (hwid) await viewFleetDeviceErrors(hwid);
+        if (_currentFleetDetailHwid && _currentFleetDetailHwid === hwid) {
+            await refreshCurrentFleetDetailModal();
+        }
         refreshFleetOverview();
     } catch (err) {
         showToast('Resolve error: ' + err.message, 'error');
     }
+}
+
+let _currentFleetDetailHwid = '';
+
+function parseFleetStatsSafe(rawStats) {
+    if (!rawStats) return {};
+    if (typeof rawStats === 'object') return rawStats;
+    try {
+        return JSON.parse(rawStats) || {};
+    } catch (_) {
+        return {};
+    }
+}
+
+function formatFleetUptime(seconds) {
+    const s = Math.max(0, Number(seconds) || 0);
+    if (!s) return '0m';
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const parts = [];
+    if (d) parts.push(`${d}d`);
+    if (h) parts.push(`${h}h`);
+    parts.push(`${m}m`);
+    return parts.join(' ');
+}
+
+function formatFleetDateTime(isoStr) {
+    if (!isoStr) return '-';
+    const ts = Date.parse(isoStr);
+    if (Number.isNaN(ts)) return String(isoStr);
+    return new Date(ts).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function renderFleetDeviceDetailModalContent(device, errors) {
+    const bodyEl = document.getElementById('fleetDeviceDetailModalBody');
+    const titleEl = document.getElementById('fleetModalShopTitle');
+    const subEl = document.getElementById('fleetModalSubTitle');
+    const badgeEl = document.getElementById('fleetModalStatusBadge');
+    if (!bodyEl || !device) return;
+
+    const now = Date.now();
+    const agoMin = Math.max(0, Math.round((now - Date.parse(device.last_seen_at || '')) / 60000));
+    const isOn = Number.isFinite(agoMin) && agoMin <= 35;
+    const agoTxt = !Number.isFinite(agoMin) ? '-' : (agoMin < 60 ? `${agoMin}m ago` : (agoMin < 1440 ? `${Math.round(agoMin / 60)}h ago` : `${Math.round(agoMin / 1440)}d ago`));
+
+    if (titleEl) titleEl.textContent = `${device.shop_name || 'Unknown Shop'}${device.owner_name ? ` — ${device.owner_name}` : ''}`;
+    if (subEl) subEl.textContent = `${device.hwid || ''}  |  ${device.hostname || '-'} (${device.windows_user || '-'})  |  v${device.app_version || '?'}  |  Port ${device.port || 4000}`;
+    if (badgeEl) {
+        badgeEl.textContent = isOn ? `● ONLINE (${agoTxt})` : `○ OFFLINE (${agoTxt})`;
+        badgeEl.style.background = isOn ? 'rgba(16,185,129,0.16)' : 'rgba(148,163,184,0.18)';
+        badgeEl.style.color = isOn ? '#10b981' : '#94a3b8';
+    }
+
+    const stats = parseFleetStatsSafe(device.stats_json);
+    const hasStats = stats && (stats.updatedAt || stats.total !== undefined);
+    const modules = stats.modules || {};
+    const moduleLabels = [
+        { key: 'bc', label: 'AEPS / BC' },
+        { key: 'csc', label: 'CSC Services' },
+        { key: 'pac', label: 'PAC Entries' },
+        { key: 'ucl', label: 'UCL Updates' },
+        { key: 'bill', label: 'Bill Payments' },
+        { key: 'cash', label: 'Cash / General' },
+        { key: 'khata', label: 'Khatabook' },
+        { key: 'service', label: 'Service Records' }
+    ];
+
+    const licPlan = device.license_plan || 'Abhi update nahi hua (v1.0.185+ par aayega)';
+    const licStatus = device.license_status || '-';
+    const licKey = device.license_key || '-';
+    const licExpiry = device.license_expiry || '-';
+    const licActivation = device.license_activation || '-';
+    const rawDays = Number(device.license_days_left);
+    const hasLic = Boolean(device.license_plan || device.license_expiry || device.license_key);
+    let daysColor = '#10b981';
+    let daysLabel = Number.isFinite(rawDays) ? `${rawDays} Din Shesh` : '-';
+    if (!hasLic) {
+        daysColor = 'var(--text-muted)';
+        daysLabel = 'Pending Sync';
+    } else if (rawDays < 0 || licStatus === 'Expired' || licStatus === 'Revoked') {
+        daysColor = '#ef4444';
+        daysLabel = rawDays < 0 ? `Expired (${Math.abs(rawDays)}d ago)` : licStatus;
+    } else if (rawDays <= 7) {
+        daysColor = '#f59e0b';
+    }
+
+    const licStatusBg = licStatus === 'Active' ? 'rgba(16,185,129,0.16);color:#10b981'
+        : (licStatus === 'ExpiringSoon' ? 'rgba(245,158,11,0.16);color:#f59e0b'
+            : (licStatus === '-' ? 'rgba(148,163,184,0.16);color:#94a3b8' : 'rgba(239,68,68,0.16);color:#ef4444'));
+
+    const errHtml = (errors && errors.length > 0)
+        ? errors.map(e => `
+            <div style="padding:10px 12px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">
+                <div style="flex:1;min-width:0;">
+                    <div style="font-size:12px;font-weight:700;">
+                        <span class="badge" style="background:rgba(239,68,68,0.15);color:#f87171;">${escapeHtml(e.source || 'app')}:${escapeHtml(e.error_type || 'err')}</span>
+                        v${escapeHtml(e.app_version || '?')} · x${e.count || 1}
+                        ${e.resolved ? '<span class="badge" style="background:rgba(16,185,129,0.15);color:#10b981;">Resolved</span>' : ''}
+                    </div>
+                    <div style="font-size:12.5px;margin-top:4px;word-break:break-word;">${escapeHtml(e.message)}</div>
+                    ${e.stack ? `<pre style="margin-top:6px;padding:6px;border-radius:6px;background:rgba(0,0,0,0.2);font-size:10.5px;overflow-x:auto;max-height:110px;">${escapeHtml(e.stack)}</pre>` : ''}
+                    <small style="color:var(--text-muted);">${escapeHtml(formatFleetDateTime(e.last_seen_at || e.created_at))}</small>
+                </div>
+                ${!e.resolved ? `<button type="button" class="btn btn-ghost btn-sm" onclick="resolveFleetError(${Number(e.id)}, '${escapeInlineArg(device.hwid)}')">✓ Resolve</button>` : ''}
+            </div>
+        `).join('')
+        : '<div style="padding:18px;text-align:center;color:var(--text-muted);">Is PC par koi error log nahi hai 🎉</div>';
+
+    bodyEl.innerHTML = `
+        <!-- 1. License & Plan Section -->
+        <div style="margin-bottom:18px;padding:16px;border-radius:14px;border:1.5px solid var(--border);background:var(--bg-secondary);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+                <div style="font-size:14px;font-weight:800;">🔑 License &amp; Plan Monitor</div>
+                <span class="badge" style="background:${licStatusBg};font-weight:800;padding:4px 10px;">${escapeHtml(licStatus)}</span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;">
+                <div class="stat-card" style="padding:12px;">
+                    <small style="color:var(--text-muted);font-weight:700;">Active Plan</small>
+                    <div style="font-size:15px;font-weight:800;margin-top:4px;color:var(--text-primary);">${escapeHtml(licPlan)}</div>
+                </div>
+                <div class="stat-card" style="padding:12px;">
+                    <small style="color:var(--text-muted);font-weight:700;">Expiry Countdown</small>
+                    <div style="font-size:20px;font-weight:900;margin-top:2px;color:${daysColor};">${escapeHtml(daysLabel)}</div>
+                </div>
+                <div class="stat-card" style="padding:12px;">
+                    <small style="color:var(--text-muted);font-weight:700;">Expiry Date</small>
+                    <div class="font-mono" style="font-size:14px;font-weight:800;margin-top:4px;">${escapeHtml(licExpiry)}</div>
+                </div>
+                <div class="stat-card" style="padding:12px;">
+                    <small style="color:var(--text-muted);font-weight:700;">License Key</small>
+                    <div class="font-mono" style="font-size:13px;font-weight:700;margin-top:4px;">${escapeHtml(licKey)}</div>
+                </div>
+                <div class="stat-card" style="padding:12px;">
+                    <small style="color:var(--text-muted);font-weight:700;">Activation Date</small>
+                    <div class="font-mono" style="font-size:13px;font-weight:700;margin-top:4px;">${escapeHtml(licActivation)}</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 2. Transaction Count Monitor -->
+        <div style="margin-bottom:18px;padding:16px;border-radius:14px;border:1.5px solid var(--border);background:var(--bg-secondary);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+                <div style="font-size:14px;font-weight:800;">📊 Transaction Count Monitor (Sabhi Modules)</div>
+                <small style="color:var(--text-muted);">
+                    ${hasStats && stats.updatedAt ? `Last Synced: ${escapeHtml(formatFleetDateTime(stats.updatedAt))}` : 'Naya stats agle heartbeat (v1.0.185+) par aayega'}
+                </small>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
+                <div class="stat-card" style="padding:14px;border-left:4px solid #10b981;">
+                    <small style="color:var(--text-muted);font-weight:700;">TODAY (Aaj)</small>
+                    <div style="font-size:26px;font-weight:900;color:#10b981;margin-top:4px;">${Number(stats.today || 0).toLocaleString('en-IN')}</div>
+                </div>
+                <div class="stat-card" style="padding:14px;border-left:4px solid #38bdf8;">
+                    <small style="color:var(--text-muted);font-weight:700;">YESTERDAY (Kal)</small>
+                    <div style="font-size:26px;font-weight:900;color:#38bdf8;margin-top:4px;">${Number(stats.yesterday || 0).toLocaleString('en-IN')}</div>
+                </div>
+                <div class="stat-card" style="padding:14px;border-left:4px solid #8b5cf6;">
+                    <small style="color:var(--text-muted);font-weight:700;">THIS MONTH (Is Mahine)</small>
+                    <div style="font-size:26px;font-weight:900;color:#8b5cf6;margin-top:4px;">${Number(stats.thisMonth || 0).toLocaleString('en-IN')}</div>
+                </div>
+                <div class="stat-card" style="padding:14px;border-left:4px solid #f59e0b;">
+                    <small style="color:var(--text-muted);font-weight:700;">LAST MONTH (Pichle Mahine)</small>
+                    <div style="font-size:26px;font-weight:900;color:#f59e0b;margin-top:4px;">${Number(stats.lastMonth || 0).toLocaleString('en-IN')}</div>
+                </div>
+                <div class="stat-card" style="padding:14px;border-left:4px solid #ec4899;">
+                    <small style="color:var(--text-muted);font-weight:700;">TOTAL TRANSACTIONS</small>
+                    <div style="font-size:26px;font-weight:900;color:#ec4899;margin-top:4px;">${Number(stats.total || 0).toLocaleString('en-IN')}</div>
+                </div>
+                <div class="stat-card" style="padding:14px;border-left:4px solid #06b6d4;">
+                    <small style="color:var(--text-muted);font-weight:700;">TOTAL CUSTOMERS</small>
+                    <div style="font-size:26px;font-weight:900;color:#06b6d4;margin-top:4px;">${Number(stats.customers || 0).toLocaleString('en-IN')}</div>
+                </div>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:12px;">
+                ${moduleLabels.map(m => {
+                    const mod = modules[m.key] || {};
+                    return `
+                        <div style="padding:8px 10px;border-radius:9px;border:1px solid var(--border);background:var(--bg-card);">
+                            <div style="font-size:11px;color:var(--text-muted);font-weight:700;">${escapeHtml(m.label)}</div>
+                            <div style="font-size:13px;font-weight:800;margin-top:2px;">
+                                Today: <span style="color:#10b981;">${Number(mod.today || 0)}</span> · Total: <span>${Number(mod.total || 0).toLocaleString('en-IN')}</span>
+                            </div>
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+        </div>
+
+        <!-- 3. PC, System & Update Details -->
+        <div style="margin-bottom:18px;padding:16px;border-radius:14px;border:1.5px solid var(--border);background:var(--bg-secondary);">
+            <div style="font-size:14px;font-weight:800;margin-bottom:12px;">🖥️ PC, App &amp; System Details</div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;font-size:12.5px;">
+                <div class="stat-card" style="padding:10px 12px;"><small style="color:var(--text-muted);">Dukaan / Owner</small><div style="font-weight:700;margin-top:3px;">${escapeHtml(device.shop_name || '-')} (${escapeHtml(device.owner_name || '-')})</div></div>
+                <div class="stat-card" style="padding:10px 12px;"><small style="color:var(--text-muted);">CSP / BC Code</small><div class="font-mono" style="font-weight:700;margin-top:3px;">${escapeHtml(device.csp_code || '-')}</div></div>
+                <div class="stat-card" style="padding:10px 12px;"><small style="color:var(--text-muted);">Hardware ID (HWID)</small><div class="font-mono" style="font-weight:700;margin-top:3px;">${escapeHtml(device.hwid || '-')}</div></div>
+                <div class="stat-card" style="padding:10px 12px;"><small style="color:var(--text-muted);">PC Hostname / User</small><div style="font-weight:700;margin-top:3px;">${escapeHtml(device.hostname || '-')} / ${escapeHtml(device.windows_user || '-')}</div></div>
+                <div class="stat-card" style="padding:10px 12px;"><small style="color:var(--text-muted);">App Version / Port</small><div style="font-weight:700;margin-top:3px;">v${escapeHtml(device.app_version || '?')} · Port ${Number(device.port || 4000)}</div></div>
+                <div class="stat-card" style="padding:10px 12px;"><small style="color:var(--text-muted);">OS &amp; Node.js</small><div style="font-weight:700;margin-top:3px;">${escapeHtml(device.os_version || '-')} (${escapeHtml(device.arch || '-')}) · ${escapeHtml(device.node_version || '-')}</div></div>
+                <div class="stat-card" style="padding:10px 12px;"><small style="color:var(--text-muted);">Uptime / Heartbeats</small><div style="font-weight:700;margin-top:3px;">${escapeHtml(formatFleetUptime(device.uptime_seconds))} · ${Number(device.total_heartbeats || 0)} pings</div></div>
+                <div class="stat-card" style="padding:10px 12px;"><small style="color:var(--text-muted);">First Seen / Last Active</small><div style="font-weight:700;margin-top:3px;">${escapeHtml(formatFleetDateTime(device.first_seen_at))} → ${escapeHtml(formatFleetDateTime(device.last_seen_at))}</div></div>
+                <div class="stat-card" style="padding:10px 12px;grid-column:span 2;"><small style="color:var(--text-muted);">AutoStart &amp; Last Auto-Update</small><div class="font-mono" style="font-size:11.5px;margin-top:3px;word-break:break-word;">AutoStart: ${escapeHtml(device.autostart_status || '-')} | Update: ${escapeHtml(device.last_update_status || '-')}</div></div>
+            </div>
+        </div>
+
+        <!-- 4. Recent Error Logs -->
+        <div style="padding:16px;border-radius:14px;border:1.5px solid var(--border);background:var(--bg-secondary);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                <div style="font-size:14px;font-weight:800;">🛡️ Is PC ke Error Logs (${(errors || []).length})</div>
+            </div>
+            <div style="border:1px solid var(--border);border-radius:10px;background:var(--bg-card);max-height:320px;overflow-y:auto;">
+                ${errHtml}
+            </div>
+        </div>
+    `;
+}
+
+async function openFleetDeviceDetailModal(hwid) {
+    const modal = document.getElementById('fleetDeviceDetailModal');
+    const bodyEl = document.getElementById('fleetDeviceDetailModalBody');
+    if (!modal || !bodyEl) return;
+
+    _currentFleetDetailHwid = hwid;
+    modal.style.display = 'flex';
+    document.addEventListener('keydown', handleFleetModalEscape);
+
+    const cached = (_fleetLastData.devices || []).find(d => d.hwid === hwid);
+    if (cached) {
+        renderFleetDeviceDetailModalContent(cached, []);
+    } else {
+        bodyEl.innerHTML = '<div style="padding:40px;text-align:center;color:var(--text-muted);">PC details load ho rahi hain...</div>';
+    }
+
+    try {
+        const res = await apiFetch(`/admin/fleet/device/${encodeURIComponent(hwid)}`);
+        if (res.success && res.device) {
+            renderFleetDeviceDetailModalContent(res.device, res.errors || []);
+        }
+    } catch (err) {
+        showToast('PC detail load error: ' + err.message, 'error');
+    }
+}
+
+async function refreshCurrentFleetDetailModal() {
+    if (!_currentFleetDetailHwid) return;
+    await openFleetDeviceDetailModal(_currentFleetDetailHwid);
+}
+
+function closeFleetDeviceDetailModal() {
+    const modal = document.getElementById('fleetDeviceDetailModal');
+    if (modal) modal.style.display = 'none';
+    _currentFleetDetailHwid = '';
+    document.removeEventListener('keydown', handleFleetModalEscape);
+}
+
+async function clearFleetErrors(hwid = '') {
+    const msg = hwid ? `Is PC (${hwid}) ke sabhi error logs clear karein?` : 'Sabhi PCs ke purane error logs clear karein?';
+    if (!confirm(msg)) return;
+    try {
+        await apiFetch('/admin/fleet/errors/clear', {
+            method: 'POST',
+            body: hwid ? { hwid } : {}
+        });
+        showToast('Error logs clear ho gaye!', 'success');
+        if (_currentFleetDetailHwid && _currentFleetDetailHwid === hwid) {
+            await refreshCurrentFleetDetailModal();
+        }
+        const box = document.getElementById('fleetErrorInspector');
+        if (box && !hwid) box.style.display = 'none';
+        refreshFleetOverview();
+    } catch (err) {
+        showToast('Clear errors failed: ' + err.message, 'error');
+    }
+}
+
+function handleFleetModalEscape(e) {
+    if (e.key === 'Escape') closeFleetDeviceDetailModal();
 }
 
 window.toggleFleetConfigBox = toggleFleetConfigBox;
@@ -19052,6 +19340,10 @@ window.refreshFleetOverview = refreshFleetOverview;
 window.filterFleetDevicesLocal = filterFleetDevicesLocal;
 window.viewFleetDeviceErrors = viewFleetDeviceErrors;
 window.resolveFleetError = resolveFleetError;
+window.clearFleetErrors = clearFleetErrors;
+window.openFleetDeviceDetailModal = openFleetDeviceDetailModal;
+window.closeFleetDeviceDetailModal = closeFleetDeviceDetailModal;
+window.refreshCurrentFleetDetailModal = refreshCurrentFleetDetailModal;
 
 
 function selectThemeFromSettings(targetTheme) {
@@ -19076,7 +19368,27 @@ function updateThemeChooserCardsUI(theme) {
     if (tabBadge) tabBadge.textContent = isDark ? 'Dark' : 'Light';
 }
 
+async function syncFleetTabVisibility() {
+    const fleetBtn = document.getElementById('btn-tab-fleet');
+    const errBtn = document.getElementById('btn-tab-errors');
+    try {
+        const cfg = await apiFetch('/admin/fleet/config');
+        const isMaster = Boolean(cfg && cfg.hasAdminKey);
+        _isMasterTelemetryPC = isMaster;
+        const disp = isMaster ? 'inline-flex' : 'none';
+        if (fleetBtn) fleetBtn.style.setProperty('display', disp, 'important');
+        if (errBtn) errBtn.style.setProperty('display', disp, 'important');
+        return isMaster;
+    } catch (_) {
+        _isMasterTelemetryPC = false;
+        if (fleetBtn) fleetBtn.style.setProperty('display', 'none', 'important');
+        if (errBtn) errBtn.style.setProperty('display', 'none', 'important');
+        return false;
+    }
+}
+
 async function loadSettingsPage() {
+    const isMasterFleet = await syncFleetTabVisibility();
     // 1. Theme state sync
     const theme = document.documentElement.getAttribute('data-theme') || 'dark';
     const stl = document.getElementById('settingsThemeLabel');
@@ -19128,7 +19440,8 @@ async function loadSettingsPage() {
 
     // 4. Load shop settings & initialize active settings tab from storage (defaults to 'shop')
     await loadShopSettings();
-    const activeTab = localStorage.getItem('activeSettingsTab') || 'shop';
+    let activeTab = localStorage.getItem('activeSettingsTab') || 'shop';
+    if ((activeTab === 'fleet' || activeTab === 'errors') && !isMasterFleet) activeTab = 'shop';
     switchSettingsTab(activeTab);
 
     // 5. Initialize loading animation engine UI
