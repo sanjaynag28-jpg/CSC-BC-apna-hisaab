@@ -1,10 +1,10 @@
 {
-  "version": "1.0.185",
+  "version": "1.0.186",
   "critical": false,
-  "releasedAt": "2026-12-28",
+  "releasedAt": "2026-12-29",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Fleet Monitor: Full-window PC Show Detail popup (Today/Yesterday/Month/Total txns, License Plan & Expiry), Master-only Fleet/Error tabs, auto-sync fleet errors to logs/fleet-pc-errors.log.",
+  "notes": "Fleet Monitor: PAC Entries Show More popup with full PAC counts (Total, Available, Hold, Used, Today/Yesterday/Month Used) synced from all PCs.",
   "checksums": {
     "server.js": "79d8627437506c24e275d0fa8d6369dec22b1fb031df2fbc846f3b03744faa17",
     "package.json": "e5f06d951bf64a5a65e035014a907d7c9c3a9d89903919e0fd516e28240d05d7",

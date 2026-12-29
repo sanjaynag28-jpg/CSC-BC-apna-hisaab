@@ -5074,6 +5074,25 @@
                                 </div>
                             </div>
                         </div>
+
+                        <!-- Nested Popup: PAC Detail Counts for Selected PC -->
+                        <div id="fleetPacDetailModal"
+                            style="position: fixed; inset: 0; z-index: 100005; background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(3px); display: none; align-items: center; justify-content: center; padding: 16px;"
+                            onclick="if(event.target===this) closeFleetPacDetailModal()">
+                            <div style="width: 100%; max-width: 920px; background: var(--bg-card, #ffffff); color: var(--text-primary, #0f172a); border-radius: 16px; border: 1.5px solid var(--border, #cbd5e1); overflow: hidden; box-shadow: 0 25px 60px rgba(0,0,0,0.45);">
+                                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1.5px solid var(--border); background: var(--bg-secondary);">
+                                    <div>
+                                        <div id="fleetPacModalTitle" style="font-size: 16px; font-weight: 800;">🔑 PAC Entries Full Detail</div>
+                                        <div id="fleetPacModalSub" style="font-size: 11.5px; color: var(--text-muted);"></div>
+                                    </div>
+                                    <button type="button" class="btn btn-ghost btn-sm" onclick="closeFleetPacDetailModal()"
+                                        style="background: rgba(239,68,68,0.12); color: #ef4444; border: 1px solid rgba(239,68,68,0.3); padding: 6px 12px; border-radius: 8px; font-weight: 800;">
+                                        ✕ Close
+                                    </button>
+                                </div>
+                                <div id="fleetPacDetailModalBody" style="padding: 18px; max-height: 80vh; overflow-y: auto;"></div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 

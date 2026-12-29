@@ -19056,6 +19056,73 @@ async function resolveFleetError(id, hwid) {
 }
 
 let _currentFleetDetailHwid = '';
+let _currentFleetDetailDevice = null;
+
+function openFleetPacDetailModal() {
+    const modal = document.getElementById('fleetPacDetailModal');
+    const bodyEl = document.getElementById('fleetPacDetailModalBody');
+    const titleEl = document.getElementById('fleetPacModalTitle');
+    const subEl = document.getElementById('fleetPacModalSub');
+    if (!modal || !bodyEl || !_currentFleetDetailDevice) return;
+
+    const d = _currentFleetDetailDevice;
+    const stats = parseFleetStatsSafe(d.stats_json);
+    const pac = stats.pacDetail || null;
+
+    if (titleEl) titleEl.textContent = `🔑 PAC Entries Detail — ${d.shop_name || d.hwid}`;
+    if (subEl) subEl.textContent = `${d.hwid || ''} · v${d.app_version || '?'}${stats.updatedAt ? ` · Last Synced: ${formatFleetDateTime(stats.updatedAt)}` : ''}`;
+
+    if (!pac) {
+        const modPac = (stats.modules && stats.modules.pac) || {};
+        bodyEl.innerHTML = `
+            <div style="padding:20px;border-radius:12px;border:1px solid var(--border);background:var(--bg-secondary);text-align:center;">
+                <div style="font-size:14px;font-weight:700;margin-bottom:6px;">Is PC par abhi PAC Breakdown sync nahi hua hai</div>
+                <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px;">
+                    Jab ye PC naye update par chalega, tab <b>Total Codes, Available, Hold, Used, Today Used, Yesterday Used, This Month Used</b> sabhi counts automatic dikhne lagenge.
+                </div>
+                <div style="font-size:14px;font-weight:800;">Abhi ka Summary — Today Generated: <span style="color:#10b981;">${Number(modPac.today || 0)}</span> · Total: <span>${Number(modPac.total || 0).toLocaleString('en-IN')}</span></div>
+            </div>
+        `;
+    } else {
+        const cards = [
+            { label: 'TOTAL CODES', val: pac.total, color: '#2563eb' },
+            { label: 'AVAILABLE', val: pac.available, color: '#10b981' },
+            { label: 'HOLD (SERVER ERROR)', val: pac.hold, color: '#d97706' },
+            { label: 'USED', val: pac.used, color: '#475569' },
+            { label: 'TODAY PAC USED', val: pac.todayUsed, color: '#0891b2' },
+            { label: 'YESTERDAY PAC USED', val: pac.yesterdayUsed, color: '#7c3aed' },
+            { label: 'THIS MONTH PAC USED', val: pac.thisMonthUsed, color: '#db2777' },
+            { label: 'LAST MONTH PAC USED', val: pac.lastMonthUsed, color: '#ea580c' }
+        ];
+        bodyEl.innerHTML = `
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px;">
+                ${cards.map(c => `
+                    <div class="stat-card" style="padding:14px;border-top:3px solid ${c.color};">
+                        <div style="font-size:11px;font-weight:800;color:var(--text-muted);letter-spacing:0.4px;">${escapeHtml(c.label)}</div>
+                        <div style="font-size:28px;font-weight:900;margin-top:6px;color:${c.color};">${Number(c.val || 0).toLocaleString('en-IN')}</div>
+                    </div>
+                `).join('')}
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:14px;">
+                <div class="stat-card" style="padding:11px 14px;">
+                    <small style="color:var(--text-muted);font-weight:700;">TODAY PAC GENERATED</small>
+                    <div style="font-size:18px;font-weight:800;margin-top:3px;">${Number(pac.todayGenerated || 0).toLocaleString('en-IN')}</div>
+                </div>
+                <div class="stat-card" style="padding:11px 14px;">
+                    <small style="color:var(--text-muted);font-weight:700;">THIS MONTH PAC GENERATED</small>
+                    <div style="font-size:18px;font-weight:800;margin-top:3px;">${Number(pac.monthGenerated || 0).toLocaleString('en-IN')}</div>
+                </div>
+            </div>
+        `;
+    }
+
+    modal.style.display = 'flex';
+}
+
+function closeFleetPacDetailModal() {
+    const modal = document.getElementById('fleetPacDetailModal');
+    if (modal) modal.style.display = 'none';
+}
 
 function parseFleetStatsSafe(rawStats) {
     if (!rawStats) return {};
@@ -19093,6 +19160,7 @@ function renderFleetDeviceDetailModalContent(device, errors) {
     const subEl = document.getElementById('fleetModalSubTitle');
     const badgeEl = document.getElementById('fleetModalStatusBadge');
     if (!bodyEl || !device) return;
+    _currentFleetDetailDevice = device;
 
     const now = Date.now();
     const agoMin = Math.max(0, Math.round((now - Date.parse(device.last_seen_at || '')) / 60000));
@@ -19230,12 +19298,16 @@ function renderFleetDeviceDetailModalContent(device, errors) {
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:12px;">
                 ${moduleLabels.map(m => {
                     const mod = modules[m.key] || {};
+                    const showMorePacBtn = m.key === 'pac'
+                        ? `<button type="button" class="btn btn-ghost btn-sm" onclick="openFleetPacDetailModal()" style="margin-top:6px;padding:3px 9px;font-size:11px;font-weight:700;background:rgba(14,165,233,0.12);color:#0ea5e9;border:1px solid rgba(14,165,233,0.3);border-radius:6px;cursor:pointer;">Show More ↗</button>`
+                        : '';
                     return `
                         <div style="padding:8px 10px;border-radius:9px;border:1px solid var(--border);background:var(--bg-card);">
                             <div style="font-size:11px;color:var(--text-muted);font-weight:700;">${escapeHtml(m.label)}</div>
                             <div style="font-size:13px;font-weight:800;margin-top:2px;">
                                 Today: <span style="color:#10b981;">${Number(mod.today || 0)}</span> · Total: <span>${Number(mod.total || 0).toLocaleString('en-IN')}</span>
                             </div>
+                            ${showMorePacBtn}
                         </div>
                     `;
                 }).join('')}
@@ -19302,9 +19374,11 @@ async function refreshCurrentFleetDetailModal() {
 }
 
 function closeFleetDeviceDetailModal() {
+    closeFleetPacDetailModal();
     const modal = document.getElementById('fleetDeviceDetailModal');
     if (modal) modal.style.display = 'none';
     _currentFleetDetailHwid = '';
+    _currentFleetDetailDevice = null;
     document.removeEventListener('keydown', handleFleetModalEscape);
 }
 
@@ -19329,7 +19403,14 @@ async function clearFleetErrors(hwid = '') {
 }
 
 function handleFleetModalEscape(e) {
-    if (e.key === 'Escape') closeFleetDeviceDetailModal();
+    if (e.key === 'Escape') {
+        const pacModal = document.getElementById('fleetPacDetailModal');
+        if (pacModal && pacModal.style.display === 'flex') {
+            closeFleetPacDetailModal();
+        } else {
+            closeFleetDeviceDetailModal();
+        }
+    }
 }
 
 window.toggleFleetConfigBox = toggleFleetConfigBox;
@@ -19344,6 +19425,8 @@ window.clearFleetErrors = clearFleetErrors;
 window.openFleetDeviceDetailModal = openFleetDeviceDetailModal;
 window.closeFleetDeviceDetailModal = closeFleetDeviceDetailModal;
 window.refreshCurrentFleetDetailModal = refreshCurrentFleetDetailModal;
+window.openFleetPacDetailModal = openFleetPacDetailModal;
+window.closeFleetPacDetailModal = closeFleetPacDetailModal;
 
 
 function selectThemeFromSettings(targetTheme) {

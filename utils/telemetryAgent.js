@@ -266,6 +266,40 @@ async function getLocalTxnStatsSnapshot() {
                 out.customers = Number(cRes.recordset[0].cnt || 0);
             }
         } catch (_) { }
+        try {
+            const usedDateExpr = 'COALESCE(UsedDate, UpdatedAt, GenerationDate, CreatedAt)';
+            const genDateExpr = 'COALESCE(GenerationDate, CreatedAt)';
+            const pRes = await query(`
+                SELECT
+                    COUNT(*) AS total,
+                    COALESCE(SUM(CASE WHEN Status = 'Available' THEN 1 ELSE 0 END), 0) AS available,
+                    COALESCE(SUM(CASE WHEN Status = 'Hold' THEN 1 ELSE 0 END), 0) AS hold,
+                    COALESCE(SUM(CASE WHEN Status = 'Used' THEN 1 ELSE 0 END), 0) AS used,
+                    COALESCE(SUM(CASE WHEN Status = 'Used' AND substr(${usedDateExpr}, 1, 10) = '${ranges.today}' THEN 1 ELSE 0 END), 0) AS todayUsed,
+                    COALESCE(SUM(CASE WHEN Status = 'Used' AND substr(${usedDateExpr}, 1, 10) = '${ranges.yesterday}' THEN 1 ELSE 0 END), 0) AS yesterdayUsed,
+                    COALESCE(SUM(CASE WHEN Status = 'Used' AND substr(${usedDateExpr}, 1, 10) >= '${ranges.thisMonthStart}' AND substr(${usedDateExpr}, 1, 10) <= '${ranges.today}' THEN 1 ELSE 0 END), 0) AS thisMonthUsed,
+                    COALESCE(SUM(CASE WHEN Status = 'Used' AND substr(${usedDateExpr}, 1, 10) >= '${ranges.lastMonthStart}' AND substr(${usedDateExpr}, 1, 10) <= '${ranges.lastMonthEnd}' THEN 1 ELSE 0 END), 0) AS lastMonthUsed,
+                    COALESCE(SUM(CASE WHEN substr(${genDateExpr}, 1, 10) = '${ranges.today}' THEN 1 ELSE 0 END), 0) AS todayGenerated,
+                    COALESCE(SUM(CASE WHEN substr(${genDateExpr}, 1, 10) >= '${ranges.thisMonthStart}' AND substr(${genDateExpr}, 1, 10) <= '${ranges.today}' THEN 1 ELSE 0 END), 0) AS monthGenerated
+                FROM PACEntries
+                WHERE COALESCE(IsDeleted, 0) = 0
+            `);
+            if (pRes && pRes.recordset && pRes.recordset[0]) {
+                const p = pRes.recordset[0];
+                out.pacDetail = {
+                    total: Number(p.total || 0),
+                    available: Number(p.available || 0),
+                    hold: Number(p.hold || 0),
+                    used: Number(p.used || 0),
+                    todayUsed: Number(p.todayUsed || 0),
+                    yesterdayUsed: Number(p.yesterdayUsed || 0),
+                    thisMonthUsed: Number(p.thisMonthUsed || 0),
+                    lastMonthUsed: Number(p.lastMonthUsed || 0),
+                    todayGenerated: Number(p.todayGenerated || 0),
+                    monthGenerated: Number(p.monthGenerated || 0)
+                };
+            }
+        } catch (_) { }
     } catch (_) { }
     return out;
 }
