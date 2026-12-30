@@ -536,13 +536,13 @@ router.get('/template/excel', async (req, res) => {
 router.post('/import/excel', upload.single('file'), async (req, res) => {
     try {
         if (!req.file) {
-            return res.status(400).json({ success: false, error: 'Kripya Excel file (.xlsx, .xls, .csv) upload karein.' });
+            return res.status(400).json({ success: false, error: 'Kripya Excel file (.xlsx, .csv) upload karein.' });
         }
         const result = await importCSCFromExcel(req.file.buffer, req.file.originalname, req.user.UserID);
         res.json(result);
     } catch (err) {
         console.error('Error importing CSC excel:', err);
-        res.status(500).json({ success: false, error: err.message });
+        res.status(err.status || 500).json({ success: false, error: err.message });
     }
 });
 

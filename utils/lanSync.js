@@ -557,7 +557,12 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1, stampUp
                         const refMatch = refCols.has('UserID')
                             ? db.prepare(`SELECT "${fk.refPk}" AS id FROM "${fk.ref}" WHERE "SyncUUID" = ? AND "UserID" = ? LIMIT 1`).get(fkUuid, targetUserId)
                             : db.prepare(`SELECT "${fk.refPk}" AS id FROM "${fk.ref}" WHERE "SyncUUID" = ? LIMIT 1`).get(fkUuid);
-                        if (refMatch) mapped[fk.col] = refMatch.id;
+                        if (refMatch) {
+                            mapped[fk.col] = refMatch.id;
+                        } else {
+                            // Never leak sender's raw local integer FK onto receiver PC
+                            mapped[fk.col] = null;
+                        }
                     }
                 }
             }
@@ -662,8 +667,12 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1, stampUp
                         const setSql = updCols.map(c => `"${c}" = ?`).join(', ');
                         const vals = updCols.map(c => mapped[c]);
                         vals.push(existingRow.id);
-                        db.prepare(`UPDATE "${def.table}" SET ${setSql} WHERE "${def.pk}" = ?`).run(...vals);
-                        appliedCount++;
+                        try {
+                            db.prepare(`UPDATE "${def.table}" SET ${setSql} WHERE "${def.pk}" = ?`).run(...vals);
+                            appliedCount++;
+                        } catch (updErr) {
+                            console.warn(`⚠️ [LAN Sync] Skipping failed UPDATE on ${def.table}#${existingRow.id}: ${updErr.message}`);
+                        }
                     }
                     if (isPendingOnMaster
                         && existingRow.SyncStatus !== 'SYNCED'

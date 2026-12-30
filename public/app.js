@@ -8025,8 +8025,13 @@ function openBCModal(serviceType = 'Cash Withdrawal') {
     if (document.getElementById('bcAadhaarChip')) document.getElementById('bcAadhaarChip').innerHTML = '';
     if (document.getElementById('bcPhoneChip')) document.getElementById('bcPhoneChip').innerHTML = '';
     document.getElementById('bcCustomerName').value = '';
-    document.getElementById('bcCustomerPhone').value = '';
-    document.getElementById('bcAadhaar').value = '';
+    const bcPh = document.getElementById('bcCustomerPhone');
+    bcPh.value = '';
+    bcPh._skipFamilyLink = false;
+    bcPh._matchedByAadhaar = null;
+    const bcAa = document.getElementById('bcAadhaar');
+    bcAa.value = '';
+    bcAa._matchedCustId = null;
     if (document.getElementById('bcCustomerDob')) document.getElementById('bcCustomerDob').value = '';
     if (document.getElementById('bcDobChip')) document.getElementById('bcDobChip').innerHTML = '';
     if (document.getElementById('bcCustomerDocBadge')) document.getElementById('bcCustomerDocBadge').style.display = 'none';
@@ -12048,6 +12053,15 @@ function autoFillCustomerFromAadhaar(opts) {
             if (!data || !data.success) return;
 
             if (data.invalidAadhaar) {
+                input._matchedCustId = null;
+                if (opts.phoneId) {
+                    const p = document.getElementById(opts.phoneId);
+                    if (p) p._matchedByAadhaar = null;
+                }
+                if (opts.customerIdId) {
+                    const cid = document.getElementById(opts.customerIdId);
+                    if (cid) cid.value = '';
+                }
                 if (chip) chip.innerHTML = `<span class="badge" style="background: rgba(239, 68, 68, 0.14); color: #dc2626; font-size: 10.5px;">❌ Galat Aadhaar Number</span>`;
                 if (typeof showToast === 'function') showToast(data.message || 'Galat Aadhaar Number! Sahi 12-digit Aadhaar check karein.', 'warning', 'Invalid Aadhaar');
                 return;
@@ -19479,6 +19493,13 @@ async function syncFleetTabVisibility() {
     const fleetBtn = document.getElementById('btn-tab-fleet');
     const errBtn = document.getElementById('btn-tab-errors');
     try {
+        const curUser = window.currentUser || JSON.parse(localStorage.getItem('user') || 'null');
+        if (curUser && curUser.Role && curUser.Role !== 'SuperAdmin') {
+            _isMasterTelemetryPC = false;
+            if (fleetBtn) fleetBtn.style.setProperty('display', 'none', 'important');
+            if (errBtn) errBtn.style.setProperty('display', 'none', 'important');
+            return false;
+        }
         const cfg = await apiFetch('/admin/fleet/config');
         const isMaster = Boolean(cfg && cfg.hasAdminKey);
         _isMasterTelemetryPC = isMaster;
@@ -21450,6 +21471,10 @@ function openNewCSCModal(preselectCustomerId = null) {
 
     // Reset Form
     document.getElementById('cscAppForm').reset();
+    const cscPh = document.getElementById('cscCustPhone');
+    if (cscPh) { cscPh._skipFamilyLink = false; cscPh._matchedByAadhaar = null; }
+    const cscAa = document.getElementById('cscCustAadhaar');
+    if (cscAa) { cscAa._matchedCustId = null; }
     if (document.getElementById('cscCustDob')) document.getElementById('cscCustDob').value = '';
     const cscDocBadge = document.getElementById('cscCustomerDocBadge');
     if (cscDocBadge) cscDocBadge.style.display = 'none';
@@ -24062,7 +24087,7 @@ async function openCustomerDueDetailModal(customerId) {
         // Footer Actions
         const isBpActive = document.getElementById('billPaymentModal')?.classList.contains('active');
         let actionsHtml = `
-            <button type="button" class="btn btn-outline-primary btn-sm" onclick="closeModal('customerDueDetailModal'); switchTab('khatabook'); if (typeof filterKhataByCustomer === 'function') filterKhataByCustomer(${cust.CustomerID});"
+            <button type="button" class="btn btn-outline-primary btn-sm" onclick="closeModal('customerDueDetailModal'); if (typeof goToCustomerKhata === 'function') goToCustomerKhata(${cust.CustomerID});"
                 style="font-weight: 700; font-size: 12px; padding: 6px 12px; border-radius: 6px; cursor: pointer;">
                 📖 Khatabook Me Poora Khata Dekhein
             </button>
@@ -24465,6 +24490,10 @@ document.addEventListener('DOMContentLoaded', () => {
 function openNewBillPaymentModal(prefill = null) {
     const form = document.getElementById('billPaymentForm');
     if (form) form.reset();
+    const bpPh = document.getElementById('bpModalCustomerPhone');
+    if (bpPh) { bpPh._skipFamilyLink = false; bpPh._matchedByAadhaar = null; }
+    const bpAa = document.getElementById('bpModalCustomerAadhaar');
+    if (bpAa) { bpAa._matchedCustId = null; }
     clearBPReceiptUpload();
     clearBPCustomFields();
 
@@ -27947,17 +27976,25 @@ window.handleExtensionGrabbedEntry = async function (payload) {
         if (custSel && custList.length > 0) {
             const rAadhaar = (data.Aadhaar || '').replace(/\D/g, '');
             const rPhone = (data.Mobile || '').replace(/\D/g, '').slice(-10);
+            const hasRealPhone = rPhone.length === 10 && (typeof isDummyCustomerPhone !== 'function' || !isDummyCustomerPhone(rPhone));
             let matched = null;
             if (rAadhaar.length === 12) {
                 matched = custList.find(c => (c.AadhaarNumber || '').replace(/\D/g, '') === rAadhaar);
             }
-            if (!matched && rPhone.length === 10) {
-                matched = custList.find(c => (c.Phone || '').replace(/\D/g, '').slice(-10) === rPhone);
+            if (!matched && hasRealPhone) {
+                matched = custList.find(c => {
+                    const cp = (c.Phone || '').replace(/\D/g, '').slice(-10);
+                    return cp === rPhone && (typeof isDummyCustomerPhone !== 'function' || !isDummyCustomerPhone(cp));
+                });
             }
-            if (!matched && rAadhaar.length === 4) {
+            if (!matched && rAadhaar.length === 4 && !/^0{4}$/.test(rAadhaar)) {
                 const potential = custList.filter(c => (c.AadhaarNumber || '').replace(/\D/g, '').slice(-4) === rAadhaar);
                 if (potential.length === 1) {
-                    matched = potential[0];
+                    const candName = String(potential[0].CustomerName || '').trim().toLowerCase();
+                    const extName = (data.CustomerName && data.CustomerName !== 'Walk-in Customer') ? data.CustomerName.trim().toLowerCase() : '';
+                    if (!extName || extName === candName) {
+                        matched = potential[0];
+                    }
                 }
             }
             if (matched) {
@@ -28131,15 +28168,22 @@ window.handleExtensionGrabbedEntry = async function (payload) {
 
         // Auto-match registered customer if available
         const custSel = document.getElementById('cscCustomerSelect');
-        if (custSel && window.allCustomers && Array.isArray(window.allCustomers)) {
+        const cscCustList = (typeof allCustomersData !== 'undefined' && Array.isArray(allCustomersData) && allCustomersData.length > 0)
+            ? allCustomersData
+            : (window.allCustomers && Array.isArray(window.allCustomers) ? window.allCustomers : []);
+        if (custSel && cscCustList.length > 0) {
             const rAadhaar = (data.CustomerAadhaar || data.Aadhaar || '').replace(/\D/g, '');
             const rPhone = (data.CustomerPhone || data.Mobile || '').replace(/\D/g, '').slice(-10);
+            const hasRealPhone = rPhone.length === 10 && (typeof isDummyCustomerPhone !== 'function' || !isDummyCustomerPhone(rPhone));
             let matched = null;
             if (rAadhaar.length === 12) {
-                matched = window.allCustomers.find(c => (c.AadhaarNumber || '').replace(/\D/g, '') === rAadhaar);
+                matched = cscCustList.find(c => (c.AadhaarNumber || '').replace(/\D/g, '') === rAadhaar);
             }
-            if (!matched && rPhone.length === 10) {
-                matched = window.allCustomers.find(c => (c.Phone || '').replace(/\D/g, '').slice(-10) === rPhone);
+            if (!matched && hasRealPhone) {
+                matched = cscCustList.find(c => {
+                    const cp = (c.Phone || '').replace(/\D/g, '').slice(-10);
+                    return cp === rPhone && (typeof isDummyCustomerPhone !== 'function' || !isDummyCustomerPhone(cp));
+                });
             }
             if (matched) {
                 custSel.value = matched.CustomerID;

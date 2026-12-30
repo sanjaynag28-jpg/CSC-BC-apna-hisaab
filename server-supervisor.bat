@@ -65,6 +65,7 @@ set "IDLE=0"
 set "FAIL_STREAK=0"
 set "UPD_WAIT=0"
 set "RECOVER_ROUNDS=0"
+set "COLD_UPD_DONE=0"
 
 :loop
 if exist "logs\.stop_supervisor" exit /b 0
@@ -108,6 +109,10 @@ if not errorlevel 1 (
 )
 
 set "IDLE=0"
+if "%COLD_UPD_DONE%"=="0" (
+    set "COLD_UPD_DONE=1"
+    "%NODE_EXE%" -e "require('./utils/autoUpdater').runColdStartUpdateBeforeBoot().then(()=>process.exit(0)).catch(()=>process.exit(0));" >> "logs\auto-update.log" 2>&1
+)
 "%NODE_EXE%" "%PROJ_DIR%\server.js" >> "logs\server-run.log" 2>&1
 set "SRV_RC=%errorlevel%"
 if exist "logs\.stop_supervisor" exit /b 0

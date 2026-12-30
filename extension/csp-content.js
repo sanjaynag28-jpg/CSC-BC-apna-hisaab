@@ -265,16 +265,25 @@
     }
   });
   const SESSION_FALLBACK_KEY = "cspCustomerSessionFallback";
+  const SESSION_FALLBACK_TTL_MS = 30 * 60 * 1000;
   async function readSessionFallback() {
+    const isFresh = (obj) => obj && typeof obj === "object" && (!obj.savedAt || Date.now() - Number(obj.savedAt) < SESSION_FALLBACK_TTL_MS);
     try {
       const r = await chrome.storage.local.get(SESSION_FALLBACK_KEY);
-      if (r && r[SESSION_FALLBACK_KEY] && typeof r[SESSION_FALLBACK_KEY] === "object") {
+      if (r && isFresh(r[SESSION_FALLBACK_KEY])) {
         return r[SESSION_FALLBACK_KEY];
+      }
+      if (r && r[SESSION_FALLBACK_KEY]) {
+        try { await chrome.storage.local.remove(SESSION_FALLBACK_KEY); } catch (_) { }
       }
     } catch (_) { }
     try {
       const raw = sessionStorage.getItem("__csp_session_fallback");
-      if (raw) return JSON.parse(raw) || {};
+      if (raw) {
+        const parsed = JSON.parse(raw) || {};
+        if (isFresh(parsed)) return parsed;
+        sessionStorage.removeItem("__csp_session_fallback");
+      }
     } catch (_) { }
     return {};
   }

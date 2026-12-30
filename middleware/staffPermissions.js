@@ -80,7 +80,7 @@ function isStaffBlockedRequest(method, rawPath) {
     }
 
     // Agent PCs (logged in as Staff) need top-bar sync status badge and manual Sync Now.
-    if ((m === 'GET' && p === '/sync/status') || (m === 'POST' && p === '/sync/now')) {
+    if ((m === 'GET' && p === '/sync/status') || (m === 'POST' && (p === '/sync/run-now' || p === '/sync/now'))) {
         return { blocked: false };
     }
 
@@ -183,7 +183,7 @@ async function enforceStaffPermissions(req, res, next) {
     }
 
     // 2) Agent PCs need top-bar sync badge and manual Sync Now.
-    if ((m === 'GET' && p === '/sync/status') || (m === 'POST' && p === '/sync/now')) {
+    if ((m === 'GET' && p === '/sync/status') || (m === 'POST' && (p === '/sync/run-now' || p === '/sync/now'))) {
         return next();
     }
 

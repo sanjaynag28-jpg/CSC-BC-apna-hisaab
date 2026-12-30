@@ -44,7 +44,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const headers = { Accept: 'application/json' };
     if (apiToken.value.trim()) headers['X-Api-Token'] = apiToken.value.trim();
     try {
-      const res = await fetch(`${base}/api/customers/autofill-search?q=&limit=1`, { headers, cache: 'no-store' });
+      const res = await fetch(`${base}/api/customers/autofill-search?q=&limit=1`, { headers, credentials: 'include', cache: 'no-store' });
       if (res.ok) {
         serverPill.classList.add('online');
         serverPill.textContent = `🟢 Connected (${base.replace(/^https?:\/\//, '')})`;
@@ -144,6 +144,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('refreshMemBtn').addEventListener('click', loadMemory);
   $('clearMemBtn').addEventListener('click', async () => {
     await chrome.storage.session.remove('cspCustomerSession');
+    try { await chrome.storage.local.remove(['cspCustomerSessionFallback', 'cm_last_typed_aadhaar']); } catch (_) {}
     await loadMemory();
     showMsg('🗑️ Customer memory saaf kar di gayi.');
   });

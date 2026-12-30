@@ -483,7 +483,8 @@ async function importCustomersFromExcel(fileBuffer, originalName, userId) {
     }
 
     const workbook = new ExcelJS.Workbook();
-    const isCsv = (originalName || '').toLowerCase().endsWith('.csv');
+    const lowerName = (originalName || '').toLowerCase();
+    const isCsv = lowerName.endsWith('.csv');
 
     if (isCsv) {
         const stream = require('stream');
@@ -491,6 +492,12 @@ async function importCustomersFromExcel(fileBuffer, originalName, userId) {
         bufferStream.end(fileBuffer);
         await workbook.csv.read(bufferStream);
     } else {
+        const isZip = fileBuffer.length >= 4 && fileBuffer[0] === 0x50 && fileBuffer[1] === 0x4B;
+        if (!isZip || lowerName.endsWith('.xls')) {
+            const err = new Error('Purani .xls (binary) ya invalid file support nahi hai — Excel me "Save As → .xlsx ya .csv" karke upload karein.');
+            err.status = 400;
+            throw err;
+        }
         await workbook.xlsx.load(fileBuffer);
     }
 
@@ -1252,7 +1259,8 @@ async function importCSCFromExcel(fileBuffer, originalName, userId) {
     }
 
     const workbook = new ExcelJS.Workbook();
-    const isCsv = (originalName || '').toLowerCase().endsWith('.csv');
+    const lowerName = (originalName || '').toLowerCase();
+    const isCsv = lowerName.endsWith('.csv');
 
     if (isCsv) {
         const stream = require('stream');
@@ -1260,6 +1268,12 @@ async function importCSCFromExcel(fileBuffer, originalName, userId) {
         bufferStream.end(fileBuffer);
         await workbook.csv.read(bufferStream);
     } else {
+        const isZip = fileBuffer.length >= 4 && fileBuffer[0] === 0x50 && fileBuffer[1] === 0x4B;
+        if (!isZip || lowerName.endsWith('.xls')) {
+            const err = new Error('Purani .xls (binary) ya invalid file support nahi hai — Excel me "Save As → .xlsx ya .csv" karke upload karein.');
+            err.status = 400;
+            throw err;
+        }
         await workbook.xlsx.load(fileBuffer);
     }
 
@@ -1550,7 +1564,7 @@ async function importCSCFromExcel(fileBuffer, originalName, userId) {
                     userId,
                     customerId,
                     custName,
-                    custPhone: cleanPhone || (rawPhone ? rawPhone.trim() : null),
+                    custPhone: cleanPhone || null,
                     custAadhaar: cleanAadhaar,
                     serviceType,
                     serviceSubtype: rawSubtype ? String(rawSubtype).trim() : null,

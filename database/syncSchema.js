@@ -324,27 +324,40 @@ function ensureDummyPhoneLock(db) {
             )`;
         };
 
-        // 1. Clean any existing dummy phones in Customers (records remain intact!)
-        db.exec(`UPDATE "Customers" SET "Phone" = NULL WHERE "Phone" IS NOT NULL AND "Phone" <> '' AND ${dummyCond('"Phone"')};`);
+        // 1. Clean any existing dummy phones & install permanent triggers across Customers + transaction/slip tables
+        const targets = [
+            { table: 'Customers', pk: 'CustomerID', col: 'Phone', insTrig: 'trg_clean_dummy_phone_ins', updTrig: 'trg_clean_dummy_phone_upd' },
+            { table: 'BCTransactions', pk: 'BCID', col: 'CustomerPhone', insTrig: 'trg_clean_dummy_bc_phone_ins', updTrig: 'trg_clean_dummy_bc_phone_upd' },
+            { table: 'CSCApplications', pk: 'AppID', col: 'CustomerPhone', insTrig: 'trg_clean_dummy_csc_phone_ins', updTrig: 'trg_clean_dummy_csc_phone_upd' },
+            { table: 'UCLUpdates', pk: 'UCLID', col: 'CustomerPhone', insTrig: 'trg_clean_dummy_ucl_phone_ins', updTrig: 'trg_clean_dummy_ucl_phone_upd' },
+            { table: 'BillPayments', pk: 'PaymentID', col: 'CustomerPhone', insTrig: 'trg_clean_dummy_bp_phone_ins', updTrig: 'trg_clean_dummy_bp_phone_upd' }
+        ];
+        for (const t of targets) {
+            try {
+                const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t.table);
+                if (!exists) continue;
+                const hasCol = db.prepare(`PRAGMA table_info("${t.table}")`).all().some(c => c.name === t.col);
+                if (!hasCol) continue;
+                db.exec(`UPDATE "${t.table}" SET "${t.col}" = NULL WHERE "${t.col}" IS NOT NULL AND "${t.col}" <> '' AND ${dummyCond(`"${t.col}"`)};`);
+                db.exec(`
+                    DROP TRIGGER IF EXISTS "${t.insTrig}";
+                    CREATE TRIGGER "${t.insTrig}"
+                    AFTER INSERT ON "${t.table}"
+                    WHEN NEW."${t.col}" IS NOT NULL AND NEW."${t.col}" <> '' AND ${dummyCond(`NEW."${t.col}"`)}
+                    BEGIN
+                        UPDATE "${t.table}" SET "${t.col}" = NULL WHERE "${t.pk}" = NEW."${t.pk}";
+                    END;
 
-        // 2. Permanent triggers so NO route, import, sync, or script can ever store a dummy phone
-        db.exec(`
-            DROP TRIGGER IF EXISTS "trg_clean_dummy_phone_ins";
-            CREATE TRIGGER "trg_clean_dummy_phone_ins"
-            AFTER INSERT ON "Customers"
-            WHEN NEW."Phone" IS NOT NULL AND NEW."Phone" <> '' AND ${dummyCond('NEW."Phone"')}
-            BEGIN
-                UPDATE "Customers" SET "Phone" = NULL WHERE "CustomerID" = NEW."CustomerID";
-            END;
-
-            DROP TRIGGER IF EXISTS "trg_clean_dummy_phone_upd";
-            CREATE TRIGGER "trg_clean_dummy_phone_upd"
-            AFTER UPDATE OF "Phone" ON "Customers"
-            WHEN NEW."Phone" IS NOT NULL AND NEW."Phone" <> '' AND ${dummyCond('NEW."Phone"')}
-            BEGIN
-                UPDATE "Customers" SET "Phone" = NULL WHERE "CustomerID" = NEW."CustomerID";
-            END;
-        `);
+                    DROP TRIGGER IF EXISTS "${t.updTrig}";
+                    CREATE TRIGGER "${t.updTrig}"
+                    AFTER UPDATE OF "${t.col}" ON "${t.table}"
+                    WHEN NEW."${t.col}" IS NOT NULL AND NEW."${t.col}" <> '' AND ${dummyCond(`NEW."${t.col}"`)}
+                    BEGIN
+                        UPDATE "${t.table}" SET "${t.col}" = NULL WHERE "${t.pk}" = NEW."${t.pk}";
+                    END;
+                `);
+            } catch (_) { }
+        }
     } catch (_) { }
 }
 

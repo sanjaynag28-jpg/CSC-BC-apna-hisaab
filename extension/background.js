@@ -533,6 +533,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                             method,
                             headers,
                             body,
+                            credentials: 'include',
                             cache: 'no-store'
                         });
                         let data = null;
@@ -545,7 +546,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                             sendResponse({ success: true, status: res.status, data: data });
                             return;
                         } else {
+                            // Server responded with a real HTTP error — return it directly instead of masking with "Failed to fetch"
                             lastError = (data && data.error) ? data.error : `HTTP ${res.status}`;
+                            sendResponse({ success: false, status: res.status, error: lastError, data: data });
+                            return;
                         }
                     } catch (e) {
                         lastError = e.message || 'Fetch failed';

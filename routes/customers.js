@@ -602,13 +602,13 @@ router.get('/template/excel', async (req, res) => {
 router.post('/import/excel', upload.single('file'), async (req, res) => {
     try {
         if (!req.file) {
-            return res.status(400).json({ success: false, error: 'Kripya Excel file (.xlsx, .xls, .csv) upload karein.' });
+            return res.status(400).json({ success: false, error: 'Kripya Excel file (.xlsx, .csv) upload karein.' });
         }
         const result = await importCustomersFromExcel(req.file.buffer, req.file.originalname, req.user.UserID);
         res.json(result);
     } catch (err) {
         console.error('Error importing customer excel:', err);
-        res.status(500).json({ success: false, error: err.message });
+        res.status(err.status || 500).json({ success: false, error: err.message });
     }
 });
 
@@ -1006,7 +1006,7 @@ router.post('/', async (req, res) => {
                 )
             `, {
                 name: trimmedName,
-                phone: Phone ? Phone.trim() : null,
+                phone: cleanPhone || null,
                 aadhaar: cleanAadhaar,
                 email: Email ? Email.trim() : null,
                 address: Address ? Address.trim() : null,
@@ -1211,7 +1211,7 @@ router.put('/:id', async (req, res) => {
             id: custId,
             userId,
             name: trimmedName,
-            phone: Phone ? Phone.trim() : null,
+            phone: cleanPhone || null,
             aadhaar: cleanAadhaar,
             email: Email ? Email.trim() : null,
             address: Address ? Address.trim() : null,

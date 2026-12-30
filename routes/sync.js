@@ -1229,6 +1229,13 @@ router.post('/exchange', (req, res) => {
 const LAN_BUNDLE_SKIP_DIRS = new Set([
     'database/data', 'logs', 'uploads', 'backups', 'temp_update_extract', 'scratch', 'dist', 'build', 'tmp'
 ]);
+const LAN_BUNDLE_SKIP_FILES = new Set([
+    'config/telemetry-admin.local.json',
+    'config/licenses.json',
+    'config/personal_keys_history.json',
+    'config/node-path.txt',
+    'telemetry-worker/.dev.vars'
+]);
 const LAN_BUNDLE_SKIP_EXTENSIONS = ['.db', '.db-wal', '.db-shm', '.db-journal', '.log', '.zip'];
 let cachedLanBundle = { version: null, fingerprint: null, buf: null, etag: null };
 
@@ -1246,6 +1253,7 @@ function getLanBundleSourceFingerprint(rootDir) {
                 if (LAN_BUNDLE_SKIP_DIRS.has(entry.name.toLowerCase()) || LAN_BUNDLE_SKIP_DIRS.has(normalizedPath)) continue;
                 walk(fullPath);
             } else if (entry.isFile()) {
+                if (LAN_BUNDLE_SKIP_FILES.has(normalizedPath)) continue;
                 const lowerName = entry.name.toLowerCase();
                 if (LAN_BUNDLE_SKIP_EXTENSIONS.some((ext) => lowerName.endsWith(ext))) continue;
                 const stat = fs.statSync(fullPath);
@@ -1323,6 +1331,7 @@ router.get('/update-bundle', (req, res) => {
         if (!cachedLanBundle.buf || cachedLanBundle.version !== ver || cachedLanBundle.fingerprint !== fingerprint) {
             const { createZipFromFolder } = require('../utils/zip');
             const zipBuf = createZipFromFolder(rootDir, {
+                skip: [...LAN_BUNDLE_SKIP_FILES],
                 skipDirs: [...LAN_BUNDLE_SKIP_DIRS],
                 skipExtensions: LAN_BUNDLE_SKIP_EXTENSIONS
             });

@@ -125,7 +125,17 @@
         }
     }
 
+    function isCurrentUserStaffBlockedFromUpdate() {
+        try {
+            const u = window.currentUser || JSON.parse(localStorage.getItem('user') || 'null');
+            return Boolean(u && u.Role === 'Staff');
+        } catch (_) {
+            return false;
+        }
+    }
+
     function renderDashboardUpdateBanner(info) {
+        if (isCurrentUserStaffBlockedFromUpdate()) return;
         if (isDeferredVersion(info)) return;
         let container = document.getElementById('dashboardUpdateNotificationBanner');
         if (!container) {
@@ -186,6 +196,7 @@
     window.checkLiveUpdate = checkLiveUpdate;
 
     function renderUpdateBanner(info) {
+        if (isCurrentUserStaffBlockedFromUpdate()) return;
         if (currentTargetUpdateInfo && currentTargetUpdateInfo.latestVersion !== info.latestVersion) {
             updateStageState = {
                 ready: false,

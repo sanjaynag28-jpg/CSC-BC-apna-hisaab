@@ -1436,7 +1436,7 @@ async function applyCodeUpdateViaZip(expectedVersion, options = {}) {
         state.stagedVersion = null;
         staged = null;
     }
-    if (staged && compareVersions(staged.version, expectedVersion) === 0) {
+    if (staged && compareVersions(staged.version, expectedVersion) === 0 && options.stageOnly !== false) {
         state.stagedVersion = staged.version;
         state.updateReady = true;
         state.downloadedBytes = state.totalBytes;
@@ -1604,26 +1604,63 @@ async function checkForUpdate() {
         // warna agent Master se aage/peechhe ho kar shared-data sync toot sakta
         // hai. Master par LAN updates OFF ho to bhi agent GitHub nahi jayega.
         const lanCtx = getLanUpdateContext();
+        if (!lanCtx && isAgentReplicaMode()) {
+            state.lastCheckedAt = new Date().toISOString();
+            state.latestVersion = localInfo.version;
+            state.lastResult = 'lan-update-disabled';
+            return {
+                success: true,
+                hasUpdate: false,
+                source: 'LAN',
+                currentVersion: state.currentVersion,
+                latestVersion: localInfo.version,
+                notes: 'Agent PC par LAN auto-update OFF hai (GitHub fallback suraksha ke liye band hai).'
+            };
+        }
         if (lanCtx) {
             let lanCandidate = null;
             let lanError = null;
-            try {
+            const fetchLanManifest = async (url) => {
                 const ctrl = new AbortController();
                 const timer = setTimeout(() => ctrl.abort(), 2500);
-                const lanRes = await fetch(`${lanCtx.masterUrl}/api/sync/update-manifest`, {
-                    headers: { 'X-Sync-Key': lanCtx.syncKey },
-                    signal: ctrl.signal
-                }).finally(() => clearTimeout(timer));
-                if (!lanRes.ok) {
-                    lanError = `Master manifest HTTP ${lanRes.status}`;
-                } else {
-                    lanCandidate = await lanRes.json().catch(() => null);
+                try {
+                    const lanRes = await fetch(`${url}/api/sync/update-manifest`, {
+                        headers: { 'X-Sync-Key': lanCtx.syncKey },
+                        signal: ctrl.signal
+                    });
+                    if (!lanRes.ok) {
+                        return { err: `Master manifest HTTP ${lanRes.status}` };
+                    }
+                    return { data: await lanRes.json().catch(() => null) };
+                } catch (err) {
+                    return {
+                        err: (err && err.name === 'AbortError')
+                            ? 'Master timeout (2.5s)'
+                            : (err && err.message ? err.message : 'Master unreachable')
+                    };
+                } finally {
+                    clearTimeout(timer);
                 }
-            } catch (err) {
-                lanError = (err && err.name === 'AbortError')
-                    ? 'Master timeout (2.5s)'
-                    : (err && err.message ? err.message : 'Master unreachable');
+            };
+
+            let manifestRes = await fetchLanManifest(lanCtx.masterUrl);
+            if (!manifestRes.data) {
+                // Subah PC on hone par agar Master PC ka IP badal gaya ho to turant auto-rediscover karke retry karein
+                try {
+                    const { getDb } = require('../database/db');
+                    const { getSyncConfigSync } = require('../database/syncSchema');
+                    const { rediscoverPairedMasterUrl } = require('./lanSync');
+                    const db = getDb();
+                    const cfg = getSyncConfigSync(db);
+                    const newMasterUrl = await rediscoverPairedMasterUrl(db, cfg, { force: true });
+                    if (newMasterUrl) {
+                        lanCtx.masterUrl = newMasterUrl;
+                        manifestRes = await fetchLanManifest(newMasterUrl);
+                    }
+                } catch (_) { }
             }
+            lanCandidate = manifestRes.data || null;
+            lanError = manifestRes.err || null;
 
             if (lanCandidate && lanCandidate.lanUpdateEnabled === false) {
                 // Master ne LAN updates OFF rakhe hain -> agent ke liye koi
@@ -2737,10 +2774,77 @@ if (require.main === module) {
         });
 }
 
+function isAutoUpdateDisabledFromEnvOrFile() {
+    if (String(process.env.AUTO_UPDATE_DISABLED || '').toLowerCase() === 'true') return true;
+    try {
+        const envPath = path.join(ROOT_DIR, '.env');
+        if (fs.existsSync(envPath)) {
+            const raw = fs.readFileSync(envPath, 'utf8');
+            if (/^\s*AUTO_UPDATE_DISABLED\s*=\s*true\s*$/im.test(raw)) return true;
+        }
+    } catch (_) { }
+    return false;
+}
+
+async function runColdStartUpdateBeforeBoot() {
+    if (isAutoUpdateDisabledFromEnvOrFile()) return { skipped: true, reason: 'disabled' };
+    const localInfo = getLocalVersionInfo();
+    const updateSplash = (detail, pct = 10) => {
+        try {
+            const { writeStartupStatus } = require('./startupStatus');
+            writeStartupStatus({
+                pct,
+                step: 1,
+                stage: 'updating',
+                title: 'Naya Update Check Ho Raha Hai...',
+                detail,
+                version: localInfo.version
+            });
+        } catch (_) { }
+    };
+
+    try {
+        updateSplash(
+            isAgentReplicaMode()
+                ? 'Main PC (Master) se latest update check ho raha hai...'
+                : 'Server start se pehle latest update check ho raha hai...',
+            8
+        );
+        const check = await checkForUpdate();
+        if (!check || !check.success) {
+            const reason = (check && check.error) ? check.error : 'offline';
+            logUpdate(`[ColdStart] Update check skipped (${reason}); starting current v${localInfo.version}.`);
+            return { skipped: true, reason };
+        }
+        if (!check.hasUpdate) {
+            logUpdate(`[ColdStart] Up to date (v${localInfo.version}).`);
+            return { success: true, updated: false, currentVersion: localInfo.version };
+        }
+        updateSplash(`Naya update v${check.latestVersion} download aur install ho raha hai...`, 20);
+        logUpdate(`[ColdStart] New update found (v${localInfo.version} -> v${check.latestVersion}, source=${check.source || 'GitHub'}). Applying before server start...`);
+        const res = await runSilentAutoUpdate({
+            force: true,
+            allowImmediateApply: true,
+            restartOnUpdate: false,
+            isCli: true
+        });
+        if (res && res.updated) {
+            logUpdate(`[ColdStart] Applied v${res.fromVersion} -> v${res.toVersion} before server start!`);
+        } else {
+            logUpdate(`[ColdStart] Apply did not complete: ${(res && (res.error || res.reason)) || 'unknown'}`);
+        }
+        return res;
+    } catch (err) {
+        logUpdate(`[ColdStart] Skipped due to error: ${err.message}`);
+        return { skipped: true, error: err.message };
+    }
+}
+
 module.exports = {
     state,
     checkForUpdate,
     runSilentAutoUpdate,
+    runColdStartUpdateBeforeBoot,
     compareVersions,
     isUpdateAvailable,
     isRemoteInfoForBranch,

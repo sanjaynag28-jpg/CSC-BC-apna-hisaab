@@ -19,9 +19,6 @@ function onLanSyncRoleChange(fromUserAction = false) {
     show('lanSyncPeersBox', isMaster);
     if (isMaster && typeof loadLanSyncPeers === 'function') loadLanSyncPeers();
     if (fromUserAction && isAgent && typeof window.showServerModePickerModal === 'function') {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        window.currentUser = null;
         window.showServerModePickerModal();
         const sharedBtn = document.getElementById('smpSharedPcBtn');
         if (sharedBtn) sharedBtn.click();

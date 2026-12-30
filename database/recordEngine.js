@@ -423,7 +423,7 @@ async function updateServiceRecord(recordId, input, userId) {
         let fetchedServiceName = null;
         if (cur.ServiceID) {
             try {
-                const sRes = await tQuery(`SELECT ServiceName FROM ServiceDefinitions WHERE ServiceID = @sid`, { sid: cur.ServiceID });
+                const sRes = await tQuery(`SELECT ServiceName FROM CSCServices WHERE ServiceID = @sid`, { sid: cur.ServiceID });
                 fetchedServiceName = sRes.recordset?.[0]?.ServiceName || null;
             } catch (_) { }
         }

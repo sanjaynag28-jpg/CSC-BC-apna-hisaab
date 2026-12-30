@@ -384,8 +384,9 @@ async function postToWorker(endpointPath, body, { endpoint, ingestKey, adminKey,
     if (ingestKey || cfg.ingestKey) headers['X-Ingest-Key'] = ingestKey || cfg.ingestKey;
     if (adminKey || cfg.adminKey) headers['X-Admin-Key'] = adminKey || cfg.adminKey;
 
+    const timeoutMs = String(endpointPath || '').startsWith('/api/admin/') ? 15000 : 8000;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
         const res = await fetch(`${base}${endpointPath}`, {
             method,

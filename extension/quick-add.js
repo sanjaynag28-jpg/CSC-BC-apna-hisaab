@@ -88,7 +88,10 @@
     if (!s) {
       try {
         const r = await chrome.storage.local.get("cspCustomerSessionFallback");
-        s = r.cspCustomerSessionFallback || null;
+        const fb = r.cspCustomerSessionFallback || null;
+        if (fb && (!fb.savedAt || Date.now() - Number(fb.savedAt) < 30 * 60 * 1000)) {
+          s = fb;
+        }
       } catch (_) { }
     }
     return s || {};
@@ -218,14 +221,30 @@
     if (parentIdEl) parentIdEl.value = "";
   }
 
+  function isDummyMobileQuick(phone) {
+    const d = String(phone || "").replace(/\D/g, "");
+    if (d.length === 0 || /^0+$/.test(d)) return true;
+    if (d.length < 10) return false;
+    const l10 = d.slice(-10);
+    if (/^[0-5]\d{9}$/.test(l10)) return true;
+    if (/^(\d)\1{9}$/.test(l10) || /^\d{1,4}0{6,}$/.test(l10) || /^(\d)\1{4}(\d)\2{4}$/.test(l10) || /^(\d{2})\1{4}$/.test(l10)) return true;
+    if (/^(?:94000000|99999999|90000000|80000000|70000000|60000000|98765432)\d{2}$/.test(l10)) return true;
+    if (["1234567890", "0123456789", "9876543210", "0987654321", "9988776655", "9876598765"].includes(l10)) return true;
+    return false;
+  }
+
   // Project ka handleCustomerPhoneOrNameChange() - same /api/customers/check-phone
   async function runPhoneCheck() {
     const phone = String(mobileInput?.value || "").replace(/\D/g, "").slice(-10);
     const name = String(nameInput?.value || "").trim();
     const seq = ++phoneCheckSeq;
 
-    if (!phone || phone.length < 10) {
-      setCheck(phoneFeedbackEl, "", "");
+    if (!phone || phone.length < 10 || isDummyMobileQuick(phone)) {
+      if (phone && phone.length === 10 && isDummyMobileQuick(phone)) {
+        setCheck(phoneFeedbackEl, "warn", "ℹ️ Dummy mobile number — Customer me save nahi hoga.");
+      } else {
+        setCheck(phoneFeedbackEl, "", "");
+      }
       closeFamilySection();
       phoneBlocked = false;
       refreshSaveState();
@@ -411,6 +430,7 @@
     const cleanAadhaar = String(aadhaarInput?.value || "").replace(/\D/g, "");
     let phone = String(mobileInput?.value || "").replace(/\D/g, "");
     if (phone.length > 10) phone = phone.slice(-10);
+    if (phone && isDummyMobileQuick(phone)) phone = "";
 
     if (!name) {
       showFeedback("error", "⚠ Customer Name likhna zaroori hai.");

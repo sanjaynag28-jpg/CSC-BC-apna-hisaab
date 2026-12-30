@@ -429,9 +429,10 @@
                 return;
             }
 
-            // 2. Mobile (10 digits starting with 6-9)
+            // 2. Mobile (10 digits starting with 6-9, skipping dummy/placeholder numbers)
             if (digits.length === 10 && /^[6-9]\d{9}$/.test(digits)) {
-                if (/mobile|phone|contact|cel|मोबाइल|फोन|दूरभाष/i.test(cleanLabel) || !/aadhaar|uid|pincode|pin|code|amount|fee/i.test(cleanLabel)) {
+                const isDummyFormMob = /^(\d)\1{9}$/.test(digits) || /^\d{1,4}0{6,}$/.test(digits) || /^(\d)\1{4}(\d)\2{4}$/.test(digits) || /^(\d{2})\1{4}$/.test(digits) || /^(?:94000000|99999999|90000000|80000000|70000000|60000000|98765432)\d{2}$/.test(digits) || ['1234567890','9876543210','9988776655','9876598765'].includes(digits);
+                if (!isDummyFormMob && (/mobile|phone|contact|cel|मोबाइल|फोन|दूरभाष/i.test(cleanLabel) || !/aadhaar|uid|pincode|pin|code|amount|fee/i.test(cleanLabel))) {
                     pushFormMemory('mobile', digits);
                     return;
                 }
@@ -508,17 +509,17 @@
 
         const isValid = (d) => typeof d === 'string' && d.length === 12 && d.endsWith(last4) && !/^0{12}$/.test(d);
 
-        // 0. Window in-memory check
-        if (window.__cm_last_aadhaar && isValid(window.__cm_last_aadhaar)) {
+        // 0. Window in-memory check (25 min TTL)
+        if (window.__cm_last_aadhaar && (Date.now() - (window.__cm_last_aadhaar_at || 0) < 25 * 60 * 1000) && isValid(window.__cm_last_aadhaar)) {
             return window.__cm_last_aadhaar;
         }
 
         try {
-            // 1. Direct last4 key match from sessionStorage or localStorage
+            // 1. Direct last4 key match from sessionStorage or localStorage (25 min TTL)
             const stored = sessionStorage.getItem('cm_aadhaar_' + last4) || localStorage.getItem('cm_aadhaar_' + last4);
             if (stored) {
                 const parsed = JSON.parse(stored);
-                if (parsed.fullAadhaar && isValid(parsed.fullAadhaar)) {
+                if (parsed.fullAadhaar && (!parsed.time || Date.now() - parsed.time < 25 * 60 * 1000) && isValid(parsed.fullAadhaar)) {
                     return parsed.fullAadhaar;
                 }
             }
@@ -2212,11 +2213,13 @@
         const bank = String(document.getElementById('cm_f_bank')?.value || originalData.BankName || originalData.PortalName || '').replace(/^[\s:\-–—#=]+/, '').trim();
         const extraVal = document.getElementById('cm_f_extra')?.value;
 
-        // Multi-Customer Form Memory: overlay me user ne fill kiya data memory me store karo (next customer ke liye)
+        // Multi-Customer Form Memory: overlay me user ne fill kiya data memory me store karo (dummy mobile skip!)
         try {
-            pushFormMemory('fullName', String(name || ''));
-            pushFormMemory('mobile', String(mobile || ''));
-            pushFormMemory('ack', String(rrn || ''));
+            const cleanMobMem = String(mobile || '').replace(/\D/g, '').slice(-10);
+            const isDummyMobMem = !cleanMobMem || cleanMobMem.length !== 10 || /^[0-5]/.test(cleanMobMem) || /^(\d)\1{9}$/.test(cleanMobMem) || /^\d{1,4}0{6,}$/.test(cleanMobMem) || /^94000000\d{2}$/.test(cleanMobMem) || /^99999999\d{2}$/.test(cleanMobMem) || ['1234567890','9876543210'].includes(cleanMobMem);
+            if (name && name !== 'Walk-in Customer') pushFormMemory('fullName', String(name));
+            if (!isDummyMobMem) pushFormMemory('mobile', cleanMobMem);
+            if (type === 'CSC' && rrn) pushFormMemory('ack', String(rrn));
         } catch (e) { }
 
         if (type === 'BILL_PAYMENT') {
@@ -3414,20 +3417,24 @@
     // AUTO-CLOSE CONSENT CALLBACK TAB (http://localhost:9009/consent/callback)
     // ========================================================================
     (function initConsentCallbackAutoClose() {
+        if (window.top !== window) return;
         const host = (location.hostname || '').toLowerCase();
         const path = (location.pathname || '').toLowerCase();
         if ((host !== 'localhost' && host !== '127.0.0.1') || location.port !== '9009' || !path.startsWith('/consent/callback')) {
             return;
         }
         let closed = false;
+        let obs = null;
         function checkAndClose() {
             if (closed) return;
             const txt = (document.body?.innerText || '').replace(/\s+/g, ' ').trim();
             if (/authentication\s+successful/i.test(txt) && /you\s+can\s+close\s+this\s+window\s+now/i.test(txt)) {
                 closed = true;
+                try { if (obs) obs.disconnect(); } catch (_) { }
                 setTimeout(() => {
                     try {
                         chrome.runtime.sendMessage({ action: 'CLOSE_SELF_TAB' }, () => {
+                            void chrome.runtime.lastError;
                             try { window.close(); } catch (_) { }
                         });
                     } catch (_) {
@@ -3436,14 +3443,19 @@
                 }, 600);
             }
         }
+        const attachObserver = () => {
+            if (closed || !document.body || obs) return;
+            obs = new MutationObserver(checkAndClose);
+            obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+        };
         if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', checkAndClose);
+            document.addEventListener('DOMContentLoaded', () => {
+                checkAndClose();
+                attachObserver();
+            });
         } else {
             checkAndClose();
-        }
-        if (document.body) {
-            const obs = new MutationObserver(checkAndClose);
-            obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+            attachObserver();
         }
     })();
 

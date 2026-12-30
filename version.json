@@ -1,14 +1,14 @@
 {
-  "version": "1.0.188",
+  "version": "1.0.189",
   "critical": false,
   "releasedAt": "2026-12-30",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Permanent dummy phone lock across DB triggers, LAN Sync, Excel import, AEPS grabber, and BC relink (silently NULL in Customers, zero interruption to saving).",
+  "notes": "Full audit fixes: morning cold-start update before server boot (Master/Standalone/Agent with IP rediscovery), dummy phone lock across all 5 tables & slips, Extension v1.3.154 stale/proxy/dummy fixes, LAN sync FK/UPDATE guards, Staff /sync/run-now fix.",
   "checksums": {
     "server.js": "79d8627437506c24e275d0fa8d6369dec22b1fb031df2fbc846f3b03744faa17",
-    "package.json": "e5f06d951bf64a5a65e035014a907d7c9c3a9d89903919e0fd516e28240d05d7",
-    "package-lock.json": "6a91489196efddddb63e358e67a226a4715a942c8701c33744888d8cc40fbc02",
+    "package.json": "0ddf63015756c51add25aa758e61264aa2de4db5a2aa22353a87b875048d2158",
+    "package-lock.json": "d4569809d76fd7e6599db8122c3e3f1d30e7b9884e551d3e1e688611c7ba363b",
     "database/sqlite_schema.sql": "fa7a66eaf221a52fb388fee22b5881eb05a7095015c6fcda878e89d0e9db9fd0",
     "database/db.js": "1f04e213661dda5515ed02d3bec8c08303a27f880b6c441107dfd2709734c1e3"
   }
