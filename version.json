@@ -1,12 +1,12 @@
 {
-  "version": "1.0.191",
+  "version": "1.0.192",
   "critical": false,
-  "releasedAt": "2026-12-30",
+  "releasedAt": "2026-12-31",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Add 72h Customer Live Status Portal agent with Central Master Policy enforcement, Khatabook running balance & red/green styling, topbar Grahak Status link, and auto-cleanup of developer-only worker folders on client PCs.",
+  "notes": "Online Service Requests inbox with 2-way customer chat and Blue Tick (Seen), merged customer portal polling to cut Cloudflare Free Tier usage, 3-step Hindi Customer Live Status Portal wizard, and updated server route.",
   "checksums": {
-    "server.js": "3d0bda2f9474ee1e56e45c13f6ab0b5ab8e8ba91521c522eb4360f7be410c8da",
+    "server.js": "5d5a2abddbbaf7ec39c9584c923b59df28e319bbcf21e61d87641bbe1c688f74",
     "package.json": "dfa9744acff1200d6dd8ccd61256d1f0b1936c74e84c4dfa9a03902c28ab71d1",
     "package-lock.json": "3c38029c47153991e8d877ca596f12afdbab8b71f06a79dac18fd70a6c3658a1",
     "database/sqlite_schema.sql": "fa7a66eaf221a52fb388fee22b5881eb05a7095015c6fcda878e89d0e9db9fd0",
