@@ -1,15 +1,15 @@
 {
-  "version": "1.0.186",
+  "version": "1.0.187",
   "critical": false,
-  "releasedAt": "2026-12-29",
+  "releasedAt": "2026-12-30",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Fleet Monitor: PAC Entries Show More popup with full PAC counts (Total, Available, Hold, Used, Today/Yesterday/Month Used) synced from all PCs.",
+  "notes": "LAN Sync: 3-layer automatic Master IP rediscovery (hostname, UDP broadcast 41234, HTTP subnet scan) with ping-paired endpoint and instant retry after router/Wi-Fi/IP changes.",
   "checksums": {
     "server.js": "79d8627437506c24e275d0fa8d6369dec22b1fb031df2fbc846f3b03744faa17",
     "package.json": "e5f06d951bf64a5a65e035014a907d7c9c3a9d89903919e0fd516e28240d05d7",
     "package-lock.json": "6a91489196efddddb63e358e67a226a4715a942c8701c33744888d8cc40fbc02",
     "database/sqlite_schema.sql": "fa7a66eaf221a52fb388fee22b5881eb05a7095015c6fcda878e89d0e9db9fd0",
-    "database/db.js": "4c328bbc16d403d5c00d9f1f77c8da07803438a98fe8c33b98246b7971c81f87"
+    "database/db.js": "e23f5cd04c5578c49453fdee77ca86e1c8ede5c035422d291c6f2b84d3056e98"
   }
 }

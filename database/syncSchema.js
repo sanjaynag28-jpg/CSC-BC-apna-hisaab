@@ -80,6 +80,7 @@ function ensureSyncSchema(db) {
             "SyncRole" TEXT NOT NULL DEFAULT 'STANDALONE',
             "AgentCode" TEXT DEFAULT '',
             "MasterUrl" TEXT DEFAULT '',
+            "MasterPcName" TEXT DEFAULT '',
             "SyncKey" TEXT DEFAULT '',
             "SyncUserId" INTEGER NOT NULL DEFAULT 1,
             "LastSyncAt" TEXT DEFAULT NULL,
@@ -101,6 +102,9 @@ function ensureSyncSchema(db) {
         }
         if (!cfgCols.includes('lanupdateenabled')) {
             db.exec('ALTER TABLE "LanSyncConfig" ADD COLUMN "LanUpdateEnabled" INTEGER NOT NULL DEFAULT 1');
+        }
+        if (!cfgCols.includes('masterpcname')) {
+            db.exec('ALTER TABLE "LanSyncConfig" ADD COLUMN "MasterPcName" TEXT DEFAULT \'\'');
         }
     } catch (_) { }
 
@@ -274,6 +278,7 @@ function getSyncConfigSync(db) {
                 syncRole: String(row.SyncRole || 'STANDALONE').toUpperCase(),
                 agentCode: String(row.AgentCode || '').trim(),
                 masterUrl: String(row.MasterUrl || '').trim().replace(/\/+$/, ''),
+                masterPcName: String(row.MasterPcName || '').trim(),
                 syncKey: String(row.SyncKey || '').trim(),
                 syncUserId: Number(row.SyncUserId || 1),
                 lastSyncAt: row.LastSyncAt || null,
@@ -290,6 +295,7 @@ function getSyncConfigSync(db) {
         syncRole: 'STANDALONE',
         agentCode: '',
         masterUrl: '',
+        masterPcName: '',
         syncKey: '',
         syncUserId: 1,
         lastSyncAt: null,

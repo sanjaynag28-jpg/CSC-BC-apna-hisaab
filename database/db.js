@@ -1091,6 +1091,22 @@ async function switchActiveDb(mode, extraMeta = {}) {
     });
 }
 
+function updateSyncModeMeta(patch = {}) {
+    try {
+        const prev = readSyncMode();
+        const next = {
+            ...prev,
+            ...patch,
+            updatedAt: new Date().toISOString()
+        };
+        fs.mkdirSync(path.dirname(syncModePath), { recursive: true });
+        fs.writeFileSync(syncModePath, JSON.stringify(next, null, 2));
+        return next;
+    } catch (_) {
+        return null;
+    }
+}
+
 module.exports = {
     getDb,
     getMachineDb,
@@ -1115,5 +1131,6 @@ module.exports = {
     runWithDbPath,
     ensureUserDbInitialized,
     readSyncMode,
+    updateSyncModeMeta,
     switchActiveDb
 };

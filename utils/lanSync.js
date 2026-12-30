@@ -9,8 +9,14 @@
  */
 
 const os = require('os');
-const { getDb } = require('../database/db');
+const dgram = require('dgram');
+const { getDb, readSyncMode, updateSyncModeMeta } = require('../database/db');
 const { SYNC_TABLES, ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
+
+const LAN_UDP_DISCOVERY_PORT = 41234;
+const LAN_UDP_PING_MSG = 'CMBC_DISCOVER_V1';
+const LAN_UDP_REPLY_TYPE = 'CMBC_MASTER_V1';
+let udpBeaconSocket = null;
 
 const MODULE_PREFIXES = {
     CSCApplications: { mod: 'CSC', prefix: 'CSC' },
@@ -1098,6 +1104,7 @@ function processMasterExchange(body, meta = {}) {
             tombstones: serverTombstones,
             shopProfile,
             masterVersion,
+            masterPcName: os.hostname() || '',
             lanUpdateEnabled: cfg.lanUpdateEnabled !== false
         };
     });
@@ -1245,9 +1252,25 @@ async function runAgentSyncCycle(options = {}) {
         let lastError = null;
         let rediscoveredMasterThisCycle = false;
         let seenMasterVersion = null;
+        let seenMasterPcName = null;
         let seenLanUpdateEnabled = false;
 
-        for (const plan of plans) {
+        // If previously offline/erroring, probe the saved URL quickly (2s) first so
+        // a changed router/Wi-Fi IP triggers instant auto-rediscovery instead of
+        // waiting up to 60s on a dead TCP socket.
+        if (cfg.lastPeerStatus && !/^ONLINE/i.test(String(cfg.lastPeerStatus))) {
+            const okNow = await probePairedMaster(cfg.masterUrl, cfg.syncKey, 2000);
+            if (!okNow) {
+                rediscoveredMasterThisCycle = true;
+                const newMasterUrl = await rediscoverPairedMasterUrl(db, cfg);
+                if (newMasterUrl) {
+                    cfg.masterUrl = newMasterUrl;
+                }
+            }
+        }
+
+        for (let pIdx = 0; pIdx < plans.length; pIdx++) {
+            const plan = plans[pIdx];
             const body = {
                 agentCode: cfg.agentCode,
                 username: agentUsername,
@@ -1273,12 +1296,14 @@ async function runAgentSyncCycle(options = {}) {
                 });
             } catch (err) {
                 // Router / Wi-Fi badalne par Master PC ka IP change ho sakta hai:
-                // paired SyncKey ke saath current subnet par Master ko auto-rediscover karein.
+                // paired SyncKey ke saath current network par Master ko auto-rediscover karke
+                // SAME failed plan ko turant retry karein (skip nahi!).
                 if (!rediscoveredMasterThisCycle) {
                     rediscoveredMasterThisCycle = true;
                     const newMasterUrl = await rediscoverPairedMasterUrl(db, cfg);
                     if (newMasterUrl) {
                         cfg.masterUrl = newMasterUrl;
+                        pIdx--;
                         continue;
                     }
                 }
@@ -1288,7 +1313,19 @@ async function runAgentSyncCycle(options = {}) {
                 clearTimeout(timer);
             }
 
-            if (!resp.ok) {
+            const contentType = String(resp.headers.get('content-type') || '');
+            if (!resp.ok || !contentType.includes('application/json')) {
+                // Agar naye router ne purani IP kisi aur device/server ko de di ho (404 / non-JSON),
+                // tab bhi auto-rediscover karke retry karein.
+                if (!rediscoveredMasterThisCycle && (resp.status === 404 || !contentType.includes('application/json'))) {
+                    rediscoveredMasterThisCycle = true;
+                    const newMasterUrl = await rediscoverPairedMasterUrl(db, cfg);
+                    if (newMasterUrl) {
+                        cfg.masterUrl = newMasterUrl;
+                        pIdx--;
+                        continue;
+                    }
+                }
                 const errJson = await resp.json().catch(() => ({}));
                 lastError = new Error(errJson.error || `HTTP ${resp.status}`);
                 break;
@@ -1327,6 +1364,7 @@ async function runAgentSyncCycle(options = {}) {
             // from the first timestamp guarantees nothing is skipped.
             if (!pullWatermark && payload.serverNow) pullWatermark = payload.serverNow;
             if (payload.masterVersion) seenMasterVersion = payload.masterVersion;
+            if (payload.masterPcName) seenMasterPcName = String(payload.masterPcName).trim();
             if (payload.lanUpdateEnabled !== undefined) seenLanUpdateEnabled = Boolean(payload.lanUpdateEnabled);
         }
 
@@ -1338,11 +1376,16 @@ async function runAgentSyncCycle(options = {}) {
         }
 
         const summary = `Pulled ${totalApplied}, deleted ${totalDeleted}, confirmed ${totalConfirmed} SNs`;
+        const effectivePcName = seenMasterPcName || cfg.masterPcName || '';
         db.prepare(`
             UPDATE "LanSyncConfig"
-            SET "LastSyncAt" = ?, "LastPushAt" = ?, "LastPeerStatus" = 'ONLINE', "LastSyncSummary" = ?
+            SET "LastSyncAt" = ?, "LastPushAt" = ?, "LastPeerStatus" = 'ONLINE', "LastSyncSummary" = ?,
+                "MasterPcName" = CASE WHEN ? <> '' THEN ? ELSE "MasterPcName" END
             WHERE "ConfigID" = 1
-        `).run(pullWatermark || pullSince || getNowLocalSql(db), pushNow, summary);
+        `).run(pullWatermark || pullSince || getNowLocalSql(db), pushNow, summary, effectivePcName, effectivePcName);
+        if (seenMasterPcName && seenMasterPcName !== cfg.masterPcName) {
+            updateSyncModeMeta({ masterUrl: cfg.masterUrl, masterPcName: seenMasterPcName });
+        }
         invalidateSyncConfigCache();
         if (onSyncApplied && (totalApplied > 0 || totalConfirmed > 0 || totalDeleted > 0)) {
             try { onSyncApplied({ appliedCount: totalApplied, confirmedCount: totalConfirmed, deletedCount: totalDeleted }); } catch (_) { }
@@ -1531,8 +1574,67 @@ async function syncAndRefreshSn(table, pkCol, pkVal, targetObj, options = {}) {
     return syncRes;
 }
 
+function getSubnetBroadcast(ip, netmask) {
+    const a = String(ip || '').split('.').map(Number);
+    const m = String(netmask || '255.255.255.0').split('.').map(Number);
+    if (a.length !== 4 || m.length !== 4 || a.some(Number.isNaN) || m.some(Number.isNaN)) return null;
+    return a.map((oct, idx) => (oct | (~m[idx] & 255))).join('.');
+}
+
+function startUdpBeaconResponder() {
+    if (udpBeaconSocket) return;
+    try {
+        const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+        sock.on('error', () => {
+            try { sock.close(); } catch (_) { }
+            if (udpBeaconSocket === sock) udpBeaconSocket = null;
+        });
+        sock.on('message', (msg, rinfo) => {
+            try {
+                if (!msg || String(msg).trim() !== LAN_UDP_PING_MSG) return;
+                const db = getDb();
+                const cfg = getSyncConfigSync(db);
+                if (!cfg.syncEnabled || cfg.syncRole !== 'MASTER') return;
+                let shopName = '';
+                try {
+                    const u = db.prepare('SELECT "ShopName", "OwnerName" FROM "Users" WHERE "UserID" = ? LIMIT 1').get(cfg.syncUserId || 1);
+                    shopName = (u && (u.ShopName || u.OwnerName)) ? String(u.ShopName || u.OwnerName) : '';
+                } catch (_) { }
+                const payload = Buffer.from(JSON.stringify({
+                    type: LAN_UDP_REPLY_TYPE,
+                    isMaster: true,
+                    port: Number(process.env.PORT || 4000),
+                    pcName: os.hostname() || 'Main-PC',
+                    shopName: shopName || 'Main Shop'
+                }));
+                sock.send(payload, rinfo.port, rinfo.address, () => { });
+            } catch (_) { }
+        });
+        sock.bind(LAN_UDP_DISCOVERY_PORT, '0.0.0.0', () => {
+            try { sock.setBroadcast(true); } catch (_) { }
+            if (typeof sock.unref === 'function') sock.unref();
+        });
+        udpBeaconSocket = sock;
+    } catch (_) {
+        udpBeaconSocket = null;
+    }
+}
+
 function startLanSyncBackgroundLoop() {
+    startUdpBeaconResponder();
     if (syncTimer) clearInterval(syncTimer);
+    // Boot ke turant 2 sec baad sync/reconnect try karein (15s wait na karein).
+    const bootTimer = setTimeout(() => {
+        try {
+            const db = getDb();
+            const cfg = getSyncConfigSync(db);
+            if (cfg.syncEnabled && cfg.syncRole === 'AGENT' && cfg.masterUrl) {
+                runAgentSyncCycle().catch(() => { });
+            }
+        } catch (_) { }
+    }, 2000);
+    if (typeof bootTimer.unref === 'function') bootTimer.unref();
+
     syncTimer = setInterval(() => {
         try {
             const db = getDb();
@@ -1545,10 +1647,10 @@ function startLanSyncBackgroundLoop() {
     if (typeof syncTimer.unref === 'function') syncTimer.unref();
 }
 
-async function probeMasterBeacon(baseUrl) {
+async function probeMasterBeacon(baseUrl, timeoutMs = 1200) {
     try {
         const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 650);
+        const t = setTimeout(() => ctrl.abort(), timeoutMs);
         const r = await fetch(`${baseUrl}/api/sync/beacon`, { signal: ctrl.signal });
         clearTimeout(t);
         if (!r.ok) return null;
@@ -1564,7 +1666,107 @@ async function probeMasterBeacon(baseUrl) {
     return null;
 }
 
-async function discoverMastersOnLan(port = 4000) {
+async function probePairedMaster(baseUrl, syncKey, timeoutMs = 2000) {
+    if (!baseUrl || !syncKey) return null;
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+        const r = await fetch(`${baseUrl}/api/sync/ping-paired`, {
+            headers: { 'X-Sync-Key': syncKey },
+            signal: ctrl.signal
+        });
+        if (!r.ok) return null;
+        const j = await r.json().catch(() => null);
+        if (j && j.success && j.isMaster) return j;
+    } catch (_) {
+    } finally {
+        clearTimeout(t);
+    }
+    return null;
+}
+
+function discoverMastersViaUdp(timeoutMs = 700, defaultPort = 4000) {
+    return new Promise((resolve) => {
+        const foundMap = new Map();
+        let sock = null;
+        let done = false;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            try { if (sock) sock.close(); } catch (_) { }
+            resolve(Array.from(foundMap.values()));
+        };
+        try {
+            sock = dgram.createSocket('udp4');
+            sock.on('error', finish);
+            sock.on('message', (msg, rinfo) => {
+                try {
+                    const data = JSON.parse(String(msg));
+                    if (!data || data.type !== LAN_UDP_REPLY_TYPE || !data.isMaster) return;
+                    const port = Number(data.port) || defaultPort;
+                    const url = `http://${rinfo.address}:${port}`;
+                    if (!foundMap.has(url)) {
+                        foundMap.set(url, {
+                            url,
+                            shopName: data.shopName || 'Main Server',
+                            pcName: data.pcName || rinfo.address
+                        });
+                    }
+                } catch (_) { }
+            });
+            sock.bind(0, '0.0.0.0', () => {
+                try {
+                    sock.setBroadcast(true);
+                    const ping = Buffer.from(LAN_UDP_PING_MSG);
+                    const targets = new Set(['255.255.255.255']);
+                    const ifaces = os.networkInterfaces();
+                    for (const list of Object.values(ifaces)) {
+                        for (const info of (list || [])) {
+                            if (!info || info.internal || info.family !== 'IPv4') continue;
+                            const bcast = getSubnetBroadcast(info.address, info.netmask);
+                            if (bcast) targets.add(bcast);
+                        }
+                    }
+                    for (const tgt of targets) {
+                        sock.send(ping, LAN_UDP_DISCOVERY_PORT, tgt, () => { });
+                    }
+                } catch (_) { }
+            });
+            const timer = setTimeout(finish, timeoutMs);
+            if (typeof timer.unref === 'function') timer.unref();
+        } catch (_) {
+            finish();
+        }
+    });
+}
+
+async function discoverMastersOnLan(port = 4000, preferredPcName = '') {
+    const foundByUrl = new Map();
+    const addHit = (hit) => {
+        if (hit && hit.url && !foundByUrl.has(hit.url)) {
+            foundByUrl.set(hit.url, hit);
+        }
+    };
+
+    // Layer 1: Saved Master hostname (instant NetBIOS/mDNS resolution across IP/router changes)
+    const cleanHost = String(preferredPcName || '').trim().replace(/[^A-Za-z0-9._-]/g, '');
+    if (cleanHost) {
+        const hostCandidates = [`http://${cleanHost}:${port}`];
+        if (!cleanHost.includes('.')) hostCandidates.push(`http://${cleanHost}.local:${port}`);
+        const hostHits = await Promise.all(hostCandidates.map(u => probeMasterBeacon(u, 900)));
+        for (const h of hostHits) addHit(h);
+        if (foundByUrl.size > 0) return Array.from(foundByUrl.values());
+    }
+
+    // Layer 2: Instant UDP broadcast beacon (works across any Wi-Fi/router/hotspot subnet)
+    const udpHits = await discoverMastersViaUdp(750, port);
+    for (const h of udpHits) {
+        const verified = await probeMasterBeacon(h.url, 1000);
+        addHit(verified || h);
+    }
+    if (foundByUrl.size > 0) return Array.from(foundByUrl.values());
+
+    // Layer 3: Fallback HTTP subnet scan (for routers/firewalls blocking UDP broadcast)
     const ifaces = os.networkInterfaces();
     const localIps = new Set();
     const prefixes = new Set();
@@ -1586,55 +1788,68 @@ async function discoverMastersOnLan(port = 4000) {
         }
     }
 
-    const masters = [];
-    for (let i = 0; i < candidates.length; i += 45) {
-        const batch = candidates.slice(i, i + 45);
-        const found = await Promise.all(batch.map(probeMasterBeacon));
-        for (const hit of found) {
-            if (hit) masters.push(hit);
-        }
+    for (let i = 0; i < candidates.length; i += 25) {
+        const batch = candidates.slice(i, i + 25);
+        const found = await Promise.all(batch.map(u => probeMasterBeacon(u, 1200)));
+        for (const hit of found) addHit(hit);
+        if (foundByUrl.size > 0 && preferredPcName) break;
     }
-    return masters;
+    return Array.from(foundByUrl.values());
 }
 
 let lastMasterRediscoveryAt = 0;
-async function rediscoverPairedMasterUrl(db, cfg) {
+let rediscoveryInFlight = null;
+async function rediscoverPairedMasterUrl(db, cfg, options = {}) {
+    if (rediscoveryInFlight) return await rediscoveryInFlight;
     const now = Date.now();
-    if (now - lastMasterRediscoveryAt < 30000) return null;
+    const cooldownMs = options.force ? 0 : 8000;
+    if (now - lastMasterRediscoveryAt < cooldownMs) return null;
     lastMasterRediscoveryAt = now;
-    try {
-        let port = 4000;
+
+    rediscoveryInFlight = (async () => {
         try {
-            const u = new URL(cfg.masterUrl);
-            if (u.port) port = Number(u.port) || 4000;
-        } catch (_) { }
-        const masters = await discoverMastersOnLan(port);
-        for (const m of masters) {
-            if (!m || !m.url || m.url === cfg.masterUrl) continue;
-            const ctrl = new AbortController();
-            const t = setTimeout(() => ctrl.abort(), 2000);
+            let port = 4000;
             try {
-                const r = await fetch(`${m.url}/api/sync/agent-profile`, {
-                    headers: { 'X-Sync-Key': cfg.syncKey || '' },
-                    signal: ctrl.signal
-                });
-                if (r.ok) {
-                    db.prepare('UPDATE "LanSyncConfig" SET "MasterUrl" = ?, "UpdatedAt" = datetime(\'now\', \'localtime\') WHERE "ConfigID" = 1')
-                        .run(m.url);
-                    console.log(`🔄 [LAN Sync] Master IP auto-updated: ${cfg.masterUrl} -> ${m.url}`);
+                const u = new URL(cfg.masterUrl);
+                if (u.port) port = Number(u.port) || 4000;
+            } catch (_) { }
+            const modeInfo = typeof readSyncMode === 'function' ? readSyncMode() : {};
+            const preferredPcName = cfg.masterPcName || modeInfo.masterPcName || '';
+
+            const masters = await discoverMastersOnLan(port, preferredPcName);
+            for (const m of masters) {
+                if (!m || !m.url) continue;
+                const ping = await probePairedMaster(m.url, cfg.syncKey, 2000);
+                if (ping) {
+                    const pcName = String(ping.pcName || m.pcName || preferredPcName || '').trim();
+                    const changed = m.url !== cfg.masterUrl || (pcName && pcName !== cfg.masterPcName);
+                    if (changed) {
+                        db.prepare(`
+                            UPDATE "LanSyncConfig"
+                            SET "MasterUrl" = ?, "MasterPcName" = CASE WHEN ? <> '' THEN ? ELSE "MasterPcName" END,
+                                "UpdatedAt" = datetime('now', 'localtime')
+                            WHERE "ConfigID" = 1
+                        `).run(m.url, pcName, pcName);
+                        invalidateSyncConfigCache();
+                        updateSyncModeMeta({ masterUrl: m.url, ...(pcName ? { masterPcName: pcName } : {}) });
+                        console.log(`🔄 [LAN Sync] Master auto-reconnected: ${cfg.masterUrl} -> ${m.url} (${pcName || 'Master'})`);
+                    }
                     return m.url;
                 }
-            } catch (_) {
-            } finally {
-                clearTimeout(t);
             }
-        }
-    } catch (_) { }
-    return null;
+        } catch (_) { }
+        return null;
+    })();
+
+    try {
+        return await rediscoveryInFlight;
+    } finally {
+        rediscoveryInFlight = null;
+    }
 }
 
-async function discoverMasterOnLan(port = 4000) {
-    const list = await discoverMastersOnLan(port);
+async function discoverMasterOnLan(port = 4000, preferredPcName = '') {
+    const list = await discoverMastersOnLan(port, preferredPcName);
     return list.length ? list[0].url : null;
 }
 
@@ -1644,8 +1859,11 @@ module.exports = {
     getPendingSnCount,
     getPendingSyncCount,
     startLanSyncBackgroundLoop,
+    startUdpBeaconResponder,
     discoverMasterOnLan,
     discoverMastersOnLan,
+    rediscoverPairedMasterUrl,
+    probePairedMaster,
     collectDeltaRows,
     collectTombstones,
     applyIncomingTombstones,

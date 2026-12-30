@@ -66,6 +66,8 @@ const PUBLIC_PATHS = [
     '/api/sync/verify-agent',
     '/sync/agent-profile',
     '/api/sync/agent-profile',
+    '/sync/ping-paired',
+    '/api/sync/ping-paired',
     '/sync/snapshot',
     '/api/sync/snapshot',
     '/sync/update-manifest',

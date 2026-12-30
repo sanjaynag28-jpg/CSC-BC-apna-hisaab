@@ -16,12 +16,12 @@ const Database = require('better-sqlite3');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { getDb, closePool, getReplicaDbPath, readSyncMode, switchActiveDb } = require('../database/db');
+const { getDb, closePool, getReplicaDbPath, readSyncMode, updateSyncModeMeta, switchActiveDb } = require('../database/db');
 const { getJwtSecret, isLoopback } = require('../middleware/auth');
 const { clearStaffPermissionCache } = require('../middleware/staffPermissions');
 const { ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
 const { resolveStaffPermissions } = require('../utils/pagePermissions');
-const { processMasterExchange, runAgentSyncCycle, getPendingSyncCount, discoverMasterOnLan, discoverMastersOnLan, readMasterShopProfile, applyMasterShopProfileOnAgent } = require('../utils/lanSync');
+const { processMasterExchange, runAgentSyncCycle, getPendingSyncCount, discoverMasterOnLan, discoverMastersOnLan, rediscoverPairedMasterUrl, readMasterShopProfile, applyMasterShopProfileOnAgent } = require('../utils/lanSync');
 
 function localTsMs(value) {
     if (!value) return 0;
@@ -448,7 +448,8 @@ router.post('/pair', (req, res) => {
             success: true,
             agentCode,
             agentUsername,
-            syncKey: cfg.syncKey
+            syncKey: cfg.syncKey,
+            pcName: os.hostname() || ''
         });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -518,12 +519,15 @@ router.post('/auto-connect', async (req, res) => {
             agentUserId = Number(ins.lastInsertRowid);
         }
 
+        const masterPcName = String(pairJson.pcName || '').trim();
         db.prepare(`
             UPDATE "LanSyncConfig"
-            SET "SyncEnabled" = 1, "SyncRole" = 'AGENT', "AgentCode" = ?, "MasterUrl" = ?, "SyncKey" = ?, "SyncUserId" = ?,
-                "UpdatedAt" = datetime('now', 'localtime')
+            SET "SyncEnabled" = 1, "SyncRole" = 'AGENT', "AgentCode" = ?, "MasterUrl" = ?,
+                "MasterPcName" = CASE WHEN ? <> '' THEN ? ELSE "MasterPcName" END,
+                "SyncKey" = ?, "SyncUserId" = ?, "UpdatedAt" = datetime('now', 'localtime')
             WHERE "ConfigID" = 1
-        `).run(agentCode, masterUrl, pin, agentUserId);
+        `).run(agentCode, masterUrl, masterPcName, masterPcName, pin, agentUserId);
+        if (masterPcName) updateSyncModeMeta({ masterUrl, masterPcName });
         invalidateSyncConfigCache();
 
         const syncRes = await runAgentSyncCycle().catch(() => ({ ok: false }));
@@ -584,17 +588,48 @@ router.post('/verify-agent', async (req, res) => {
         const shopProfile = readMasterShopProfile(db, masterUserId);
         res.json({
             success: true,
+            masterPcName: os.hostname() || '',
             user: {
                 username: u.Username,
                 shopName: (shopProfile && shopProfile.shopName) || u.ShopName || 'Main Shop',
                 ownerName: u.OwnerName || u.Username,
                 agentCode: cleanCode,
                 masterUserId,
+                masterPcName: os.hostname() || '',
                 role: u.Role,
                 parentUserId: u.ParentUserID || null,
                 permissions: u.Role === 'Staff' ? resolveStaffPermissions(u.PermissionsJson) : null,
                 shopProfile
             }
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// GET /api/sync/ping-paired - Lightweight paired-key check used by auto-rediscovery
+// Works for BOTH Staff and User Agents (no username/body required).
+router.get('/ping-paired', (req, res) => {
+    try {
+        const db = getDb();
+        ensureSyncSchema(db);
+        const cfg = getSyncConfigSync(db);
+        const syncKey = String(req.headers['x-sync-key'] || '').trim();
+        if (!cfg.syncEnabled || cfg.syncRole !== 'MASTER' || !cfg.syncKey || syncKey !== cfg.syncKey) {
+            return res.status(401).json({ success: false, error: 'Invalid sync key' });
+        }
+        let shopName = '';
+        try {
+            const u = db.prepare('SELECT "ShopName", "OwnerName" FROM "Users" WHERE "UserID" = ? LIMIT 1').get(cfg.syncUserId || 1);
+            shopName = (u && (u.ShopName || u.OwnerName)) ? String(u.ShopName || u.OwnerName) : '';
+        } catch (_) { }
+        res.json({
+            success: true,
+            isMaster: true,
+            pcName: os.hostname() || 'Main-PC',
+            shopName: shopName || 'Main Shop',
+            port: Number(process.env.PORT || 4000),
+            serverNow: new Date().toISOString()
         });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -664,21 +699,31 @@ router.post('/refresh-agent-profile', async (req, res) => {
             return res.status(503).json({ success: false, error: 'Master connection settings available nahi hain.' });
         }
 
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 4000);
         let masterResponse;
+        const callProfile = async (url) => {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 3500);
+            try {
+                return await fetch(`${url}/api/sync/agent-profile`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Sync-Key': cfg.syncKey
+                    },
+                    body: JSON.stringify({ username: localUser.Username }),
+                    signal: ctrl.signal
+                });
+            } finally {
+                clearTimeout(timer);
+            }
+        };
         try {
-            masterResponse = await fetch(`${cfg.masterUrl}/api/sync/agent-profile`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-Sync-Key': cfg.syncKey
-                },
-                body: JSON.stringify({ username: localUser.Username }),
-                signal: ctrl.signal
-            });
-        } finally {
-            clearTimeout(timer);
+            masterResponse = await callProfile(cfg.masterUrl);
+        } catch (_) {
+            const newMasterUrl = await rediscoverPairedMasterUrl(db, cfg, { force: true });
+            if (!newMasterUrl) throw new Error('Master PC reachable nahi hai.');
+            cfg.masterUrl = newMasterUrl;
+            masterResponse = await callProfile(newMasterUrl);
         }
         const masterData = await masterResponse.json().catch(() => ({}));
         if (!masterResponse.ok || !masterData.success || !masterData.user) {
@@ -806,17 +851,45 @@ router.post('/agent-login', async (req, res) => {
         let masterReachable = false;
 
         if (masterUrl && pin) {
-            try {
+            const tryVerify = async (targetUrl) => {
                 const ctrl = new AbortController();
-                const t = setTimeout(() => ctrl.abort(), 4500);
-                const resp = await fetch(`${masterUrl}/api/sync/verify-agent`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ pin, username, password }),
-                    signal: ctrl.signal
-                });
-                clearTimeout(t);
+                const t = setTimeout(() => ctrl.abort(), 3000);
+                try {
+                    return await fetch(`${targetUrl}/api/sync/verify-agent`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ pin, username, password }),
+                        signal: ctrl.signal
+                    });
+                } finally {
+                    clearTimeout(t);
+                }
+            };
+            let resp = null;
+            try {
+                resp = await tryVerify(masterUrl);
                 masterReachable = true;
+            } catch (_) {
+                // Router / Wi-Fi badalne par Master PC ka naya IP auto-find karein
+                const curCfg = getSyncConfigSync(db);
+                const rediscovered = await rediscoverPairedMasterUrl(db, {
+                    ...curCfg,
+                    masterUrl,
+                    syncKey: pin
+                }, { force: true });
+                if (rediscovered) {
+                    masterUrl = rediscovered;
+                    try {
+                        resp = await tryVerify(masterUrl);
+                        masterReachable = true;
+                    } catch (_) {
+                        masterReachable = false;
+                    }
+                } else {
+                    masterReachable = false;
+                }
+            }
+            if (masterReachable && resp) {
                 const j = await resp.json().catch(() => ({}));
                 if (!resp.ok || !j.success) {
                     return res.status(resp.status || 401).json({
@@ -825,8 +898,6 @@ router.post('/agent-login', async (req, res) => {
                     });
                 }
                 verifiedProfile = j.user;
-            } catch (_) {
-                masterReachable = false;
             }
         }
 
@@ -835,27 +906,34 @@ router.post('/agent-login', async (req, res) => {
         let masterUserId = Number(verifiedProfile?.masterUserId || modeInfo.masterUserId || 1);
 
         if (masterReachable && verifiedProfile) {
-            const needFreshReplica = !fs.existsSync(replicaPath) || (modeInfo.masterUrl && modeInfo.masterUrl !== masterUrl);
+            const verifiedPcName = String(verifiedProfile.masterPcName || '').trim();
+            const sameMasterHost = Boolean(
+                verifiedPcName && modeInfo.masterPcName && verifiedPcName.toLowerCase() === String(modeInfo.masterPcName).toLowerCase()
+            );
+            const needFreshReplica = !fs.existsSync(replicaPath) || (!sameMasterHost && modeInfo.masterUrl && modeInfo.masterUrl !== masterUrl);
             if (needFreshReplica) {
                 db = await downloadAndActivateMasterReplica(masterUrl, pin, {
                     agentCode: verifiedProfile.agentCode,
                     agentUsername: verifiedProfile.username,
-                    masterUserId
+                    masterUserId,
+                    ...(verifiedPcName ? { masterPcName: verifiedPcName } : {})
                 });
             } else {
                 db = await switchActiveDb('SHARED_MASTER', {
                     masterUrl,
                     agentCode: verifiedProfile.agentCode,
                     agentUsername: verifiedProfile.username,
-                    masterUserId
+                    masterUserId,
+                    ...(verifiedPcName ? { masterPcName: verifiedPcName } : {})
                 });
                 ensureSyncSchema(db);
                 db.prepare(`
                     UPDATE "LanSyncConfig"
-                    SET "SyncEnabled" = 1, "SyncRole" = 'AGENT', "AgentCode" = ?, "MasterUrl" = ?, "SyncKey" = ?, "SyncUserId" = ?,
-                        "UpdatedAt" = datetime('now', 'localtime')
+                    SET "SyncEnabled" = 1, "SyncRole" = 'AGENT', "AgentCode" = ?, "MasterUrl" = ?,
+                        "MasterPcName" = CASE WHEN ? <> '' THEN ? ELSE "MasterPcName" END,
+                        "SyncKey" = ?, "SyncUserId" = ?, "UpdatedAt" = datetime('now', 'localtime')
                     WHERE "ConfigID" = 1
-                `).run(verifiedProfile.agentCode, masterUrl, pin, masterUserId);
+                `).run(verifiedProfile.agentCode, masterUrl, verifiedPcName, verifiedPcName, pin, masterUserId);
                 invalidateSyncConfigCache();
             }
 
