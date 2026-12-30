@@ -14,6 +14,7 @@
  */
 
 const { query } = require('../database/db');
+const { isLoopback } = require('./auth');
 const {
     resolveStaffPermissions,
     pageForApiPath,
@@ -171,6 +172,13 @@ async function enforceStaffPermissions(req, res, next) {
     // 1) Hard safety blocks — never overridable by a page permission.
     if (m === 'DELETE') {
         return deny(res, 'Suraksha Lock: Staff account se koi record DELETE nahi kiya ja sakta. Kripya Admin (Owner) se kahein.');
+    }
+    // Local Agent PC (strict loopback only) may apply/defer its own verified LAN update from Master.
+    if (m === 'POST' && (p === '/system/apply-update' || p === '/system/defer-update') && isLoopback(req)) {
+        try {
+            const { isAgentReplicaMode } = require('../utils/autoUpdater');
+            if (isAgentReplicaMode()) return next();
+        } catch (_) { }
     }
     if (HARD_BLOCK_PREFIXES.some(pref => matchesPrefix(p, pref))) {
         return deny(res, 'Suraksha Lock: Yeh Admin-only section hai — Staff account par band hai.');

@@ -128,7 +128,12 @@
     function isCurrentUserStaffBlockedFromUpdate() {
         try {
             const u = window.currentUser || JSON.parse(localStorage.getItem('user') || 'null');
-            return Boolean(u && u.Role === 'Staff');
+            if (!u || u.Role !== 'Staff') return false;
+            const host = (location.hostname || '').toLowerCase();
+            // On an Agent PC's own localhost browser, allow applying its own Master update.
+            // Only block Staff on remote LAN browsers (e.g. http://192.168.x.x:4000).
+            if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return false;
+            return true;
         } catch (_) {
             return false;
         }

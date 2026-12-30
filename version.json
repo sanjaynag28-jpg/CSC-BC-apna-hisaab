@@ -1,14 +1,14 @@
 {
-  "version": "1.0.189",
+  "version": "1.0.190",
   "critical": false,
   "releasedAt": "2026-12-30",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Full audit fixes: morning cold-start update before server boot (Master/Standalone/Agent with IP rediscovery), dummy phone lock across all 5 tables & slips, Extension v1.3.154 stale/proxy/dummy fixes, LAN sync FK/UPDATE guards, Staff /sync/run-now fix.",
+  "notes": "Allow local Agent PCs (strict loopback + replica mode) to apply/defer Master-verified updates via 1-click Update Wizard without Staff 403 block.",
   "checksums": {
     "server.js": "79d8627437506c24e275d0fa8d6369dec22b1fb031df2fbc846f3b03744faa17",
-    "package.json": "0ddf63015756c51add25aa758e61264aa2de4db5a2aa22353a87b875048d2158",
-    "package-lock.json": "d4569809d76fd7e6599db8122c3e3f1d30e7b9884e551d3e1e688611c7ba363b",
+    "package.json": "dfa9744acff1200d6dd8ccd61256d1f0b1936c74e84c4dfa9a03902c28ab71d1",
+    "package-lock.json": "3c38029c47153991e8d877ca596f12afdbab8b71f06a79dac18fd70a6c3658a1",
     "database/sqlite_schema.sql": "fa7a66eaf221a52fb388fee22b5881eb05a7095015c6fcda878e89d0e9db9fd0",
     "database/db.js": "1f04e213661dda5515ed02d3bec8c08303a27f880b6c441107dfd2709734c1e3"
   }
