@@ -374,6 +374,7 @@ async function initDatabase(onProgress) {
         try {
             const { setupSQLiteAsync } = require('./setup_sqlite');
             await setupSQLiteAsync(conn, onProgress);
+            try { require('./syncSchema').ensureDummyPhoneLock(conn); } catch (_) { }
             dbSetupDone = true;
         } catch (e) {
             console.warn('⚠️ [DB Init] async auto-setup notice:', e.message);

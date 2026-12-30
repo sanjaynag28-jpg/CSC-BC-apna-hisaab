@@ -45,25 +45,53 @@ function toTitleCaseWords(str) {
     return str.toLowerCase().replace(/(?:^|[\s\(\[\{\.\-\/])\p{L}/gu, match => match.toUpperCase());
 }
 
-// Helper to check if a phone is dummy/placeholder
+// Comprehensive explicit list of common Indian dummy / fake / placeholder numbers
+const EXPLICIT_DUMMY_PHONES = new Set([
+    '0000000000', '1111111111', '2222222222', '3333333333', '4444444444',
+    '5555555555', '6666666666', '7777777777', '8888888888', '9999999999',
+    '1234567890', '0123456789', '9876543210', '0987654321', '6789012345',
+    '7890123456', '8901234567', '9012345678', '9123456789', '9123456780',
+    '9876543211', '9876543212', '9876543200', '9876500000', '9876598765',
+    '9988776655', '8877665544', '7766554433', '6655443322', '9998887776',
+    '9999888877', '9988998899', '9899989998',
+    '9999900000', '8888800000', '7777700000', '6666600000', '9999988888',
+    '8888899999', '7777788888', '6666699999', '9000090000', '9800098000',
+    '9400000000', '9400000001', '9400000002', '9000000000', '9000000001',
+    '9100000000', '9200000000', '9300000000', '9500000000', '9600000000',
+    '9700000000', '9800000000', '9900000000', '8000000000', '7000000000',
+    '6000000000', '9999999990', '9999999991', '9999999998',
+    '9090909090', '9898989898', '8080808080', '7070707070', '6060606060',
+    '9191919191', '9292929292', '9393939393', '9494949494', '9595959595',
+    '9696969696', '9797979797', '8989898989', '7878787878', '6969696969',
+    '1212121212', '1010101010'
+]);
+
+// Helper to check if a phone is dummy/placeholder (100% silently stripped to NULL in Customers)
 function isDummyPhone(phone) {
     if (!phone) return true;
     const digits = phone.toString().replace(/\D/g, '');
     if (digits.length === 0) return true;
+    // All zeros regardless of length (e.g. '0', '0000', '00000000')
+    if (/^0+$/.test(digits)) return true;
     if (digits.length < 10) return false;
     const last10 = digits.slice(-10);
-    // Invalid Indian mobile starting digits (valid Indian mobiles start with 6-9)
+    // Invalid Indian mobile starting digits (valid Indian mobiles ONLY start with 6-9)
     if (/^[0-5]\d{9}$/.test(last10)) return true;
+    // Explicit known dummy/fake numbers
+    if (EXPLICIT_DUMMY_PHONES.has(last10)) return true;
     // All same digits (e.g. 6666666666, 7777777777, 8888888888, 9999999999)
     if (/^(\d)\1{9}$/.test(last10)) return true;
-    // 7+ trailing zeros or 7+ identical trailing digits (e.g. 9400000000, 9000000000, 9877777777)
-    if (/^\d{1,3}0{7,}$/.test(last10) || /^\d{1,3}(\d)\1{6,}$/.test(last10)) return true;
+    // 6+ trailing zeros or 6+ identical trailing digits (e.g. 9400000000, 9999000000, 9877777777)
+    if (/^\d{1,4}0{6,}$/.test(last10) || /^\d{1,4}(\d)\1{5,}$/.test(last10)) return true;
+    // Any run of 7+ identical digits anywhere (e.g. 9000000012, 9999999123)
+    if (/(\d)\1{6,}/.test(last10)) return true;
     // Two 5-digit repeated blocks (e.g. 9999900000, 7777788888)
     if (/^(\d)\1{4}(\d)\2{4}$/.test(last10)) return true;
-    // Sequential dummy numbers
-    if (['1234567890', '0123456789', '9876543210', '0987654321', '6789012345', '7890123456', '8901234567'].includes(last10)) return true;
-    // Common dummy prefixes in legacy data: 94000000xx, 99999999xx
-    if (/^94000000\d{2}$/.test(last10) || /^99999999\d{2}$/.test(last10)) return true;
+    // Repeating 2-digit alternating pattern (e.g. 9090909090, 9898989898)
+    if (/^(\d{2})\1{4}$/.test(last10)) return true;
+    // Common dummy prefixes: 94000000xx, 99999999xx, 90000000xx, 80000000xx, 70000000xx, 60000000xx, 98765432xx
+    if (/^(?:94000000|99999999|90000000|80000000|70000000|60000000|98765432)\d{2}$/.test(last10)) return true;
+    if (/^(?:9999999|8888888|7777777|6666666)\d{3}$/.test(last10)) return true;
     return false;
 }
 

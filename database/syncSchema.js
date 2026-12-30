@@ -266,6 +266,86 @@ function ensureSyncSchema(db) {
     if (registrySerialColumnAdded) {
         db.prepare(`UPDATE "LanSyncConfig" SET "LastSyncAt" = NULL WHERE "SyncRole" = 'AGENT'`).run();
     }
+
+    ensureDummyPhoneLock(db);
+}
+
+// Permanent database-level lock: dummy numbers (e.g. 9400000000, 9999999999, 1234567890)
+// are silently stripped to NULL in Customers so transactions/customers save smoothly
+// without ever poisoning Customers or causing wrong auto-matching.
+function ensureDummyPhoneLock(db) {
+    if (!db) return;
+    try {
+        const hasCustomers = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='Customers'").get();
+        if (!hasCustomers) return;
+        const digitExpr = (col) => `substr(replace(replace(replace(replace(replace(replace(${col},' ',''),'-',''),'+',''),'.',''),'(',''),')',''), -10)`;
+        const dummyListSql = [
+            '0000000000','1111111111','2222222222','3333333333','4444444444',
+            '5555555555','6666666666','7777777777','8888888888','9999999999',
+            '1234567890','0123456789','9876543210','0987654321','6789012345',
+            '7890123456','8901234567','9012345678','9123456789','9123456780',
+            '9876543211','9876543212','9876543200','9876500000','9876598765',
+            '9988776655','8877665544','7766554433','6655443322','9998887776',
+            '9999888877','9988998899','9899989998',
+            '9999900000','8888800000','7777700000','6666600000','9999988888',
+            '8888899999','7777788888','6666699999','9000090000','9800098000',
+            '9400000000','9400000001','9400000002','9000000000','9000000001',
+            '9100000000','9200000000','9300000000','9500000000','9600000000',
+            '9700000000','9800000000','9900000000','8000000000','7000000000',
+            '6000000000','9999999990','9999999991','9999999998',
+            '9090909090','9898989898','8080808080','7070707070','6060606060',
+            '9191919191','9292929292','9393939393','9494949494','9595959595',
+            '9696969696','9797979797','8989898989','7878787878','6969696969',
+            '1212121212','1010101010'
+        ].map(s => `'${s}'`).join(',');
+        const dummyCond = (col) => {
+            const d = digitExpr(col);
+            return `(
+                ${d} IN (${dummyListSql})
+                OR ${d} LIKE '94000000%'
+                OR ${d} LIKE '99999999%'
+                OR ${d} LIKE '90000000%'
+                OR ${d} LIKE '80000000%'
+                OR ${d} LIKE '70000000%'
+                OR ${d} LIKE '60000000%'
+                OR ${d} LIKE '98765432%'
+                OR ${d} GLOB '0*' AND replace(${d},'0','') = ''
+                OR ${d} GLOB '[0-5][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
+                OR ${d} GLOB '*000000' OR ${d} GLOB '*111111' OR ${d} GLOB '*222222'
+                OR ${d} GLOB '*333333' OR ${d} GLOB '*444444' OR ${d} GLOB '*555555'
+                OR ${d} GLOB '*666666' OR ${d} GLOB '*777777' OR ${d} GLOB '*888888'
+                OR ${d} GLOB '*999999'
+                OR ${d} GLOB '*0000000*' OR ${d} GLOB '*1111111*' OR ${d} GLOB '*2222222*'
+                OR ${d} GLOB '*3333333*' OR ${d} GLOB '*4444444*' OR ${d} GLOB '*5555555*'
+                OR ${d} GLOB '*6666666*' OR ${d} GLOB '*7777777*' OR ${d} GLOB '*8888888*'
+                OR ${d} GLOB '*9999999*'
+                OR (length(${d}) = 10 AND substr(${d},1,2) = substr(${d},3,2) AND substr(${d},1,2) = substr(${d},5,2) AND substr(${d},1,2) = substr(${d},7,2) AND substr(${d},1,2) = substr(${d},9,2))
+                OR (length(${d}) = 10 AND substr(${d},1,1) = substr(${d},2,1) AND substr(${d},1,1) = substr(${d},3,1) AND substr(${d},1,1) = substr(${d},4,1) AND substr(${d},1,1) = substr(${d},5,1) AND substr(${d},6,1) = substr(${d},7,1) AND substr(${d},6,1) = substr(${d},8,1) AND substr(${d},6,1) = substr(${d},9,1) AND substr(${d},6,1) = substr(${d},10,1))
+            )`;
+        };
+
+        // 1. Clean any existing dummy phones in Customers (records remain intact!)
+        db.exec(`UPDATE "Customers" SET "Phone" = NULL WHERE "Phone" IS NOT NULL AND "Phone" <> '' AND ${dummyCond('"Phone"')};`);
+
+        // 2. Permanent triggers so NO route, import, sync, or script can ever store a dummy phone
+        db.exec(`
+            DROP TRIGGER IF EXISTS "trg_clean_dummy_phone_ins";
+            CREATE TRIGGER "trg_clean_dummy_phone_ins"
+            AFTER INSERT ON "Customers"
+            WHEN NEW."Phone" IS NOT NULL AND NEW."Phone" <> '' AND ${dummyCond('NEW."Phone"')}
+            BEGIN
+                UPDATE "Customers" SET "Phone" = NULL WHERE "CustomerID" = NEW."CustomerID";
+            END;
+
+            DROP TRIGGER IF EXISTS "trg_clean_dummy_phone_upd";
+            CREATE TRIGGER "trg_clean_dummy_phone_upd"
+            AFTER UPDATE OF "Phone" ON "Customers"
+            WHEN NEW."Phone" IS NOT NULL AND NEW."Phone" <> '' AND ${dummyCond('NEW."Phone"')}
+            BEGIN
+                UPDATE "Customers" SET "Phone" = NULL WHERE "CustomerID" = NEW."CustomerID";
+            END;
+        `);
+    } catch (_) { }
 }
 
 function getSyncConfigSync(db) {
@@ -313,6 +393,7 @@ function invalidateSyncConfigCache() {
 module.exports = {
     SYNC_TABLES,
     ensureSyncSchema,
+    ensureDummyPhoneLock,
     getSyncConfigSync,
     invalidateSyncConfigCache
 };

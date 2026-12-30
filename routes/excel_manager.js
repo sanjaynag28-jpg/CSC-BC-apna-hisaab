@@ -3,6 +3,7 @@ const { query, withTransaction } = require('../database/db');
 const { syncCSCToKhata, processKhataAfterChange } = require('../database/khataEngine');
 const { registerGlobalTransaction } = require('../database/globalTxnRegistry');
 const { escapeLike } = require('../utils/helpers');
+const { isDummyPhone } = require('../database/customerAutoRegister');
 
 // Standard expected service delivery days catalog
 const SERVICE_DEFAULT_DAYS = {
@@ -20,11 +21,16 @@ const SERVICE_DEFAULT_DAYS = {
     'Other': 10
 };
 
-// Helper: Normalize 10-digit phone
+// Helper: Normalize 10-digit phone (strips dummy placeholders so they never enter Customers)
 function normalizePhone(phone) {
     if (!phone) return null;
     const digits = String(phone).replace(/\D/g, '');
-    return digits.length >= 10 ? digits.slice(-10) : (digits.length > 0 ? digits : null);
+    if (digits.length === 0) return null;
+    if (digits.length >= 10) {
+        const last10 = digits.slice(-10);
+        return isDummyPhone(last10) ? null : last10;
+    }
+    return digits;
 }
 
 // Helper: Normalize 12-digit Aadhaar
@@ -762,7 +768,7 @@ async function importCustomersFromExcel(fileBuffer, originalName, userId) {
                 `, {
                     userId,
                     name: custName,
-                    phone: cleanPhone || (rawPhone ? rawPhone.trim() : null),
+                    phone: cleanPhone || null,
                     aadhaar: cleanAadhaar,
                     email: rawEmail || null,
                     address: rawAddress || null,

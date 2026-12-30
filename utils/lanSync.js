@@ -12,6 +12,7 @@ const os = require('os');
 const dgram = require('dgram');
 const { getDb, readSyncMode, updateSyncModeMeta } = require('../database/db');
 const { SYNC_TABLES, ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
+const { isDummyPhone } = require('../database/customerAutoRegister');
 
 const LAN_UDP_DISCOVERY_PORT = 41234;
 const LAN_UDP_PING_MSG = 'CMBC_DISCOVER_V1';
@@ -539,6 +540,10 @@ function upsertIncomingRows(db, incomingMap, isMaster, targetUserId = 1, stampUp
             delete mapped[def.pk];
             if (colsSet.has('UserID')) mapped.UserID = targetUserId;
             if (colsSet.has('SyncDirty')) mapped.SyncDirty = 0;
+            // Permanent lock: never let synced Customers rows re-introduce dummy mobile numbers
+            if (def.table === 'Customers' && Object.prototype.hasOwnProperty.call(mapped, 'Phone') && mapped.Phone) {
+                if (isDummyPhone(mapped.Phone)) mapped.Phone = null;
+            }
             const originalIncomingUpd = String(mapped.UpdatedAt || '');
             // Master stamps every applied Agent row with its own clock so all
             // other Agents receive a consistent delta regardless of clock skew.
