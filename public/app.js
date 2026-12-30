@@ -3580,6 +3580,7 @@ function showPage(page, navEl) {
         pac: typeof loadPACPage === 'function' ? loadPACPage : (() => {}),
         tolls: typeof loadTollsPage === 'function' ? loadTollsPage : (() => {}),
         history: loadHistoryPage,
+        'online-requests': loadOnlineRequestsPageUI,
         settings: loadSettingsPage
     };
 
@@ -19888,6 +19889,287 @@ window.updateCpcService = updateCpcService;
 window.updateCpcField = updateCpcField;
 window.setPortalPreviewLevel = setPortalPreviewLevel;
 window.renderPortalPolicyPreview = renderPortalPolicyPreview;
+
+// ============================================================================
+// DEDICATED PAGE: Customer Online Service Requests (Permanent Local Inbox)
+// ============================================================================
+let _orStatusFilter = 'All';
+let _orShopLinkData = null;
+
+function filterOnlineRequestsUI(status) {
+    _orStatusFilter = status || 'All';
+    document.querySelectorAll('[data-or-tab]').forEach(btn => {
+        const active = btn.getAttribute('data-or-tab') === _orStatusFilter;
+        btn.style.background = active ? '#2563eb' : 'var(--bg-secondary)';
+        btn.style.color = active ? '#fff' : 'var(--text-primary)';
+        btn.style.border = active ? 'none' : '1px solid var(--border)';
+    });
+    loadOnlineRequestsListUI();
+}
+
+async function loadOnlineRequestsPageUI() {
+    try {
+        const linkRes = await apiFetch('/online-requests/shop-link');
+        if (linkRes && linkRes.success) {
+            _orShopLinkData = linkRes;
+            const li = document.getElementById('orShopLinkInput');
+            const hb = document.getElementById('orShopHwidBadge');
+            const ap = document.getElementById('orAreaPincode');
+            const lt = document.getElementById('orLatInput');
+            const lg = document.getElementById('orLngInput');
+            if (li) li.value = linkRes.requestUrl || '';
+            if (hb) hb.textContent = linkRes.shopHwid || '';
+            if (ap) ap.value = linkRes.areaPincode || '';
+            if (lt && linkRes.lat !== null && linkRes.lat !== undefined) lt.value = linkRes.lat;
+            if (lg && linkRes.lng !== null && linkRes.lng !== undefined) lg.value = linkRes.lng;
+        }
+    } catch (_) { }
+    await loadOnlineRequestsListUI();
+}
+
+let _orRequestsCache = [];
+let _orChatLocalId = null;
+
+async function loadOnlineRequestsListUI() {
+    const q = encodeURIComponent((document.getElementById('orSearchInput')?.value || '').trim());
+    const st = encodeURIComponent(_orStatusFilter || 'All');
+    const container = document.getElementById('orListContainer');
+    try {
+        const res = await apiFetch(`/online-requests?status=${st}&q=${q}`);
+        if (!res || !res.success) return;
+        const c = res.counts || {};
+        updateOnlineRequestBadge(c.unread || 0);
+        _orRequestsCache = Array.isArray(res.requests) ? res.requests : [];
+
+        const statsEl = document.getElementById('orStatsGrid');
+        if (statsEl) {
+            const box = (lbl, val, col) => `<div style="border:1.5px solid ${col};border-radius:10px;padding:10px 12px;background:var(--bg-primary);"><div style="font-size:11px;font-weight:700;color:var(--text-muted);">${lbl}</div><div style="font-size:20px;font-weight:900;color:${col};">${val}</div></div>`;
+            statsEl.innerHTML =
+                box('Nayi (New)', c.newCount || 0, '#ef4444') +
+                box('Accepted', c.accepted || 0, '#2563eb') +
+                box('Completed', c.completed || 0, '#059669') +
+                box('Total Saved (Local)', c.total || 0, '#7c3aed');
+        }
+
+        const list = Array.isArray(res.requests) ? res.requests : [];
+        if (!container) return;
+        if (!list.length) {
+            container.innerHTML = `<div style="padding:24px;text-align:center;color:var(--text-muted);font-weight:600;">Abhi koi Online Request nahi hai. Upar apna Shop Link / QR Code share karein!</div>`;
+            return;
+        }
+        container.innerHTML = list.map(r => {
+            const col = r.Status === 'Completed' ? '#059669' : (r.Status === 'Accepted' ? '#2563eb' : (r.Status === 'Rejected' ? '#64748b' : '#ef4444'));
+            const dt = r.CreatedAt ? new Date(r.CreatedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+            const safeMob = String(r.CustomerPhone || '').replace(/\D/g, '');
+            const waText = encodeURIComponent(`Namaste ${r.CustomerName}, aapki ${r.ServiceName} request (${r.ReqCode}) par hamara update: ${r.Status}.`);
+            return `
+                <div style="border:1.5px solid var(--border);border-left:5px solid ${col};border-radius:11px;padding:9px 13px;background:var(--bg-secondary);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;">
+                    <div style="flex:1;min-width:260px;line-height:1.45;">
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                            <span style="font-size:10.5px;font-weight:900;padding:2px 8px;border-radius:999px;background:${col};color:#fff;">${r.Status}</span>
+                            <span style="font-size:11.5px;font-weight:800;color:#2563eb;">${escapeHtml(r.ReqCode || '')}</span>
+                            <span style="font-size:14px;font-weight:800;">${escapeHtml(r.ServiceName || '')}</span>
+                            <span style="font-size:11px;color:var(--text-muted);">• ${escapeHtml(dt)}</span>
+                        </div>
+                        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12.5px;margin-top:3px;">
+                            <span>👤 <b>${escapeHtml(r.CustomerName || '')}</b></span>
+                            <span>📞 <a href="tel:${safeMob}" style="color:#2563eb;font-weight:700;">${escapeHtml(safeMob)}</a></span>
+                            ${r.Notes ? `<span style="color:var(--text-muted);">• 📝 ${escapeHtml(r.Notes)}</span>` : ''}
+                        </div>
+                    </div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                        <button type="button" onclick="replyOnlineReqUI(${r.LocalID})" style="padding:6px 10px;border-radius:8px;border:1.5px solid #2563eb;background:#eff6ff;color:#1d4ed8;font-size:11.5px;font-weight:800;cursor:pointer;">💬 Reply${(Array.isArray(r.messages) && r.messages.length) ? ` (${r.messages.length})` : ''}</button>
+                        <a href="https://wa.me/91${safeMob}?text=${waText}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;padding:6px 10px;border-radius:8px;background:#16a34a;color:#fff;font-size:11.5px;font-weight:800;">WhatsApp</a>
+                        ${r.Status === 'New' ? `<button type="button" onclick="updateOnlineReqStatusUI(${r.LocalID},'Accepted')" style="padding:6px 10px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-size:11.5px;font-weight:800;cursor:pointer;">Accept</button>` : ''}
+                        ${r.Status !== 'Completed' ? `<button type="button" onclick="updateOnlineReqStatusUI(${r.LocalID},'Completed')" style="padding:6px 10px;border-radius:8px;border:none;background:#059669;color:#fff;font-size:11.5px;font-weight:800;cursor:pointer;">Mark Done</button>` : ''}
+                        ${r.Status !== 'Rejected' && r.Status !== 'Completed' ? `<button type="button" onclick="updateOnlineReqStatusUI(${r.LocalID},'Rejected')" style="padding:6px 10px;border-radius:8px;border:1px solid #ef4444;background:transparent;color:#ef4444;font-size:11.5px;font-weight:800;cursor:pointer;">Reject</button>` : ''}
+                    </div>
+                </div>`;
+        }).join('');
+    } catch (_) { }
+}
+
+function updateOnlineRequestBadge(unread) {
+    const b = document.getElementById('badge-online-requests');
+    if (!b) return;
+    if (Number(unread) > 0) {
+        b.textContent = String(unread);
+        b.style.display = 'inline-flex';
+    } else {
+        b.style.display = 'none';
+    }
+}
+
+function renderOrChatBubbles(reqObj) {
+    const box = document.getElementById('orChatMessages');
+    if (!box) return;
+    const msgs = Array.isArray(reqObj?.messages) ? reqObj.messages : [];
+    const intro = reqObj?.Notes
+        ? `<div style="align-self:flex-start;max-width:85%;padding:8px 12px;border-radius:12px 12px 12px 2px;background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;font-size:12.5px;">
+            <div style="font-size:10px;font-weight:800;color:#64748b;margin-bottom:2px;">👤 ${escapeHtml(reqObj.CustomerName)} (Request Note)</div>
+            ${escapeHtml(reqObj.Notes)}
+          </div>`
+        : '';
+    const bubbles = msgs.map(m => {
+        const isShop = m.sender === 'shop';
+        const tm = m.at ? new Date(m.at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }) : '';
+        const tick = isShop
+            ? (m.seen ? ' <span style="color:#0284c7;font-weight:900;" title="Customer ne padh liya">✓✓</span>' : ' <span style="color:#64748b;font-weight:800;" title="Sent">✓</span>')
+            : '';
+        return `<div style="align-self:${isShop ? 'flex-end' : 'flex-start'};max-width:84%;padding:8px 12px;border-radius:${isShop ? '12px 12px 2px 12px' : '12px 12px 12px 2px'};background:${isShop ? '#dcfce7' : '#ffffff'};color:#0f172a;border:1px solid ${isShop ? '#86efac' : '#cbd5e1'};font-size:12.5px;">
+            <div style="font-size:10px;font-weight:800;color:${isShop ? '#166534' : '#1d4ed8'};margin-bottom:2px;">${isShop ? '🏪 Aap' : '👤 Grahak'}${tm ? ' • ' + tm : ''}${tick}</div>
+            ${escapeHtml(m.text)}
+        </div>`;
+    }).join('');
+    box.innerHTML = (intro || bubbles) ? (intro + bubbles) : `<div style="margin:auto;color:var(--text-muted);font-size:12.5px;font-weight:600;">Abhi koi message nahi hai — neeche se reply bhejein!</div>`;
+    box.scrollTop = box.scrollHeight;
+}
+
+function replyOnlineReqUI(localId) {
+    const reqObj = _orRequestsCache.find(x => Number(x.LocalID) === Number(localId));
+    if (!reqObj) return;
+    _orChatLocalId = localId;
+    const t = document.getElementById('orChatTitle');
+    const s = document.getElementById('orChatSub');
+    if (t) t.textContent = `💬 ${reqObj.CustomerName} (${reqObj.ReqCode})`;
+    if (s) s.textContent = `${reqObj.ServiceName} • 📞 ${reqObj.CustomerPhone} • ${reqObj.Status}`;
+    renderOrChatBubbles(reqObj);
+    const m = document.getElementById('orChatModal');
+    if (m) m.style.display = 'flex';
+    const inp = document.getElementById('orChatInput');
+    if (inp) { inp.value = ''; setTimeout(() => inp.focus(), 60); }
+    // Mark customer messages as SEEN (Blue Tick) & sync to Cloudflare
+    apiFetch(`/online-requests/${localId}/seen`, { method: 'POST' }).catch(() => {});
+}
+
+function closeOrChatModal() {
+    const m = document.getElementById('orChatModal');
+    if (m) m.style.display = 'none';
+    _orChatLocalId = null;
+}
+
+function insertOrQuickReply(txt) {
+    const inp = document.getElementById('orChatInput');
+    if (inp) { inp.value = txt; inp.focus(); }
+}
+
+async function sendOrChatReply() {
+    if (!_orChatLocalId) return;
+    const inp = document.getElementById('orChatInput');
+    const btn = document.getElementById('orChatSendBtn');
+    const text = (inp?.value || '').trim();
+    if (!text) return;
+    if (btn) { btn.disabled = true; btn.textContent = '...'; }
+    try {
+        const res = await apiFetch(`/online-requests/${_orChatLocalId}/reply`, { method: 'POST', body: { text } });
+        if (inp) inp.value = '';
+        await loadOnlineRequestsListUI();
+        const updated = _orRequestsCache.find(x => Number(x.LocalID) === Number(_orChatLocalId));
+        if (updated) {
+            if (res && Array.isArray(res.messages)) updated.messages = res.messages;
+            renderOrChatBubbles(updated);
+        }
+    } catch (err) {
+        alert('Reply error: ' + err.message);
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Send ➤'; }
+    }
+}
+
+window.replyOnlineReqUI = replyOnlineReqUI;
+window.closeOrChatModal = closeOrChatModal;
+window.insertOrQuickReply = insertOrQuickReply;
+window.sendOrChatReply = sendOrChatReply;
+
+async function updateOnlineReqStatusUI(localId, status) {
+    try {
+        const shopNote = (status === 'Rejected') ? (prompt('Reason likhein (optional):', '') || '') : '';
+        await apiFetch(`/online-requests/${localId}/status`, { method: 'POST', body: { status, shopNote } });
+        await loadOnlineRequestsListUI();
+    } catch (err) {
+        alert('Error: ' + err.message);
+    }
+}
+
+async function syncOnlineRequestsNowUI() {
+    const btn = document.getElementById('orSyncBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Syncing...'; }
+    try {
+        const r = await apiFetch('/online-requests/sync', { method: 'POST' });
+        if (r && r.saved > 0) alert(`✅ ${r.saved} nayi customer request save hui!`);
+        await loadOnlineRequestsListUI();
+    } catch (err) {
+        alert('Sync error: ' + err.message);
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '↻ Pull New Requests'; }
+    }
+}
+
+function copyMyShopRequestLink() {
+    const inp = document.getElementById('orShopLinkInput');
+    if (!inp || !inp.value) return;
+    inp.select();
+    try { navigator.clipboard.writeText(inp.value); } catch (_) { document.execCommand('copy'); }
+    alert('Dukaan ka request link copy ho gaya!');
+}
+
+function openMyShopQrModal() {
+    const url = document.getElementById('orShopLinkInput')?.value || '';
+    if (!url) return;
+    const sn = document.getElementById('orQrShopName');
+    const img = document.getElementById('orQrImg');
+    if (sn) sn.textContent = (_orShopLinkData && _orShopLinkData.shopName) || '';
+    if (img) img.src = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(url)}`;
+    const m = document.getElementById('orQrModal');
+    if (m) m.style.display = 'flex';
+}
+
+function detectShopGpsUI() {
+    const msg = document.getElementById('orLocMsg');
+    if (!navigator.geolocation) { if (msg) msg.textContent = 'GPS is browser me supported nahi hai.'; return; }
+    if (msg) msg.textContent = 'GPS location li ja rahi hai...';
+    navigator.geolocation.getCurrentPosition(pos => {
+        const lt = document.getElementById('orLatInput');
+        const lg = document.getElementById('orLngInput');
+        if (lt) lt.value = pos.coords.latitude.toFixed(6);
+        if (lg) lg.value = pos.coords.longitude.toFixed(6);
+        if (msg) msg.textContent = '✅ GPS mil gaya — ab "Save Location" dabayein!';
+    }, err => {
+        if (msg) msg.textContent = '❌ GPS error: ' + err.message;
+    });
+}
+
+async function saveShopLocationUI() {
+    const msg = document.getElementById('orLocMsg');
+    if (msg) msg.textContent = 'Saving & syncing to Cloudflare...';
+    try {
+        const res = await apiFetch('/online-requests/shop-location', {
+            method: 'POST',
+            body: {
+                areaPincode: (document.getElementById('orAreaPincode')?.value || '').trim(),
+                lat: (document.getElementById('orLatInput')?.value || '').trim() || null,
+                lng: (document.getElementById('orLngInput')?.value || '').trim() || null
+            }
+        });
+        if (msg) msg.textContent = res.synced ? '✅ Location save & Cloudflare Nearby Shops list me live update ho gayi!' : 'Saved locally (Cloudflare sync retry hoga).';
+    } catch (err) {
+        if (msg) msg.textContent = '❌ ' + err.message;
+    }
+}
+
+window.loadOnlineRequestsPageUI = loadOnlineRequestsPageUI;
+window.loadOnlineRequestsListUI = loadOnlineRequestsListUI;
+window.filterOnlineRequestsUI = filterOnlineRequestsUI;
+window.updateOnlineReqStatusUI = updateOnlineReqStatusUI;
+window.syncOnlineRequestsNowUI = syncOnlineRequestsNowUI;
+window.copyMyShopRequestLink = copyMyShopRequestLink;
+window.openMyShopQrModal = openMyShopQrModal;
+window.detectShopGpsUI = detectShopGpsUI;
+window.saveShopLocationUI = saveShopLocationUI;
+
+// Lightweight background badge poll (reads local SQLite only — zero Cloudflare cost)
+setTimeout(() => { apiFetch('/online-requests').then(r => r && r.counts && updateOnlineRequestBadge(r.counts.unread || 0)).catch(() => {}); }, 4000);
+setInterval(() => { apiFetch('/online-requests').then(r => r && r.counts && updateOnlineRequestBadge(r.counts.unread || 0)).catch(() => {}); }, 60000);
 
 window.loadCustomerPortalConfigUI = loadCustomerPortalConfigUI;
 window.saveCustomerPortalConfigUI = saveCustomerPortalConfigUI;

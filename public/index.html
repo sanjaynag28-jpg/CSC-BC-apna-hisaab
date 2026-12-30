@@ -1691,12 +1691,124 @@
                 <span class="nav-badge special" id="badge-history"
                     style="background: rgba(139, 92, 246, 0.2); color: #a78bfa;">0</span>
             </a>
+            <a href="#online-requests" class="nav-item" onclick="showPage('online-requests', this); return false;" id="nav-online-requests"
+                title="Customer Online Service Requests (Permanent Local Inbox)">
+                <i data-lucide="inbox"></i>
+                <span>Online Requests</span>
+                <span class="nav-badge special" id="badge-online-requests"
+                    style="background: rgba(239, 68, 68, 0.2); color: #ef4444; display: none;">0</span>
+            </a>
             <a href="#settings" class="nav-item" onclick="showPage('settings', this); return false;" id="nav-settings"
                 title="Settings / सेटिंग्स">
                 <i data-lucide="settings"></i>
                 <span>Settings</span>
             </a>
         </nav>
+        <style>
+            .nav-group-toggle {
+                width: 100%;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                background: transparent;
+                border: 0;
+                cursor: pointer;
+                padding: 8px 14px;
+                margin-top: 4px;
+                font-size: 11px;
+                font-weight: 800;
+                text-transform: uppercase;
+                letter-spacing: 0.6px;
+                color: var(--text-muted, #64748b);
+                border-radius: 8px;
+                transition: background 0.15s, color 0.15s;
+            }
+            .nav-group-toggle:hover {
+                background: rgba(37, 99, 235, 0.08);
+                color: var(--text-primary, #0f172a);
+            }
+            .nav-group-arrow {
+                font-size: 11px;
+                transition: transform 0.18s ease;
+                display: inline-block;
+            }
+            .nav-group-toggle.open .nav-group-arrow {
+                transform: rotate(90deg);
+            }
+            .nav-group-items {
+                display: none;
+                padding-left: 2px;
+            }
+            .nav-group-items.open {
+                display: block;
+            }
+        </style>
+        <script>
+            (function initCollapsibleSidebarGroups() {
+                const STORAGE_KEY = 'sidebarGroupStates_v1';
+                function loadStates() {
+                    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {}; } catch (_) { return {}; }
+                }
+                function saveStates(st) {
+                    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(st)); } catch (_) { }
+                }
+                function setup() {
+                    const nav = document.querySelector('nav.nav-menu');
+                    if (!nav || nav.dataset.groupsReady === '1') return;
+                    nav.dataset.groupsReady = '1';
+                    const titles = Array.from(nav.querySelectorAll('.nav-section-title'));
+                    const states = loadStates();
+                    titles.forEach((titleEl, idx) => {
+                        const groupLabel = (titleEl.textContent || '').trim() || ('Group ' + (idx + 1));
+                        const key = groupLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+                        const items = [];
+                        let cur = titleEl.nextElementSibling;
+                        while (cur && !cur.classList.contains('nav-section-title')) {
+                            const next = cur.nextElementSibling;
+                            items.push(cur);
+                            cur = next;
+                        }
+                        if (!items.length) return;
+
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.className = 'nav-group-toggle';
+                        btn.setAttribute('data-group-key', key);
+                        btn.innerHTML = '<span>' + groupLabel + '</span><span class="nav-group-arrow">▸</span>';
+
+                        const wrap = document.createElement('div');
+                        wrap.className = 'nav-group-items';
+                        wrap.setAttribute('data-group-body', key);
+
+                        // Default = MINIMIZED (false), remembers browser preference!
+                        const isOpen = states[key] === true;
+                        if (isOpen) {
+                            btn.classList.add('open');
+                            wrap.classList.add('open');
+                        }
+
+                        btn.addEventListener('click', () => {
+                            const nowOpen = !wrap.classList.contains('open');
+                            wrap.classList.toggle('open', nowOpen);
+                            btn.classList.toggle('open', nowOpen);
+                            const nextStates = loadStates();
+                            nextStates[key] = nowOpen;
+                            saveStates(nextStates);
+                        });
+
+                        titleEl.parentNode.insertBefore(btn, titleEl);
+                        titleEl.parentNode.insertBefore(wrap, titleEl);
+                        titleEl.remove();
+                        items.forEach(it => wrap.appendChild(it));
+                    });
+                }
+                if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', setup);
+                } else {
+                    setup();
+                }
+            })();
+        </script>
 
         <div class="sidebar-footer">
             <div class="sidebar-theme-switch" onclick="toggleTheme()" title="Dark / Light Theme Badlein">
@@ -4721,6 +4833,123 @@
         </div>
 
         <!-- SETTINGS PAGE -->
+        <!-- DEDICATED PAGE: Customer Online Service Requests (Permanent Local SQLite Inbox) -->
+        <div id="page-online-requests" class="page">
+            <div class="card" style="padding: 18px; margin-bottom: 14px; border: 1.5px solid #93c5fd;">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;">
+                    <div>
+                        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                            <h2 style="margin: 0; font-size: 20px; font-weight: 800;">📥 Online Requests (Grahak Aavedan Inbox)</h2>
+                            <span class="badge" style="background: rgba(16,185,129,0.16); color: #059669; font-weight: 800;">💾 Permanent Local Storage</span>
+                        </div>
+                        <div style="font-size: 12.5px; color: var(--text-muted); margin-top: 4px;">
+                            Cloudflare se 7 din baad auto-delete ho jata hai — lekin ek baar yahan aane ke baad aapke PC me <b>hamesha safe</b> rehta hai.
+                        </div>
+                    </div>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <button type="button" onclick="copyMyShopRequestLink()"
+                            style="padding: 8px 13px; border-radius: 9px; border: 1.5px solid #059669; background: #ecfdf5; color: #065f46; font-size: 12.5px; font-weight: 800; cursor: pointer;">
+                            📋 Copy Link
+                        </button>
+                        <button type="button" onclick="openMyShopQrModal()"
+                            style="padding: 8px 13px; border-radius: 9px; border: 1.5px solid #2563eb; background: #eff6ff; color: #1d4ed8; font-size: 12.5px; font-weight: 800; cursor: pointer;">
+                            📱 QR Code
+                        </button>
+                        <button type="button" onclick="document.getElementById('orSettingsModal').style.display='flex'"
+                            style="padding: 8px 13px; border-radius: 9px; border: 1.5px solid var(--border); background: var(--bg-secondary); color: var(--text-primary); font-size: 12.5px; font-weight: 800; cursor: pointer;">
+                            ⚙️ Shop Settings
+                        </button>
+                        <button type="button" onclick="syncOnlineRequestsNowUI()" id="orSyncBtn"
+                            style="padding: 8px 14px; border-radius: 9px; border: none; background: linear-gradient(125deg,#2563eb,#059669); color: #fff; font-size: 12.5px; font-weight: 800; cursor: pointer;">
+                            ↻ Pull New Requests
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Summary Stats -->
+                <div id="orStatsGrid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-top: 14px;"></div>
+            </div>
+
+            <!-- Popup Modal: My Shop Direct Request Link & Location (Nearby Shops) -->
+            <div id="orSettingsModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:9998;align-items:center;justify-content:center;padding:16px;" onclick="if(event.target===this)this.style.display='none'">
+                <div style="background:var(--bg-primary);color:var(--text-primary);border:1.5px solid #93c5fd;border-radius:16px;padding:20px;max-width:580px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,0.32);">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
+                        <div>
+                            <h3 style="margin:0;font-size:17px;font-weight:900;">⚙️ Shop Request Link &amp; Location Settings</h3>
+                            <span id="orShopHwidBadge" class="badge" style="background:rgba(37,99,235,0.14);color:#2563eb;font-weight:800;margin-top:4px;display:inline-block;">HWID</span>
+                        </div>
+                        <button type="button" onclick="document.getElementById('orSettingsModal').style.display='none'" style="padding:5px 11px;border-radius:8px;border:1px solid var(--border);background:var(--bg-secondary);color:var(--text-primary);font-weight:900;cursor:pointer;">✕</button>
+                    </div>
+                    <div style="font-size:12px;font-weight:700;margin-bottom:6px;">Direct Request Link (QR / WhatsApp Share):</div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
+                        <input type="text" id="orShopLinkInput" class="form-control" readonly style="flex:1;min-width:220px;font-size:12px;font-weight:700;">
+                        <button type="button" onclick="copyMyShopRequestLink()" style="padding:8px 13px;border-radius:8px;border:1.5px solid #059669;background:#ecfdf5;color:#065f46;font-weight:800;font-size:12px;cursor:pointer;">📋 Copy</button>
+                        <button type="button" onclick="openMyShopQrModal()" style="padding:8px 13px;border-radius:8px;border:1.5px solid #2563eb;background:#eff6ff;color:#1d4ed8;font-weight:800;font-size:12px;cursor:pointer;">📱 QR</button>
+                    </div>
+                    <div style="font-size:12px;font-weight:700;margin-bottom:6px;">Dukaan Ki Location (Nearby Shops Search Ke Liye):</div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+                        <input type="text" id="orAreaPincode" class="form-control" placeholder="Area / City / Pincode (e.g. Tambaur 261208)" style="font-size:12.5px;grid-column:1 / -1;">
+                        <input type="text" id="orLatInput" class="form-control" placeholder="Latitude (optional)" style="font-size:12.5px;">
+                        <input type="text" id="orLngInput" class="form-control" placeholder="Longitude (optional)" style="font-size:12.5px;">
+                    </div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                        <button type="button" onclick="detectShopGpsUI()" style="padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:var(--bg-secondary);color:var(--text-primary);font-weight:700;font-size:12.5px;cursor:pointer;">📍 Detect GPS</button>
+                        <button type="button" onclick="saveShopLocationUI()" style="flex:1;padding:8px 14px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-weight:800;font-size:12.5px;cursor:pointer;">Save Location &amp; Sync</button>
+                    </div>
+                    <div id="orLocMsg" style="font-size:11.5px;color:var(--text-muted);margin-top:8px;font-weight:700;"></div>
+                </div>
+            </div>
+
+            <!-- Filter + Search + Request List -->
+            <div class="card" style="padding: 16px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap;" id="orStatusTabs">
+                        <button type="button" class="btn btn-sm" onclick="filterOnlineRequestsUI('All')" data-or-tab="All" style="background:#2563eb;color:#fff;border:none;border-radius:8px;padding:6px 12px;font-weight:700;cursor:pointer;">All</button>
+                        <button type="button" class="btn btn-sm" onclick="filterOnlineRequestsUI('New')" data-or-tab="New" style="background:var(--bg-secondary);color:var(--text-primary);border:1px solid var(--border);border-radius:8px;padding:6px 12px;font-weight:700;cursor:pointer;">New</button>
+                        <button type="button" class="btn btn-sm" onclick="filterOnlineRequestsUI('Accepted')" data-or-tab="Accepted" style="background:var(--bg-secondary);color:var(--text-primary);border:1px solid var(--border);border-radius:8px;padding:6px 12px;font-weight:700;cursor:pointer;">Accepted</button>
+                        <button type="button" class="btn btn-sm" onclick="filterOnlineRequestsUI('Completed')" data-or-tab="Completed" style="background:var(--bg-secondary);color:var(--text-primary);border:1px solid var(--border);border-radius:8px;padding:6px 12px;font-weight:700;cursor:pointer;">Completed</button>
+                        <button type="button" class="btn btn-sm" onclick="filterOnlineRequestsUI('Rejected')" data-or-tab="Rejected" style="background:var(--bg-secondary);color:var(--text-primary);border:1px solid var(--border);border-radius:8px;padding:6px 12px;font-weight:700;cursor:pointer;">Rejected</button>
+                    </div>
+                    <input type="text" id="orSearchInput" class="form-control" placeholder="Naam, mobile, REQ ya service khojein..." style="max-width: 280px; font-size: 12.5px;" oninput="loadOnlineRequestsListUI()">
+                </div>
+                <div id="orListContainer" style="display: flex; flex-direction: column; gap: 10px;"></div>
+            </div>
+        </div>
+
+        <!-- WhatsApp-Style 2-Way Chat Popup Modal -->
+        <div id="orChatModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:9999;align-items:center;justify-content:center;padding:16px;" onclick="if(event.target===this)closeOrChatModal()">
+            <div style="background:var(--bg-primary);color:var(--text-primary);border:1.5px solid #93c5fd;border-radius:16px;max-width:480px;width:100%;height:520px;max-height:88vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 22px 55px rgba(0,0,0,0.35);">
+                <div style="padding:13px 16px;background:linear-gradient(125deg,#1d4ed8,#059669);color:#fff;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                    <div style="min-width:0;">
+                        <div id="orChatTitle" style="font-size:15px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">💬 Customer Chat</div>
+                        <div id="orChatSub" style="font-size:11.5px;opacity:.92;margin-top:1px;"></div>
+                    </div>
+                    <button type="button" onclick="closeOrChatModal()" style="padding:4px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:rgba(255,255,255,.18);color:#fff;font-weight:900;cursor:pointer;">✕</button>
+                </div>
+                <div id="orChatMessages" style="flex:1;overflow-y:auto;padding:14px;background:var(--bg-secondary);display:flex;flex-direction:column;gap:8px;"></div>
+                <div style="padding:8px 12px 4px;display:flex;gap:6px;flex-wrap:wrap;background:var(--bg-primary);border-top:1px solid var(--border);">
+                    <button type="button" onclick="insertOrQuickReply('Aapka kaam ready hai, dukaan par aa jayein.')" style="font-size:10.5px;padding:3px 8px;border-radius:999px;border:1px solid #86efac;background:#f0fdf4;color:#166534;font-weight:700;cursor:pointer;">Kaam ready hai</button>
+                    <button type="button" onclick="insertOrQuickReply('Aadhaar ki copy aur mobile saath le aayein.')" style="font-size:10.5px;padding:3px 8px;border-radius:999px;border:1px solid #93c5fd;background:#eff6ff;color:#1e40af;font-weight:700;cursor:pointer;">Aadhaar copy layein</button>
+                    <button type="button" onclick="insertOrQuickReply('Kal subah 10 baje ke baad sampark karein.')" style="font-size:10.5px;padding:3px 8px;border-radius:999px;border:1px solid #fcd34d;background:#fffbeb;color:#92400e;font-weight:700;cursor:pointer;">Kal 10 baje aayein</button>
+                </div>
+                <div style="padding:8px 12px 12px;display:flex;gap:8px;align-items:center;background:var(--bg-primary);">
+                    <input type="text" id="orChatInput" class="form-control" maxlength="300" placeholder="Apna message likhein..." onkeydown="if(event.key==='Enter')sendOrChatReply()" style="flex:1;font-size:13px;">
+                    <button type="button" id="orChatSendBtn" onclick="sendOrChatReply()" style="padding:9px 16px;border-radius:10px;border:none;background:#059669;color:#fff;font-size:13px;font-weight:800;cursor:pointer;white-space:nowrap;">Send ➤</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Shop QR Modal -->
+        <div id="orQrModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:9999;align-items:center;justify-content:center;padding:16px;" onclick="if(event.target===this)this.style.display='none'">
+            <div style="background:#fff;color:#0f172a;border-radius:16px;padding:20px;max-width:340px;width:100%;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,0.3);">
+                <h3 style="margin:0 0 6px;font-size:17px;font-weight:900;">📱 Meri Dukaan Ka QR Code</h3>
+                <div id="orQrShopName" style="font-size:12.5px;font-weight:700;color:#2563eb;margin-bottom:10px;"></div>
+                <img id="orQrImg" alt="Shop Request QR" style="width:220px;height:220px;border:2px solid #cbd5e1;border-radius:12px;padding:6px;background:#fff;">
+                <div style="font-size:11px;color:#475569;margin-top:8px;">Customer is QR ko scan karke seedhe aapki dukaan ke liye service request bhej sakta hai!</div>
+                <button type="button" onclick="document.getElementById('orQrModal').style.display='none'" style="margin-top:12px;padding:8px 18px;border-radius:9px;border:none;background:#0f172a;color:#fff;font-weight:700;cursor:pointer;">Band Karein</button>
+            </div>
+        </div>
+
         <div id="page-settings" class="page">
             <div class="page-header">
                 <div class="page-header-info">

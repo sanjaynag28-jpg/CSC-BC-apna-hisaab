@@ -196,7 +196,10 @@ function getPortalConfig() {
         shopToken,
         adminKey,
         portalSalt,
-        requireVerification
+        requireVerification,
+        areaPincode: String(local.areaPincode || '').trim(),
+        lat: (local.lat !== undefined && local.lat !== null && local.lat !== '' && Number.isFinite(Number(local.lat))) ? Number(local.lat) : null,
+        lng: (local.lng !== undefined && local.lng !== null && local.lng !== '' && Number.isFinite(Number(local.lng))) ? Number(local.lng) : null
     };
 }
 
@@ -210,10 +213,14 @@ function savePortalConfig(patch = {}) {
         ...(patch.adminKey ? { adminKey: String(patch.adminKey).trim() } : {}),
         ...(patch.portalSalt ? { portalSalt: String(patch.portalSalt).trim() } : {}),
         ...(patch.requireVerification !== undefined ? { requireVerification: Boolean(patch.requireVerification) } : {}),
+        ...(patch.areaPincode !== undefined ? { areaPincode: String(patch.areaPincode || '').trim().slice(0, 80) } : {}),
+        ...(patch.lat !== undefined ? { lat: (patch.lat === '' || patch.lat === null) ? null : Number(patch.lat) } : {}),
+        ...(patch.lng !== undefined ? { lng: (patch.lng === '' || patch.lng === null) ? null : Number(patch.lng) } : {}),
         updatedAt: new Date().toISOString()
     };
     writeJsonSafe(LOCAL_CONFIG_FILE, next);
     cachedIndex.builtAt = 0;
+    lastProfileSyncAt = 0;
     return getPortalConfig();
 }
 
@@ -226,14 +233,26 @@ function getSafeShopHwid() {
     }
 }
 
-function getCursor() {
+function getCursorState() {
     const c = readJsonSafe(CURSOR_FILE);
-    return (c && typeof c.since === 'string') ? c.since : '';
+    return {
+        since: (c && typeof c.since === 'string') ? c.since : '',
+        reqSince: (c && typeof c.reqSince === 'string') ? c.reqSince : ''
+    };
 }
 
-function saveCursor(sinceIso) {
+function getCursor() {
+    return getCursorState().since;
+}
+
+function saveCursor(sinceIso, reqSinceIso = undefined) {
     try {
-        writeJsonSafe(CURSOR_FILE, { since: sinceIso, updatedAt: new Date().toISOString() });
+        const cur = getCursorState();
+        writeJsonSafe(CURSOR_FILE, {
+            since: sinceIso !== undefined ? sinceIso : cur.since,
+            reqSince: reqSinceIso !== undefined ? reqSinceIso : cur.reqSince,
+            updatedAt: new Date().toISOString()
+        });
     } catch (_) { }
 }
 
@@ -694,12 +713,14 @@ async function processPendingRequests() {
         if (!isMasterOrStandalone(db)) return { skipped: true, reason: 'agent-mode' };
 
         const hwid = getSafeShopHwid();
-        const since = getCursor();
+        const cursorState = getCursorState();
+        const since = cursorState.since;
+        const reqSince = cursorState.reqSince;
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 8000);
         let data;
         try {
-            const url = `${cfg.endpoint}/api/shop/pending?since=${encodeURIComponent(since)}&hwid=${encodeURIComponent(hwid)}`;
+            const url = `${cfg.endpoint}/api/shop/pending?since=${encodeURIComponent(since)}&hwid=${encodeURIComponent(hwid)}&includeRequests=1&reqSince=${encodeURIComponent(reqSince)}`;
             const res = await fetch(url, {
                 headers: { 'X-Shop-Token': cfg.shopToken, 'X-Shop-HWID': hwid },
                 signal: ctrl.signal
@@ -720,8 +741,22 @@ async function processPendingRequests() {
             activePolicy = saveCentralPolicyCache(data.policyVersion || 1, data.policy, data.serverNow || '');
         }
 
+        // Save any new/updated online service requests bundled in the same /pending response
+        let newestReqCursor = reqSince;
+        if (Array.isArray(data?.serviceRequests) && data.serviceRequests.length > 0) {
+            const resSrv = saveServiceRequestsToDb(db, hwid, data.serviceRequests);
+            if (resSrv.newestUpdatedAt && (!newestReqCursor || resSrv.newestUpdatedAt > newestReqCursor)) {
+                newestReqCursor = resSrv.newestUpdatedAt;
+            }
+        } else if (!reqSince && data?.serverNow) {
+            newestReqCursor = data.serverNow;
+        }
+
         const reqs = Array.isArray(data?.requests) ? data.requests : [];
-        if (reqs.length === 0) return { ok: true, checked: 0, matched: 0 };
+        if (reqs.length === 0) {
+            if (newestReqCursor && newestReqCursor !== reqSince) saveCursor(since, newestReqCursor);
+            return { ok: true, checked: 0, matched: 0 };
+        }
 
         const index = buildAadhaarHashIndex(db, cfg.portalSalt);
         let matched = 0;
@@ -759,7 +794,9 @@ async function processPendingRequests() {
             }
         }
 
-        if (newestCursor && newestCursor !== since) saveCursor(newestCursor);
+        if ((newestCursor && newestCursor !== since) || (newestReqCursor && newestReqCursor !== reqSince)) {
+            saveCursor(newestCursor, newestReqCursor);
+        }
         return { ok: true, checked: reqs.length, matched };
     } catch (err) {
         return { ok: false, error: err.message };
@@ -768,10 +805,224 @@ async function processPendingRequests() {
     }
 }
 
+let lastProfileSyncAt = 0;
+
+function ensureOnlineRequestsTable(db) {
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS OnlineRequests (
+            LocalID INTEGER PRIMARY KEY AUTOINCREMENT,
+            CloudReqID TEXT UNIQUE NOT NULL,
+            ReqCode TEXT NOT NULL,
+            ShopHWID TEXT NOT NULL,
+            ServiceName TEXT NOT NULL,
+            CustomerName TEXT NOT NULL,
+            CustomerPhone TEXT NOT NULL,
+            Notes TEXT DEFAULT '',
+            Status TEXT NOT NULL DEFAULT 'New',
+            ShopNote TEXT DEFAULT '',
+            MessagesJson TEXT DEFAULT '[]',
+            IsRead INTEGER NOT NULL DEFAULT 0,
+            CSCAppID INTEGER,
+            CreatedAt TEXT NOT NULL,
+            UpdatedAt TEXT NOT NULL,
+            SavedAt TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_onlreq_status ON OnlineRequests(Status, CreatedAt DESC);
+    `);
+    try { db.exec("ALTER TABLE OnlineRequests ADD COLUMN MessagesJson TEXT DEFAULT '[]'"); } catch (_) { }
+}
+
+async function syncShopProfileToPortal(db, cfg, force = false) {
+    if (!cfg || !cfg.configured) return { ok: false, skipped: true };
+    const now = Date.now();
+    if (!force && lastProfileSyncAt && (now - lastProfileSyncAt) < 10 * 60 * 1000) {
+        return { ok: true, skipped: true };
+    }
+    const shop = getShopInfo(db);
+    const hwid = getSafeShopHwid();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+        const res = await fetch(`${cfg.endpoint}/api/shop/profile`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Shop-Token': cfg.shopToken,
+                'X-Shop-HWID': hwid
+            },
+            body: JSON.stringify({
+                shopHwid: hwid,
+                shopName: shop.shopName,
+                shopPhone: shop.shopPhone,
+                shopAddress: shop.shopAddress,
+                areaPincode: cfg.areaPincode || '',
+                lat: cfg.lat,
+                lng: cfg.lng
+            }),
+            signal: ctrl.signal
+        });
+        if (res.ok) lastProfileSyncAt = now;
+        return { ok: res.ok, status: res.status };
+    } catch (err) {
+        return { ok: false, error: err.message };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function saveServiceRequestsToDb(db, hwid, list) {
+    ensureOnlineRequestsTable(db);
+    const insertStmt = db.prepare(`
+        INSERT OR IGNORE INTO OnlineRequests
+        (CloudReqID, ReqCode, ShopHWID, ServiceName, CustomerName, CustomerPhone, Notes, Status, ShopNote, MessagesJson, IsRead, CreatedAt, UpdatedAt, SavedAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+    `);
+    const updateMsgsStmt = db.prepare(`
+        UPDATE OnlineRequests SET Status = ?, ShopNote = ?, MessagesJson = ?, IsRead = CASE WHEN ? > 0 THEN 0 ELSE IsRead END, UpdatedAt = ?
+        WHERE CloudReqID = ?
+    `);
+    const getCurMsgsStmt = db.prepare('SELECT MessagesJson, Status FROM OnlineRequests WHERE CloudReqID = ? LIMIT 1');
+    const nowIso = new Date().toISOString();
+    let saved = 0;
+    let newestUpdatedAt = '';
+    for (const r of list) {
+        if (r.updated_at && (!newestUpdatedAt || String(r.updated_at) > newestUpdatedAt)) {
+            newestUpdatedAt = String(r.updated_at);
+        }
+        const incomingMsgs = Array.isArray(r.messages) ? r.messages : [];
+        const incomingJson = JSON.stringify(incomingMsgs);
+        const info = insertStmt.run(
+            String(r.req_id || ''),
+            String(r.req_code || 'REQ-0000'),
+            String(r.shop_hwid || hwid),
+            String(r.service_name || 'CSC Service'),
+            String(r.customer_name || 'Grahak'),
+            String(r.customer_phone || ''),
+            String(r.notes || ''),
+            String(r.status || 'New'),
+            String(r.shop_note || ''),
+            incomingJson,
+            String(r.created_at || nowIso),
+            String(r.updated_at || nowIso),
+            nowIso
+        );
+        if (info && info.changes > 0) {
+            saved++;
+        } else {
+            const curRow = getCurMsgsStmt.get(String(r.req_id || ''));
+            const curJson = String(curRow?.MessagesJson || '[]');
+            const statusChanged = r.status && String(r.status) !== String(curRow?.Status || '');
+            if (incomingJson !== curJson || statusChanged) {
+                let curLen = 0;
+                try { curLen = JSON.parse(curJson).length; } catch (_) { }
+                const hasNewCustomerMsg = (incomingMsgs.length > curLen && incomingMsgs[incomingMsgs.length - 1]?.sender === 'customer') ? 1 : 0;
+                updateMsgsStmt.run(
+                    String(r.status || curRow?.Status || 'New'),
+                    String(r.shop_note || ''),
+                    incomingJson,
+                    hasNewCustomerMsg,
+                    String(r.updated_at || nowIso),
+                    String(r.req_id || '')
+                );
+            }
+        }
+    }
+    return { checked: list.length, saved, newestUpdatedAt };
+}
+
+async function pullAndSaveServiceRequests(db, cfg) {
+    if (!cfg || !cfg.configured) return { ok: false, saved: 0 };
+    ensureOnlineRequestsTable(db);
+    const hwid = getSafeShopHwid();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+        const res = await fetch(`${cfg.endpoint}/api/shop/requests?hwid=${encodeURIComponent(hwid)}`, {
+            headers: { 'X-Shop-Token': cfg.shopToken, 'X-Shop-HWID': hwid },
+            signal: ctrl.signal
+        });
+        if (!res.ok) return { ok: false, status: res.status };
+        const data = await res.json();
+        const list = Array.isArray(data?.requests) ? data.requests : [];
+        const savedRes = saveServiceRequestsToDb(db, hwid, list);
+        if (savedRes.newestUpdatedAt) saveCursor(undefined, savedRes.newestUpdatedAt);
+        return { ok: true, checked: savedRes.checked, saved: savedRes.saved };
+    } catch (err) {
+        return { ok: false, error: err.message };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function pushRequestStatusToPortal(cfg, cloudReqId, status, shopNote = '', replyOnly = false) {
+    if (!cfg || !cfg.configured || !cloudReqId) return { ok: false };
+    const hwid = getSafeShopHwid();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+        const res = await fetch(`${cfg.endpoint}/api/shop/request-status`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Shop-Token': cfg.shopToken,
+                'X-Shop-HWID': hwid
+            },
+            body: JSON.stringify({
+                reqId: cloudReqId,
+                shopHwid: hwid,
+                status,
+                shopNote: String(shopNote || ''),
+                replyOnly: Boolean(replyOnly)
+            }),
+            signal: ctrl.signal
+        });
+        return { ok: res.ok, status: res.status };
+    } catch (err) {
+        return { ok: false, error: err.message };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function pushRequestSeenToPortal(cfg, cloudReqId) {
+    if (!cfg || !cfg.configured || !cloudReqId) return { ok: false };
+    const hwid = getSafeShopHwid();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+        const res = await fetch(`${cfg.endpoint}/api/shop/request-seen`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Shop-Token': cfg.shopToken,
+                'X-Shop-HWID': hwid
+            },
+            body: JSON.stringify({ reqId: cloudReqId, shopHwid: hwid }),
+            signal: ctrl.signal
+        });
+        return { ok: res.ok, status: res.status };
+    } catch (err) {
+        return { ok: false, error: err.message };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 function scheduleNextPoll() {
     if (pollTimer) clearTimeout(pollTimer);
     pollTimer = setTimeout(async () => {
-        try { await processPendingRequests(); } catch (_) { }
+        try {
+            // /api/shop/pending now returns BOTH status searches AND changed service requests in 1 call
+            await processPendingRequests();
+            const cfg = getPortalConfig();
+            if (cfg.configured) {
+                const { getDb } = require('../database/db');
+                const db = getDb();
+                if (isMasterOrStandalone(db)) {
+                    await syncShopProfileToPortal(db, cfg, false);
+                }
+            }
+        } catch (_) { }
         if (pollTimer !== null) scheduleNextPoll();
     }, currentPollMs);
     if (typeof pollTimer.unref === 'function') pollTimer.unref();
@@ -783,7 +1034,14 @@ function startPortalPolling() {
     if (!cfg.configured) return;
     currentPollMs = 20000;
     const bootTimer = setTimeout(async () => {
-        try { await processPendingRequests(); } catch (_) { }
+        try {
+            await processPendingRequests();
+            const { getDb } = require('../database/db');
+            const db = getDb();
+            if (isMasterOrStandalone(db)) {
+                await syncShopProfileToPortal(db, cfg, true);
+            }
+        } catch (_) { }
         scheduleNextPoll();
     }, 8000);
     if (typeof bootTimer.unref === 'function') bootTimer.unref();
@@ -802,8 +1060,15 @@ module.exports = {
     getCachedCentralPolicy,
     saveCentralPolicyCache,
     sha256Hex,
+    getSafeShopHwid,
+    getShopInfo,
     getPortalConfig,
     savePortalConfig,
+    ensureOnlineRequestsTable,
+    syncShopProfileToPortal,
+    pullAndSaveServiceRequests,
+    pushRequestStatusToPortal,
+    pushRequestSeenToPortal,
     buildAadhaarHashIndex,
     matchAndBuildCustomerStatus,
     processPendingRequests,

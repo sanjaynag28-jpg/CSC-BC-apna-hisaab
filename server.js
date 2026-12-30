@@ -1286,6 +1286,7 @@ async function mountDeferredRoutesAndFinalize() {
     app.use('/api/pac', require('./routes/pac'));
     app.use('/api/recurring', require('./routes/recurring'));
     app.use('/api/settings', require('./routes/settings'));
+    app.use('/api/online-requests', require('./routes/onlineRequests'));
     app.use('/api/history', require('./routes/history'));
     app.use('/api/sync', require('./routes/sync'));
     try {
