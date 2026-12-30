@@ -1074,10 +1074,48 @@ function isAgentReplicaMode(rootDir = ROOT_DIR) {
     } catch (_) { return false; }
 }
 
+const DEVELOPER_ONLY_FOLDERS = [
+    'telemetry-worker',
+    'customer-portal-worker'
+];
+
+function isDeveloperMasterPcForCleanup() {
+    if (String(process.env.LICENSE_MASTER_ADMIN || '').trim().toLowerCase() === 'true') {
+        return true;
+    }
+    try {
+        if (fs.existsSync(path.join(ROOT_DIR, 'config', 'telemetry-admin.local.json'))) {
+            return true;
+        }
+    } catch (_) { }
+    try {
+        if (fs.existsSync(path.join(ROOT_DIR, 'customer-portal-worker', 'CHECK_USAGE_LIMIT.ps1'))) {
+            return true;
+        }
+    } catch (_) { }
+    return false;
+}
+
+function cleanupDeveloperOnlyFoldersOnClient() {
+    if (isDeveloperMasterPcForCleanup()) return;
+    for (const rel of DEVELOPER_ONLY_FOLDERS) {
+        const target = path.join(ROOT_DIR, rel);
+        try {
+            if (fs.existsSync(target)) {
+                fs.rmSync(target, { recursive: true, force: true });
+                logUpdate(`Removed developer-only folder on client PC: ${rel}`);
+            }
+        } catch (err) {
+            logUpdate(`Could not remove ${rel} on client PC: ${err.message}`);
+        }
+    }
+}
+
 function applyPendingUpdateAtStartup() {
     const journalPath = `${PENDING_UPDATE_FILE}.apply-journal`;
     const appliedPath = `${PENDING_UPDATE_FILE}.applied`;
     try {
+        cleanupDeveloperOnlyFoldersOnClient();
         if (fs.existsSync(appliedPath)) {
             try { fs.rmSync(STAGING_DIR, { recursive: true, force: true }); } catch (_) { }
             try { fs.rmSync(path.join(ROOT_DIR, '.previous-release'), { recursive: true, force: true }); } catch (_) { }
@@ -1194,6 +1232,7 @@ function applyPendingUpdateAtStartup() {
         fs.writeFileSync(appliedPath, JSON.stringify({ version: pending.version, appliedAt: new Date().toISOString() }), 'utf8');
         tx.commit();
         clearDeferredUpdate();
+        cleanupDeveloperOnlyFoldersOnClient();
         try { fs.unlinkSync(journalPath); } catch (_) { }
         try { fs.rmSync(STAGING_DIR, { recursive: true, force: true }); } catch (cleanupErr) {
             logUpdate(`Applied update staging cleanup warning: ${cleanupErr.message}`);
@@ -1575,6 +1614,7 @@ async function applyCodeUpdateViaZip(expectedVersion, options = {}) {
                 throw new Error(`Update incomplete - missing/corrupt: ${broken.join(', ')}`);
             }
 
+            cleanupDeveloperOnlyFoldersOnClient();
             logUpdate('ZIP code files staged & applied cleanly (user data & .env preserved).');
             return tx;
         } catch (err) {

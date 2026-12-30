@@ -311,4 +311,227 @@ router.post('/reset-test-data', async (req, res) => {
     }
 });
 
+// GET /api/settings/customer-portal - Read Customer Live Status Portal settings (no secret token returned)
+router.get('/customer-portal', (req, res) => {
+    try {
+        const portal = require('../utils/customerPortalAgent');
+        const cfg = portal.getPortalConfig();
+        res.json({
+            success: true,
+            enabled: cfg.enabled,
+            configured: cfg.configured,
+            endpoint: cfg.endpoint || '',
+            hasShopToken: Boolean(cfg.shopToken),
+            portalSalt: cfg.portalSalt || '',
+            requireVerification: cfg.requireVerification
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// POST /api/settings/customer-portal - Save & toggle Customer Live Status Portal
+router.post('/customer-portal', (req, res) => {
+    const isAdmin = isLoopback(req) || (req.user && (req.user.Role === 'SuperAdmin' || req.user.UserID === 1));
+    if (!isAdmin) {
+        return res.status(403).json({ success: false, error: 'Sirf Admin Customer Status Portal settings badal sakta hai.' });
+    }
+    try {
+        const portal = require('../utils/customerPortalAgent');
+        const { enabled, endpoint, shopToken, portalSalt, requireVerification } = req.body || {};
+        const next = portal.savePortalConfig({
+            ...(enabled !== undefined ? { enabled: Boolean(enabled) } : {}),
+            ...(endpoint !== undefined ? { endpoint } : {}),
+            ...(shopToken ? { shopToken } : {}),
+            ...(portalSalt ? { portalSalt } : {}),
+            ...(requireVerification !== undefined ? { requireVerification: Boolean(requireVerification) } : {})
+        });
+        if (next.configured) portal.startPortalPolling();
+        else portal.stopPortalPolling();
+
+        res.json({
+            success: true,
+            enabled: next.enabled,
+            configured: next.configured,
+            endpoint: next.endpoint,
+            hasShopToken: Boolean(next.shopToken),
+            requireVerification: next.requireVerification
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+function isDeveloperMasterPc(req) {
+    const path = require('path');
+    const fs = require('fs');
+    const isAdmin = isLoopback(req) || (req.user && (req.user.Role === 'SuperAdmin' || req.user.UserID === 1));
+    if (!isAdmin) return false;
+    return (
+        String(process.env.LICENSE_MASTER_ADMIN || '').trim().toLowerCase() === 'true' ||
+        fs.existsSync(path.join(__dirname, '..', 'config', 'telemetry-admin.local.json')) ||
+        fs.existsSync(path.join(__dirname, '..', 'customer-portal-worker', 'wrangler.toml'))
+    );
+}
+
+// GET /api/settings/customer-portal/policy - Read Central Master Policy (Developer/Master PC ONLY)
+router.get('/customer-portal/policy', async (req, res) => {
+    if (!isDeveloperMasterPc(req)) {
+        return res.status(403).json({ success: false, error: 'Access Denied: Sirf Developer / Master PC par available hai.' });
+    }
+    try {
+        const portal = require('../utils/customerPortalAgent');
+        const cfg = portal.getPortalConfig();
+        let stored = portal.getCachedCentralPolicy();
+        // Pull latest published version from Cloudflare if reachable
+        if (cfg.endpoint) {
+            try {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 5000);
+                const r = await fetch(`${cfg.endpoint}/api/policy`, { signal: ctrl.signal });
+                clearTimeout(timer);
+                if (r.ok) {
+                    const d = await r.json();
+                    if (d && d.success && d.policy) {
+                        portal.saveCentralPolicyCache(d.version || 1, d.policy, d.updatedAt || '');
+                        stored = { version: Number(d.version || 1), updatedAt: d.updatedAt || '', policy: portal.sanitizePolicy(d.policy) };
+                    }
+                }
+            } catch (_) { }
+        }
+        return res.json({
+            success: true,
+            version: stored.version,
+            updatedAt: stored.updatedAt,
+            policy: stored.policy,
+            hasAdminKey: Boolean(cfg.adminKey),
+            endpoint: cfg.endpoint || ''
+        });
+    } catch (err) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// POST /api/settings/customer-portal/policy - Save & Publish Central Master Policy to ALL PCs (Developer/Master PC ONLY)
+router.post('/customer-portal/policy', async (req, res) => {
+    if (!isDeveloperMasterPc(req)) {
+        return res.status(403).json({ success: false, error: 'Access Denied: Sirf Developer / Master PC hi policy badal sakta hai.' });
+    }
+    try {
+        const portal = require('../utils/customerPortalAgent');
+        const cfg = portal.getPortalConfig();
+        const body = req.body || {};
+        const cleanPolicy = portal.sanitizePolicy(body.policy || body);
+        if (body.adminKey && String(body.adminKey).trim()) {
+            portal.savePortalConfig({ adminKey: String(body.adminKey).trim() });
+        }
+        const effectiveAdminKey = String(body.adminKey || cfg.adminKey || '').trim();
+        if (!cfg.endpoint) {
+            return res.status(400).json({ success: false, error: 'Portal Worker URL set nahi hai.' });
+        }
+        if (!effectiveAdminKey) {
+            return res.status(400).json({ success: false, error: 'ADMIN_KEY configure nahi hai (Developer secret required).' });
+        }
+
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 10000);
+        let pubRes;
+        let pubData = {};
+        try {
+            pubRes = await fetch(`${cfg.endpoint}/api/admin/policy`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Admin-Key': effectiveAdminKey
+                },
+                body: JSON.stringify({ policy: cleanPolicy }),
+                signal: ctrl.signal
+            });
+            pubData = await pubRes.json().catch(() => ({}));
+        } finally {
+            clearTimeout(timer);
+        }
+        if (!pubRes.ok || !pubData.success) {
+            return res.status(pubRes.status || 502).json({
+                success: false,
+                error: pubData.error || `Cloudflare policy publish failed (${pubRes.status})`
+            });
+        }
+        portal.saveCentralPolicyCache(pubData.version, pubData.policy || cleanPolicy, pubData.updatedAt || '');
+        return res.json({
+            success: true,
+            version: pubData.version,
+            updatedAt: pubData.updatedAt,
+            policy: pubData.policy || cleanPolicy
+        });
+    } catch (err) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// GET /api/settings/customer-portal/usage - Live Cloudflare D1 Read/Write/Storage stats (Developer/Master PC ONLY)
+router.get('/customer-portal/usage', (req, res) => {
+    const path = require('path');
+    const fs = require('fs');
+    if (!isDeveloperMasterPc(req)) {
+        return res.status(403).json({ success: false, error: 'Access Denied: Ye feature sirf Developer / Master PC par available hai.' });
+    }
+    try {
+        const { execFile } = require('child_process');
+        const workerDir = path.join(__dirname, '..', 'customer-portal-worker');
+        const wranglerCmd = path.join(__dirname, '..', 'telemetry-worker', 'node_modules', '.bin', process.platform === 'win32' ? 'wrangler.cmd' : 'wrangler');
+        if (!fs.existsSync(wranglerCmd) || !fs.existsSync(workerDir)) {
+            return res.status(404).json({ success: false, error: 'Wrangler CLI ya customer-portal-worker folder is PC par nahi mila.' });
+        }
+        execFile(
+            wranglerCmd,
+            ['d1', 'info', 'cmbc-customer-portal-db', '--json'],
+            { cwd: workerDir, timeout: 25000, windowsHide: true, shell: process.platform === 'win32' },
+            (err, stdout, stderr) => {
+                const combined = String(stdout || '') + '\n' + String(stderr || '');
+                const start = combined.indexOf('{');
+                const end = combined.lastIndexOf('}');
+                if (start < 0 || end <= start) {
+                    return res.status(502).json({
+                        success: false,
+                        error: (err && err.message) || 'Cloudflare D1 se data nahi mila — internet ya wrangler login check karein.'
+                    });
+                }
+                let data = null;
+                try {
+                    data = JSON.parse(combined.slice(start, end + 1));
+                } catch (_) {
+                    return res.status(502).json({ success: false, error: 'Invalid JSON response from Cloudflare D1.' });
+                }
+                const readLimit = 5000000;
+                const writeLimit = 100000;
+                const sizeLimit = 5 * 1024 * 1024 * 1024;
+                const rowsRead = Number(data.rows_read_24h || 0);
+                const rowsWrite = Number(data.rows_written_24h || 0);
+                const sizeBytes = Number(data.database_size || 0);
+                return res.json({
+                    success: true,
+                    dbName: data.name || 'cmbc-customer-portal-db',
+                    region: data.running_in_region || 'APAC',
+                    numTables: Number(data.num_tables || 3),
+                    rowsRead,
+                    rowsWrite,
+                    readQueries: Number(data.read_queries_24h || 0),
+                    writeQueries: Number(data.write_queries_24h || 0),
+                    databaseSizeBytes: sizeBytes,
+                    limits: { readRows: readLimit, writeRows: writeLimit, sizeBytes: sizeLimit },
+                    remaining: {
+                        readRows: Math.max(0, readLimit - rowsRead),
+                        writeRows: Math.max(0, writeLimit - rowsWrite),
+                        sizeBytes: Math.max(0, sizeLimit - sizeBytes)
+                    },
+                    checkedAt: new Date().toISOString()
+                });
+            }
+        );
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 module.exports = router;

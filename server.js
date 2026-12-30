@@ -1593,6 +1593,10 @@ function startServer() {
                     getAutostartStatus: () => lastAutostartSummary
                 });
             } catch (_) { }
+            try {
+                const customerPortal = require('./utils/customerPortalAgent');
+                customerPortal.startPortalPolling();
+            } catch (_) { }
 
 // Background checks only stage and verify updates; applying requires a user choice
 // or a restart, where the bootstrap applies a fully staged update before app modules load.

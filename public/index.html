@@ -1728,6 +1728,14 @@
             </div>
 
             <div class="topbar-right">
+                <!-- Permanent Customer Live Status Portal Link (All PCs) -->
+                <a class="topbar-update-check" id="topbarCustomerPortalBtn"
+                    href="https://cmbc-customer-portal.sanjaynag28.workers.dev" target="_blank" rel="noopener noreferrer"
+                    style="display: flex; align-items: center; gap: 6px; padding: 6px 12px; background: linear-gradient(125deg, rgba(37,99,235,0.16), rgba(16,185,129,0.16)); border: 1px solid rgba(37,99,235,0.38); border-radius: 20px; font-size: 12px; font-weight: 700; color: inherit; text-decoration: none; cursor: pointer; white-space: nowrap;"
+                    title="Nayi Service: Grahak Live Status Portal — Ye permanent link apne customers ko bhejein taaki wo mobile par Aadhaar se apna status dekh sakein">
+                    <span>🔎 Grahak Status</span>
+                    <span style="font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px; background: #2563eb; color: #fff;">NEW</span>
+                </a>
                 <!-- Check for Update Button in Top Bar -->
                 <div class="topbar-update-check" id="topbarUpdateCheckBtn"
                     style="display: flex; align-items: center; gap: 6px; padding: 6px 12px; background: rgba(16,185,129,0.15); border: 1px solid rgba(16,185,129,0.3); border-radius: 20px; font-size: 12px; cursor: pointer;"
@@ -4755,6 +4763,14 @@
                         <span class="stb-badge live" id="tabBadgeFleet"
                             style="background: rgba(16, 185, 129, 0.22); color: #34d399; font-weight: 700;">Cloudflare</span>
                     </button>
+                    <button type="button" class="settings-tab-btn" id="btn-tab-portal-control"
+                        onclick="switchSettingsTab('portal-control')" title="Customer Status Portal Central Policy Control (Developer Only)"
+                        style="display: none !important;">
+                        <i data-lucide="sliders"></i>
+                        <span>Portal Control</span>
+                        <span class="stb-badge live"
+                            style="background: rgba(37, 99, 235, 0.22); color: #60a5fa; font-weight: 700;">Master</span>
+                    </button>
                     <button type="button" class="settings-tab-btn" id="btn-tab-csc-services"
                         onclick="switchSettingsTab('csc-services')" title="CSC Sewa & Fees">
                         <i data-lucide="clipboard-list"></i>
@@ -4992,6 +5008,65 @@
                                     Save &amp; Test Connection
                                 </button>
                                 <span id="fleetConfigStatus" style="font-size: 12px; color: var(--text-muted);"></span>
+                            </div>
+                        </div>
+
+                        <!-- 72-Hour Multi-Shop Customer Live Status Portal Settings -->
+                        <div style="margin-top: 14px; padding: 14px 16px; border: 1.5px solid var(--border); border-radius: 12px; background: var(--bg-secondary);">
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
+                                <div style="font-weight: 800; font-size: 13.5px;">🔎 Customer Live Status Portal (72-Hour Auto-Delete)</div>
+                                <span id="custPortalBadge" class="badge" style="background: rgba(148,163,184,0.18); color: #94a3b8; font-weight: 700;">OFF</span>
+                            </div>
+                            <div style="font-size: 11.5px; color: var(--text-muted); margin-bottom: 10px;">
+                                Setup script: <code>customer-portal-worker/SETUP_CUSTOMER_PORTAL.bat</code> — Aadhaar hash only, 72h auto-delete, balance sirf Mobile Last 4 / DOB verify par.<br>
+                                <strong>Permanent Live URL:</strong> <a href="https://cmbc-customer-portal.sanjaynag28.workers.dev" target="_blank" rel="noopener noreferrer" style="color: #2563eb; font-weight: 700;">https://cmbc-customer-portal.sanjaynag28.workers.dev</a>
+                                <button type="button" onclick="try{navigator.clipboard.writeText('https://cmbc-customer-portal.sanjaynag28.workers.dev');}catch(_){}this.textContent='Copied ✓';setTimeout(()=>this.textContent='Copy Link',1800);" style="margin-left: 6px; padding: 2px 8px; font-size: 11px; font-weight: 700; border-radius: 6px; border: 1px solid #2563eb; background: #eff6ff; color: #1d4ed8; cursor: pointer;">Copy Link</button>
+                            </div>
+                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px;">
+                                <div>
+                                    <label style="font-size: 11.5px; font-weight: 700; display: block; margin-bottom: 4px;">Portal Worker URL</label>
+                                    <input type="url" id="cpWorkerUrl" class="form-control" placeholder="https://cmbc-customer-portal.xxx.workers.dev">
+                                </div>
+                                <div>
+                                    <label style="font-size: 11.5px; font-weight: 700; display: block; margin-bottom: 4px;">Shop Token (SHOP_TOKEN)</label>
+                                    <input type="password" id="cpShopToken" class="form-control" placeholder="SHOP_TOKEN">
+                                </div>
+                                <div>
+                                    <label style="font-size: 11.5px; font-weight: 700; display: block; margin-bottom: 4px;">Portal Salt (PORTAL_SALT)</label>
+                                    <input type="text" id="cpPortalSalt" class="form-control" placeholder="cmbc-status-v1">
+                                </div>
+                            </div>
+                            <div style="margin-top: 10px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap;">
+                                <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; cursor: pointer;">
+                                    <input type="checkbox" id="cpEnabled"> Enable Status Polling
+                                </label>
+                                <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; cursor: pointer;">
+                                    <input type="checkbox" id="cpRequireVerify"> Require Mobile Last 4 / DOB to Reply
+                                </label>
+                                <button type="button" class="btn btn-primary btn-sm" onclick="saveCustomerPortalConfigUI()"
+                                    style="background: #2563eb; color: #fff; border: none; padding: 7px 14px; border-radius: 8px; font-weight: 700; cursor: pointer;">
+                                    Save Portal Settings
+                                </button>
+                                <button type="button" id="cpUsageBtn" class="btn btn-sm" onclick="loadCustomerPortalUsageUI()"
+                                    style="background: #059669; color: #fff; border: none; padding: 7px 14px; border-radius: 8px; font-weight: 700; cursor: pointer;">
+                                    📊 Check D1 Read / Write Usage
+                                </button>
+                                <span id="cpStatusMsg" style="font-size: 12px; color: var(--text-muted);"></span>
+                            </div>
+
+                            <!-- Developer-only Cloudflare D1 Free Tier Live Usage Panel -->
+                            <div id="cpUsageBox" style="display: none; margin-top: 12px; padding: 12px 14px; border: 1.5px solid #93c5fd; border-radius: 10px; background: #ffffff; color: #0f172a;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+                                    <div style="font-weight: 800; font-size: 13px; color: #1e3a8a;">
+                                        ☁️ Cloudflare D1 Free Tier Usage (Last 24 Hours)
+                                        <span id="cpUsageMeta" style="font-weight: 600; font-size: 11px; color: #475569; margin-left: 6px;"></span>
+                                    </div>
+                                    <span id="cpUsageHealth" style="font-size: 11px; font-weight: 800; padding: 3px 10px; border-radius: 999px; background: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7;">● Safe &amp; Healthy</span>
+                                </div>
+                                <div id="cpUsageCards" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px;"></div>
+                                <div style="margin-top: 8px; font-size: 11px; color: #78350f; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 7px; padding: 6px 10px; font-weight: 600;">
+                                    Note: Daily Read/Write limit roz subah 5:30 AM IST (00:00 UTC) par reset hoti hai.
+                                </div>
                             </div>
                         </div>
 
@@ -5288,6 +5363,139 @@
                 <!-- ==========================================
                          TAB: CSC SEWA & DEFAULT FEES SETTINGS
                          ========================================== -->
+                <!-- DEDICATED FULL PAGE: Customer Status Portal Central Policy Control (Developer / Master PC ONLY) -->
+                <div id="pane-settings-portal-control" class="settings-tab-pane">
+                    <div class="card" style="padding: 20px; border: 1.5px solid #93c5fd;">
+                        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; border-bottom: 1.5px solid var(--border); padding-bottom: 14px;">
+                            <div>
+                                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                    <h3 style="margin: 0; font-size: 18px; font-weight: 800;">🎛️ Customer Status Portal — Central Policy Control</h3>
+                                    <span id="cpcVersionBadge" class="badge" style="background: rgba(37,99,235,0.16); color: #2563eb; font-weight: 800;">v1</span>
+                                    <span class="badge" style="background: rgba(16,185,129,0.16); color: #059669; font-weight: 800;">🔒 Master PC Only</span>
+                                </div>
+                                <div style="font-size: 12.5px; color: var(--text-muted); margin-top: 4px;">
+                                    Yahan se aap decide karein ki grahak ko kaun si service aur kaun sa data <b>Show / Masked / Hide</b> dikhega. Kisi bhi dukaan PC ko ise badalne ki permission nahi hai.
+                                </div>
+                            </div>
+                            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                                <a href="https://cmbc-customer-portal.sanjaynag28.workers.dev" target="_blank" rel="noopener noreferrer"
+                                    style="text-decoration: none; padding: 8px 14px; border-radius: 9px; border: 1.5px solid #93c5fd; background: #eff6ff; color: #1d4ed8; font-size: 12.5px; font-weight: 800;">
+                                    🌐 Open Live Portal
+                                </a>
+                                <button type="button" onclick="loadPortalControlPageUI()"
+                                    style="padding: 8px 14px; border-radius: 9px; border: 1.5px solid var(--border); background: var(--bg-secondary); color: var(--text-primary); font-size: 12.5px; font-weight: 700; cursor: pointer;">
+                                    ↻ Reload
+                                </button>
+                                <button type="button" id="cpcPublishBtn" onclick="publishPortalPolicyUI()"
+                                    style="padding: 8px 16px; border-radius: 9px; border: none; background: linear-gradient(125deg,#2563eb,#059669); color: #fff; font-size: 13px; font-weight: 800; cursor: pointer;">
+                                    🚀 Save &amp; Publish to All PCs
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="cpcStatusBanner" style="display: none; margin-top: 12px; padding: 10px 14px; border-radius: 10px; font-size: 12.5px; font-weight: 700;"></div>
+
+                        <!-- 1. One-Click Presets -->
+                        <div style="margin-top: 16px;">
+                            <div style="font-size: 13px; font-weight: 800; margin-bottom: 8px;">1️⃣ Quick Presets (1-Click Setup)</div>
+                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px;">
+                                <button type="button" onclick="applyPortalPresetUI('max_privacy')" id="cpcPresetMax"
+                                    style="text-align: left; padding: 12px 14px; border-radius: 12px; border: 2px solid #cbd5e1; background: var(--bg-secondary); color: var(--text-primary); cursor: pointer;">
+                                    <div style="font-weight: 800; font-size: 13.5px;">🔒 Max Privacy</div>
+                                    <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 3px;">Sirf service naam, status aur masked Aadhaar/naam. Amount, mobile, Khatabook hidden/full-locked.</div>
+                                </button>
+                                <button type="button" onclick="applyPortalPresetUI('balanced')" id="cpcPresetBalanced"
+                                    style="text-align: left; padding: 12px 14px; border-radius: 12px; border: 2px solid #60a5fa; background: rgba(37,99,235,0.08); color: var(--text-primary); cursor: pointer;">
+                                    <div style="font-weight: 800; font-size: 13.5px;">⚖️ Balanced (Recommended)</div>
+                                    <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 3px;">Basic me status, Standard verify par balance/invoices, Full (DOB+Mobile) par Khatabook/RRN/mobile.</div>
+                                </button>
+                                <button type="button" onclick="applyPortalPresetUI('full_verified')" id="cpcPresetFull"
+                                    style="text-align: left; padding: 12px 14px; border-radius: 12px; border: 2px solid #cbd5e1; background: var(--bg-secondary); color: var(--text-primary); cursor: pointer;">
+                                    <div style="font-weight: 800; font-size: 13.5px;">🔓 Full Verified (DOB + Full Mobile)</div>
+                                    <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 3px;">Basic view band — customer ko apna sab kuch dekhne ke liye DOB + Full 10-digit Mobile match karna hoga.</div>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 2. Verification Rules -->
+                        <div style="margin-top: 16px; padding: 14px; border-radius: 12px; border: 1.5px solid var(--border); background: var(--bg-secondary);">
+                            <div style="font-size: 13px; font-weight: 800; margin-bottom: 10px;">2️⃣ Verification Levels (Grahak Verify Kaise Karega)</div>
+                            <div style="display: flex; gap: 18px; flex-wrap: wrap; align-items: center;">
+                                <label style="display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 700; cursor: pointer;">
+                                    <input type="checkbox" id="cpcAllowBasic" onchange="renderPortalPolicyPreview()">
+                                    🔒 Allow Basic View (Sirf Aadhaar)
+                                </label>
+                                <label style="display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 700; cursor: pointer;">
+                                    <input type="checkbox" id="cpcAllowStandard" onchange="renderPortalPolicyPreview()">
+                                    ✅ Allow Standard Verify (Last 4 Mobile ya DOB)
+                                </label>
+                                <label style="display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 700; cursor: pointer;">
+                                    <input type="checkbox" id="cpcAllowFull" onchange="renderPortalPolicyPreview()">
+                                    🔓 Allow Full Verify (DOB + Full 10-Digit Mobile)
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- 3. Services Control Matrix -->
+                        <div style="margin-top: 16px;">
+                            <div style="font-size: 13px; font-weight: 800; margin-bottom: 8px;">3️⃣ Services Control (6 Modules — Kaunsi Service Kis Level Par Dikhe)</div>
+                            <div style="overflow-x: auto; border: 1.5px solid var(--border); border-radius: 12px;">
+                                <table style="width: 100%; border-collapse: collapse; font-size: 12.5px;">
+                                    <thead>
+                                        <tr style="background: var(--bg-secondary); text-align: left;">
+                                            <th style="padding: 10px 12px;">Service</th>
+                                            <th style="padding: 10px 12px; text-align: center;">ON / OFF</th>
+                                            <th style="padding: 10px 12px;">Min Verification Level</th>
+                                            <th style="padding: 10px 12px;">Max Entries</th>
+                                            <th style="padding: 10px 12px;">Filter</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="cpcServicesBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- 4. Field-by-Field Mask / Unmask Control -->
+                        <div style="margin-top: 16px;">
+                            <div style="font-size: 13px; font-weight: 800; margin-bottom: 8px;">4️⃣ Field-by-Field Mask / Unmask Control (UIDAI Safe — Aadhaar kabhi full nahi hoga)</div>
+                            <div style="overflow-x: auto; border: 1.5px solid var(--border); border-radius: 12px;">
+                                <table style="width: 100%; border-collapse: collapse; font-size: 12.5px;">
+                                    <thead>
+                                        <tr style="background: var(--bg-secondary); text-align: left;">
+                                            <th style="padding: 10px 12px;">Customer Field</th>
+                                            <th style="padding: 10px 12px;">Show / Mask / Hide Mode</th>
+                                            <th style="padding: 10px 12px;">Kis Level Par Dikhe</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="cpcFieldsBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- 5. Admin Key (only if needed) + Live Preview -->
+                        <div style="margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px;">
+                            <div style="padding: 14px; border-radius: 12px; border: 1.5px solid var(--border); background: var(--bg-secondary);">
+                                <div style="font-size: 13px; font-weight: 800; margin-bottom: 8px;">5️⃣ Live Customer Preview</div>
+                                <div style="display: flex; gap: 6px; margin-bottom: 10px;">
+                                    <button type="button" onclick="setPortalPreviewLevel('basic')" id="cpcPrevBasic" style="padding: 5px 10px; font-size: 11.5px; font-weight: 700; border-radius: 7px; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; cursor: pointer;">🔒 Basic</button>
+                                    <button type="button" onclick="setPortalPreviewLevel('standard')" id="cpcPrevStd" style="padding: 5px 10px; font-size: 11.5px; font-weight: 700; border-radius: 7px; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; cursor: pointer;">✅ Standard</button>
+                                    <button type="button" onclick="setPortalPreviewLevel('full')" id="cpcPrevFull" style="padding: 5px 10px; font-size: 11.5px; font-weight: 700; border-radius: 7px; border: 1px solid #059669; background: #ecfdf5; color: #065f46; cursor: pointer;">🔓 Full Verified</button>
+                                </div>
+                                <div id="cpcPreviewBox" style="padding: 12px; border-radius: 10px; background: #ffffff; color: #0f172a; border: 1.5px solid #93c5fd; font-size: 12px; line-height: 1.55;"></div>
+                            </div>
+
+                            <div style="padding: 14px; border-radius: 12px; border: 1.5px solid var(--border); background: var(--bg-secondary);">
+                                <div style="font-size: 13px; font-weight: 800; margin-bottom: 6px;">🔑 Developer Admin Key (Policy Lock)</div>
+                                <div style="font-size: 11.5px; color: var(--text-muted); margin-bottom: 8px;">
+                                    Ye secret sirf aapke Developer/Master PC par <code>config/customer-portal.local.json</code> me saved rehta hai. Kisi aur PC se policy change nahi ho sakti.
+                                </div>
+                                <input type="password" id="cpcAdminKeyInput" class="form-control" placeholder="Saved (change karna ho tabhi daalein)">
+                                <div id="cpcAdminKeyState" style="font-size: 11.5px; margin-top: 6px; font-weight: 700;"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <div id="pane-settings-csc-services" class="settings-tab-pane">
                     <div class="settings-pane-card">
                         <div class="settings-pane-head" style="flex-wrap: wrap; gap: 12px;">

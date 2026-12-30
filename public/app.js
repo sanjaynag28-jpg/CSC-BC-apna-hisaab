@@ -17382,25 +17382,37 @@ function renderC360KhataTable(entries, cust) {
         let amtCls;
         let amtPrefix = '';
 
+        let amtStyle = 'font-weight: 800;';
+        let rowBgStyle = '';
         if (isBCFlow) {
             const isOut = row.PaymentMode === 'Cash Out';
             const dir = isOut ? '⬅️ Cash Out' : '➡️ Cash In';
             const cls = isOut ? 'badge-out' : 'badge-in';
-            typeBadge = `<span class="badge ${cls}">🔄 BC Flow — ${dir}</span>`;
+            const bStyle = isOut
+                ? 'background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;font-weight:800;'
+                : 'background:#dcfce7;color:#047857;border:1px solid #86efac;font-weight:800;';
+            typeBadge = `<span class="badge ${cls}" style="${bStyle}">🔄 BC Flow — ${dir}</span>`;
             amtCls = isOut ? 'amt-out' : 'amt-in';
             amtPrefix = isOut ? '− ' : '+ ';
+            amtStyle = isOut ? 'color:#dc2626;font-weight:900;' : 'color:#059669;font-weight:900;';
+            rowBgStyle = isOut ? 'border-left:4px solid #ef4444;background:rgba(254,242,242,0.55);' : 'border-left:4px solid #10b981;background:rgba(240,253,244,0.55);';
         } else if (isSettlement) {
-            typeBadge = `<span class="badge badge-advance">⚖️ Advance Settle</span>`;
+            typeBadge = `<span class="badge badge-advance" style="background:#ede9fe;color:#5b21b6;border:1px solid #c4b5fd;font-weight:800;">⚖️ Advance Settle</span>`;
             amtCls = 'amt-advance';
             amtPrefix = '⚖️ ';
+            amtStyle = 'color:#5b21b6;font-weight:800;';
         } else if (isGave) {
-            typeBadge = `<span class="badge badge-out">⬅️ Maine Diya (Udhaar)</span>`;
+            typeBadge = `<span class="badge badge-out" style="background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;font-weight:800;">⬅️ Maine Diya (Udhaar)</span>`;
             amtCls = 'amt-out';
             amtPrefix = '− ';
+            amtStyle = 'color:#dc2626;font-weight:900;';
+            rowBgStyle = 'border-left:4px solid #ef4444;background:rgba(254,242,242,0.55);';
         } else {
-            typeBadge = `<span class="badge badge-in">➡️ Mujhe Mila (Jama)</span>`;
+            typeBadge = `<span class="badge badge-in" style="background:#dcfce7;color:#047857;border:1px solid #86efac;font-weight:800;">➡️ Mujhe Mila (Jama)</span>`;
             amtCls = 'amt-in';
             amtPrefix = '+ ';
+            amtStyle = 'color:#059669;font-weight:900;';
+            rowBgStyle = 'border-left:4px solid #10b981;background:rgba(240,253,244,0.55);';
         }
 
         const jsonStr = escapeHtml(encodeURIComponent(JSON.stringify({
@@ -17412,21 +17424,25 @@ function renderC360KhataTable(entries, cust) {
 
         const runBal = parseFloat(row.RunningBalance) || 0;
         let runBalCls = 'amt-neutral';
+        let runBalStyle = 'font-weight:700;';
         let runBalPill = '<span class="bal-subpill-settled">Chukta</span>';
         if (runBal > 0) {
             runBalCls = 'amt-red';
+            runBalStyle = 'color:#dc2626;font-weight:800;';
             runBalPill = '<span class="bal-subpill-lena">Lena (Baaki)</span>';
         } else if (runBal < 0) {
             runBalCls = 'amt-green';
+            runBalStyle = 'color:#059669;font-weight:800;';
             runBalPill = '<span class="bal-subpill-dena">Dena (Advance)</span>';
         }
 
         let modePillCls = 'trans-tag-pill';
-        if (row.PaymentMode === 'Cash Out') modePillCls += ' mode-out';
-        else if (row.PaymentMode === 'Cash In') modePillCls += ' mode-in';
+        let modePillStyle = '';
+        if (row.PaymentMode === 'Cash Out') { modePillCls += ' mode-out'; modePillStyle = 'background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;font-weight:700;'; }
+        else if (row.PaymentMode === 'Cash In') { modePillCls += ' mode-in'; modePillStyle = 'background:#dcfce7;color:#047857;border:1px solid #86efac;font-weight:700;'; }
 
         return `
-            <tr>
+            <tr style="${rowBgStyle}">
                 <td class="cell-center" style="vertical-align: middle; text-align: center;">
                     <button type="button" 
                             class="csc-sn-pill uni-sn-pill" 
@@ -17443,8 +17459,8 @@ function renderC360KhataTable(entries, cust) {
                     </div>
                 </td>
                 <td>${typeBadge}</td>
-                <td class="c360-num ${amtCls}" style="font-size: 13.5px;">${amtPrefix}₹${Number(row.Amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                <td class="c360-num ${runBalCls}" style="font-size: 13.5px;">${runBal > 0 ? '− ' : (runBal < 0 ? '+ ' : '')}₹${Number(Math.abs(runBal)).toLocaleString('en-IN', { minimumFractionDigits: 2 })} ${runBalPill}</td>
+                <td class="c360-num ${amtCls}" style="font-size: 13.5px; ${amtStyle}">${amtPrefix}₹${Number(row.Amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                <td class="c360-num ${runBalCls}" style="font-size: 13.5px; ${runBalStyle}">${runBal > 0 ? '− ' : (runBal < 0 ? '+ ' : '')}₹${Number(Math.abs(runBal)).toLocaleString('en-IN', { minimumFractionDigits: 2 })} ${runBalPill}</td>
                 <td style="font-weight: 500;">
                     <div>${escapeHtml(row.Description || '-')}</div>
                     <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap; margin-top: 2px;">
@@ -17453,7 +17469,7 @@ function renderC360KhataTable(entries, cust) {
                         ${row.CSCAppID ? `<span class="badge font-mono" style="font-size: 9.5px; background: rgba(16, 185, 129, 0.15); color: #34d399; padding: 1px 4px; border-radius: 3px;">📋 ${escapeHtml(row.CSCModuleCode || row.CSCSNCode || 'Pending')}</span>` : ''}
                     </div>
                 </td>
-                <td><span class="${modePillCls}">${escapeHtml(row.PaymentMode || 'Cash')}</span></td>
+                <td><span class="${modePillCls}" style="${modePillStyle}">${escapeHtml(row.PaymentMode || 'Cash')}</span></td>
                 <td style="text-align: right; white-space: nowrap;">
                     <button class="btn-ghost btn-sm" data-khata-slip-json="${jsonStr}" title="Print Transaction Slip" style="padding: 4px 8px;">
                         <i data-lucide="printer"></i> Slip
@@ -18784,7 +18800,7 @@ let _isMasterTelemetryPC = false;
 
 function switchSettingsTab(tabKey) {
     if (!tabKey) tabKey = 'shop';
-    if ((tabKey === 'fleet' || tabKey === 'errors') && !_isMasterTelemetryPC) {
+    if ((tabKey === 'fleet' || tabKey === 'errors' || tabKey === 'portal-control') && !_isMasterTelemetryPC) {
         tabKey = 'shop';
     }
     try { localStorage.setItem('activeSettingsTab', tabKey); } catch (e) { }
@@ -18838,6 +18854,8 @@ function switchSettingsTab(tabKey) {
         if (typeof loadClientErrorLogs === 'function') loadClientErrorLogs();
     } else if (tabKey === 'fleet') {
         if (typeof loadFleetMonitorUI === 'function') loadFleetMonitorUI();
+    } else if (tabKey === 'portal-control') {
+        if (typeof loadPortalControlPageUI === 'function') loadPortalControlPageUI();
     } else if (tabKey === 'safety') {
         try {
             const lastBk = localStorage.getItem('last_manual_backup_time');
@@ -18898,6 +18916,7 @@ async function loadFleetMonitorUI() {
         }
     } catch (_) { }
     await refreshFleetOverview();
+    if (typeof loadCustomerPortalConfigUI === 'function') loadCustomerPortalConfigUI();
 }
 
 async function saveFleetWorkerConfig() {
@@ -19466,6 +19485,414 @@ window.refreshCurrentFleetDetailModal = refreshCurrentFleetDetailModal;
 window.openFleetPacDetailModal = openFleetPacDetailModal;
 window.closeFleetPacDetailModal = closeFleetPacDetailModal;
 
+async function loadCustomerPortalConfigUI() {
+    try {
+        const res = await apiFetch('/settings/customer-portal');
+        if (!res || !res.success) return;
+        const urlEl = document.getElementById('cpWorkerUrl');
+        const saltEl = document.getElementById('cpPortalSalt');
+        const enEl = document.getElementById('cpEnabled');
+        const reqEl = document.getElementById('cpRequireVerify');
+        const badge = document.getElementById('custPortalBadge');
+        if (urlEl) urlEl.value = res.endpoint || '';
+        if (saltEl && res.portalSalt) saltEl.value = res.portalSalt;
+        if (enEl) enEl.checked = Boolean(res.enabled);
+        if (reqEl) reqEl.checked = Boolean(res.requireVerification);
+        if (badge) {
+            badge.textContent = res.configured ? '● LIVE' : 'OFF';
+            badge.style.background = res.configured ? 'rgba(16,185,129,0.16)' : 'rgba(148,163,184,0.18)';
+            badge.style.color = res.configured ? '#10b981' : '#94a3b8';
+        }
+    } catch (_) { }
+}
+
+async function saveCustomerPortalConfigUI() {
+    const msg = document.getElementById('cpStatusMsg');
+    if (msg) msg.textContent = 'Saving...';
+    try {
+        const endpoint = (document.getElementById('cpWorkerUrl')?.value || '').trim();
+        const shopToken = (document.getElementById('cpShopToken')?.value || '').trim();
+        const portalSalt = (document.getElementById('cpPortalSalt')?.value || '').trim();
+        const enabled = Boolean(document.getElementById('cpEnabled')?.checked);
+        const requireVerification = Boolean(document.getElementById('cpRequireVerify')?.checked);
+        const res = await apiFetch('/settings/customer-portal', {
+            method: 'POST',
+            body: {
+                endpoint,
+                ...(shopToken ? { shopToken } : {}),
+                ...(portalSalt ? { portalSalt } : {}),
+                enabled,
+                requireVerification
+            }
+        });
+        if (msg) {
+            msg.textContent = res.configured ? '✅ Saved & live polling started!' : 'ℹ️ Settings saved (abhi OFF hai).';
+            msg.style.color = res.configured ? '#10b981' : 'var(--text-muted)';
+        }
+        await loadCustomerPortalConfigUI();
+    } catch (err) {
+        if (msg) {
+            msg.textContent = '❌ ' + err.message;
+            msg.style.color = '#ef4444';
+        }
+    }
+}
+async function loadCustomerPortalUsageUI() {
+    const btn = document.getElementById('cpUsageBtn');
+    const box = document.getElementById('cpUsageBox');
+    const cards = document.getElementById('cpUsageCards');
+    const meta = document.getElementById('cpUsageMeta');
+    const health = document.getElementById('cpUsageHealth');
+    if (box) box.style.display = 'block';
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Checking...'; }
+    if (cards) cards.innerHTML = '<div style="font-size:12px;color:#1d4ed8;font-weight:700;padding:8px 0;">Cloudflare se live Read/Write usage laa rahe hain...</div>';
+    try {
+        const res = await apiFetch('/settings/customer-portal/usage');
+        if (!res || !res.success) throw new Error((res && res.error) || 'Usage data nahi mila');
+
+        const readPct = Math.min(100, (res.rowsRead / res.limits.readRows) * 100);
+        const writePct = Math.min(100, (res.rowsWrite / res.limits.writeRows) * 100);
+        const sizePct = Math.min(100, (res.databaseSizeBytes / res.limits.sizeBytes) * 100);
+        const sizeStr = res.databaseSizeBytes >= 1048576
+            ? (res.databaseSizeBytes / 1048576).toFixed(2) + ' MB'
+            : (res.databaseSizeBytes / 1024).toFixed(1) + ' kB';
+        const leftGb = (res.remaining.sizeBytes / (1024 * 1024 * 1024)).toFixed(2);
+        const maxPct = Math.max(readPct, writePct);
+
+        if (meta) meta.textContent = `• ${res.dbName} (${res.region}, ${res.numTables} tables) • ${new Date(res.checkedAt).toLocaleTimeString('en-IN')}`;
+        if (health) {
+            if (maxPct >= 80) {
+                health.textContent = '● High Usage Warning';
+                health.style.cssText = 'font-size:11px;font-weight:800;padding:3px 10px;border-radius:999px;background:#fef2f2;color:#991b1b;border:1px solid #fca5a5;';
+            } else if (maxPct >= 50) {
+                health.textContent = '● Moderate Usage';
+                health.style.cssText = 'font-size:11px;font-weight:800;padding:3px 10px;border-radius:999px;background:#fffbeb;color:#92400e;border:1px solid #fcd34d;';
+            } else {
+                health.textContent = '● Safe & Healthy';
+                health.style.cssText = 'font-size:11px;font-weight:800;padding:3px 10px;border-radius:999px;background:#ecfdf5;color:#065f46;border:1px solid #6ee7b7;';
+            }
+        }
+
+        const makeCard = (title, sub, used, left, pct, color, bg) => `
+            <div style="border:1.5px solid ${color};border-radius:10px;padding:10px 12px;background:${bg};">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                    <div style="font-size:12px;font-weight:800;color:#0f172a;">${title}</div>
+                    <div style="font-size:14px;font-weight:900;color:${color};">${pct}</div>
+                </div>
+                <div style="font-size:10.5px;color:#475569;margin:2px 0 6px;">${sub}</div>
+                <div style="height:7px;background:#e2e8f0;border-radius:999px;overflow:hidden;">
+                    <div style="height:100%;width:${Math.max(pct === '0.00%' || pct === '0.000%' ? 0 : 2, parseFloat(pct))}%;background:${color};border-radius:999px;"></div>
+                </div>
+                <div style="display:flex;justify-content:space-between;margin-top:7px;font-size:11.5px;font-weight:800;">
+                    <span style="color:#0f172a;">Use: ${used}</span>
+                    <span style="color:#047857;">Bacha: ${left}</span>
+                </div>
+            </div>`;
+
+        if (cards) {
+            cards.innerHTML =
+                makeCard('1. Rows Read (5M/day)', `${res.readQueries.toLocaleString('en-IN')} read queries`, res.rowsRead.toLocaleString('en-IN'), res.remaining.readRows.toLocaleString('en-IN'), readPct.toFixed(2) + '%', '#2563eb', '#eff6ff') +
+                makeCard('2. Rows Written (100K/day)', `${res.writeQueries.toLocaleString('en-IN')} write queries`, res.rowsWrite.toLocaleString('en-IN'), res.remaining.writeRows.toLocaleString('en-IN'), writePct.toFixed(2) + '%', '#059669', '#ecfdf5') +
+                makeCard('3. Storage (5 GB max)', '72h auto-delete enabled', sizeStr, `~${leftGb} GB`, sizePct.toFixed(3) + '%', '#7c3aed', '#f5f3ff');
+        }
+    } catch (err) {
+        if (cards) cards.innerHTML = `<div style="font-size:12px;color:#b91c1c;font-weight:700;padding:6px 0;">❌ ${err.message}</div>`;
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '📊 Check D1 Read / Write Usage'; }
+    }
+}
+
+// ============================================================================
+// DEDICATED MASTER PC ONLY: Customer Status Portal Central Policy Control Page
+// ============================================================================
+const PORTAL_PRESETS = {
+    max_privacy: {
+        preset: 'max_privacy',
+        allowBasicView: true, allowStandardVerify: true, allowFullVerify: true,
+        services: {
+            csc:       { enabled: true,  minLevel: 'basic', maxEntries: 10, filter: 'pending' },
+            ucl:       { enabled: true,  minLevel: 'basic', maxEntries: 5,  filter: 'pending' },
+            bc:        { enabled: true,  minLevel: 'standard', maxEntries: 10, filter: 'all' },
+            bill:      { enabled: true,  minLevel: 'standard', maxEntries: 5,  filter: 'all' },
+            khatabook: { enabled: false, minLevel: 'full',  maxEntries: 10, filter: 'all' },
+            invoices:  { enabled: false, minLevel: 'full',  maxEntries: 10, filter: 'due' }
+        },
+        fields: {
+            customerName:   { mode: 'masked', minLevel: 'basic' },
+            aadhaar:        { mode: 'masked', minLevel: 'basic' },
+            mobile:         { mode: 'hide',   minLevel: 'full' },
+            balance:        { mode: 'full',   minLevel: 'full' },
+            amount:         { mode: 'full',   minLevel: 'full' },
+            runningBalance: { mode: 'hide',   minLevel: 'full' },
+            bankAndPortal:  { mode: 'hide',   minLevel: 'standard' },
+            refAndSn:       { mode: 'masked', minLevel: 'basic' },
+            rrn:            { mode: 'hide',   minLevel: 'full' },
+            dateMode:       { mode: 'date',   minLevel: 'basic' },
+            paymentMode:    { mode: 'hide',   minLevel: 'full' },
+            remarks:        { mode: 'hide',   minLevel: 'full' },
+            shopInfo:       { mode: 'phone',  minLevel: 'basic' }
+        }
+    },
+    balanced: {
+        preset: 'balanced',
+        allowBasicView: true, allowStandardVerify: true, allowFullVerify: true,
+        services: {
+            csc:       { enabled: true, minLevel: 'basic',    maxEntries: 15, filter: 'all' },
+            ucl:       { enabled: true, minLevel: 'basic',    maxEntries: 10, filter: 'all' },
+            bc:        { enabled: true, minLevel: 'basic',    maxEntries: 15, filter: 'all' },
+            bill:      { enabled: true, minLevel: 'basic',    maxEntries: 10, filter: 'all' },
+            khatabook: { enabled: true, minLevel: 'full',     maxEntries: 25, filter: 'all' },
+            invoices:  { enabled: true, minLevel: 'standard', maxEntries: 15, filter: 'all' }
+        },
+        fields: {
+            customerName:   { mode: 'full',   minLevel: 'basic' },
+            aadhaar:        { mode: 'masked', minLevel: 'basic' },
+            mobile:         { mode: 'full',   minLevel: 'full' },
+            balance:        { mode: 'full',   minLevel: 'standard' },
+            amount:         { mode: 'full',   minLevel: 'standard' },
+            runningBalance: { mode: 'full',   minLevel: 'full' },
+            bankAndPortal:  { mode: 'full',   minLevel: 'basic' },
+            refAndSn:       { mode: 'full',   minLevel: 'basic' },
+            rrn:            { mode: 'full',   minLevel: 'full' },
+            dateMode:       { mode: 'date',   minLevel: 'basic' },
+            paymentMode:    { mode: 'full',   minLevel: 'standard' },
+            remarks:        { mode: 'full',   minLevel: 'full' },
+            shopInfo:       { mode: 'both',   minLevel: 'basic' }
+        }
+    },
+    full_verified: {
+        preset: 'full_verified',
+        allowBasicView: false, allowStandardVerify: false, allowFullVerify: true,
+        services: {
+            csc:       { enabled: true, minLevel: 'full', maxEntries: 25, filter: 'all' },
+            ucl:       { enabled: true, minLevel: 'full', maxEntries: 15, filter: 'all' },
+            bc:        { enabled: true, minLevel: 'full', maxEntries: 25, filter: 'all' },
+            bill:      { enabled: true, minLevel: 'full', maxEntries: 15, filter: 'all' },
+            khatabook: { enabled: true, minLevel: 'full', maxEntries: 50, filter: 'all' },
+            invoices:  { enabled: true, minLevel: 'full', maxEntries: 25, filter: 'all' }
+        },
+        fields: {
+            customerName:   { mode: 'full',     minLevel: 'full' },
+            aadhaar:        { mode: 'masked',   minLevel: 'full' },
+            mobile:         { mode: 'full',     minLevel: 'full' },
+            balance:        { mode: 'full',     minLevel: 'full' },
+            amount:         { mode: 'full',     minLevel: 'full' },
+            runningBalance: { mode: 'full',     minLevel: 'full' },
+            bankAndPortal:  { mode: 'full',     minLevel: 'full' },
+            refAndSn:       { mode: 'full',     minLevel: 'full' },
+            rrn:            { mode: 'full',     minLevel: 'full' },
+            dateMode:       { mode: 'datetime', minLevel: 'full' },
+            paymentMode:    { mode: 'full',     minLevel: 'full' },
+            remarks:        { mode: 'full',     minLevel: 'full' },
+            shopInfo:       { mode: 'both',     minLevel: 'full' }
+        }
+    }
+};
+
+const PORTAL_SERVICE_META = [
+    { key: 'csc',       label: '📋 CSC Applications',         filters: [['all','All'],['pending','Pending Only']] },
+    { key: 'ucl',       label: '🪪 Aadhaar Update (UCL)',     filters: [['all','All'],['pending','Pending Only']] },
+    { key: 'bc',        label: '🏦 AEPS / Banking',           filters: [['all','All']] },
+    { key: 'bill',      label: '💡 Bill Payments',            filters: [['all','All']] },
+    { key: 'khatabook', label: '📒 Khatabook (Udhaar/Jama)',  filters: [['all','All'],['jama','Jama Only'],['udhaar','Udhaar Only']] },
+    { key: 'invoices',  label: '🧾 Billing / Invoices',       filters: [['all','All'],['due','Due Only']] }
+];
+
+const PORTAL_FIELD_META = [
+    { key: 'customerName',   label: 'Customer Name',                 modes: [['full','Full'],['masked','Masked (S**** N**)'],['hide','Hide']] },
+    { key: 'aadhaar',        label: 'Aadhaar Number (UIDAI Safe)',   modes: [['masked','Masked (XXXX-XXXX-1234)'],['hide','Hide']] },
+    { key: 'mobile',         label: 'Mobile Number',                 modes: [['full','Full (10-digit)'],['masked','Masked (XXXXXX1234)'],['hide','Hide']] },
+    { key: 'balance',        label: 'Current Balance & Due',         modes: [['full','Show'],['hide','Hide']] },
+    { key: 'amount',         label: 'Transaction / Invoice Amount',  modes: [['full','Show (₹)'],['hide','Hide']] },
+    { key: 'runningBalance', label: 'Khatabook Running Balance',     modes: [['full','Show'],['hide','Hide']] },
+    { key: 'bankAndPortal',  label: 'Bank Name & Portal Name',       modes: [['full','Show'],['hide','Hide']] },
+    { key: 'refAndSn',       label: 'Ref / Ack / SID / SN Code',     modes: [['full','Full'],['masked','Last 4 Masked'],['hide','Hide']] },
+    { key: 'rrn',            label: 'RRN / UTR Number',              modes: [['full','Full'],['masked','Last 4 Masked'],['hide','Hide']] },
+    { key: 'dateMode',       label: 'Date / Time',                   modes: [['date','Date Only'],['datetime','Date + Time'],['hide','Hide']] },
+    { key: 'paymentMode',    label: 'Payment Mode (Cash/UPI)',       modes: [['full','Show'],['hide','Hide']] },
+    { key: 'remarks',        label: 'Description / Remarks / Notes', modes: [['full','Show'],['hide','Hide']] },
+    { key: 'shopInfo',       label: 'Shop Phone & Address',          modes: [['both','Both Show'],['phone','Phone Only'],['address','Address Only'],['hide','Hide']] }
+];
+
+let _cpcPolicy = JSON.parse(JSON.stringify(PORTAL_PRESETS.balanced));
+let _cpcPreviewLevel = 'full';
+
+function cpcBanner(msg, ok = true) {
+    const el = document.getElementById('cpcStatusBanner');
+    if (!el) return;
+    el.style.display = 'block';
+    el.style.background = ok ? '#ecfdf5' : '#fef2f2';
+    el.style.border = `1.5px solid ${ok ? '#6ee7b7' : '#fca5a5'}`;
+    el.style.color = ok ? '#065f46' : '#991b1b';
+    el.textContent = msg;
+}
+
+function renderPortalPolicyTables() {
+    const ab = document.getElementById('cpcAllowBasic');
+    const as = document.getElementById('cpcAllowStandard');
+    const af = document.getElementById('cpcAllowFull');
+    if (ab) ab.checked = _cpcPolicy.allowBasicView !== false;
+    if (as) as.checked = _cpcPolicy.allowStandardVerify !== false;
+    if (af) af.checked = _cpcPolicy.allowFullVerify !== false;
+
+    const lvOpts = (cur) => [
+        ['basic', '🔒 Basic (Aadhaar Only)'],
+        ['standard', '✅ Standard (Last 4 / DOB)'],
+        ['full', '🔓 Full (DOB + Full Mobile)']
+    ].map(([v, t]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${t}</option>`).join('');
+
+    const sb = document.getElementById('cpcServicesBody');
+    if (sb) {
+        sb.innerHTML = PORTAL_SERVICE_META.map(m => {
+            const s = (_cpcPolicy.services && _cpcPolicy.services[m.key]) || { enabled: true, minLevel: 'basic', maxEntries: 15, filter: 'all' };
+            return `<tr style="border-top:1px solid var(--border);">
+                <td style="padding:9px 12px;font-weight:700;">${m.label}</td>
+                <td style="padding:9px 12px;text-align:center;"><input type="checkbox" ${s.enabled ? 'checked' : ''} onchange="updateCpcService('${m.key}','enabled',this.checked)"></td>
+                <td style="padding:9px 12px;"><select class="form-control" style="padding:5px 8px;font-size:12px;" onchange="updateCpcService('${m.key}','minLevel',this.value)">${lvOpts(s.minLevel)}</select></td>
+                <td style="padding:9px 12px;"><select class="form-control" style="padding:5px 8px;font-size:12px;width:82px;" onchange="updateCpcService('${m.key}','maxEntries',Number(this.value))">${[5,10,15,20,25,50].map(n => `<option value="${n}" ${Number(s.maxEntries)===n?'selected':''}>${n}</option>`).join('')}</select></td>
+                <td style="padding:9px 12px;"><select class="form-control" style="padding:5px 8px;font-size:12px;" onchange="updateCpcService('${m.key}','filter',this.value)">${m.filters.map(([v,t])=>`<option value="${v}" ${s.filter===v?'selected':''}>${t}</option>`).join('')}</select></td>
+            </tr>`;
+        }).join('');
+    }
+
+    const fb = document.getElementById('cpcFieldsBody');
+    if (fb) {
+        fb.innerHTML = PORTAL_FIELD_META.map(m => {
+            const f = (_cpcPolicy.fields && _cpcPolicy.fields[m.key]) || { mode: m.modes[0][0], minLevel: 'basic' };
+            return `<tr style="border-top:1px solid var(--border);">
+                <td style="padding:9px 12px;font-weight:700;">${m.label}</td>
+                <td style="padding:9px 12px;"><select class="form-control" style="padding:5px 8px;font-size:12px;" onchange="updateCpcField('${m.key}','mode',this.value)">${m.modes.map(([v,t])=>`<option value="${v}" ${f.mode===v?'selected':''}>${t}</option>`).join('')}</select></td>
+                <td style="padding:9px 12px;"><select class="form-control" style="padding:5px 8px;font-size:12px;" onchange="updateCpcField('${m.key}','minLevel',this.value)">${lvOpts(f.minLevel)}</select></td>
+            </tr>`;
+        }).join('');
+    }
+    renderPortalPolicyPreview();
+}
+
+function updateCpcService(key, prop, val) {
+    if (!_cpcPolicy.services[key]) _cpcPolicy.services[key] = {};
+    _cpcPolicy.services[key][prop] = val;
+    _cpcPolicy.preset = 'custom';
+    renderPortalPolicyPreview();
+}
+
+function updateCpcField(key, prop, val) {
+    if (!_cpcPolicy.fields[key]) _cpcPolicy.fields[key] = {};
+    _cpcPolicy.fields[key][prop] = val;
+    _cpcPolicy.preset = 'custom';
+    renderPortalPolicyPreview();
+}
+
+function applyPortalPresetUI(presetName) {
+    if (!PORTAL_PRESETS[presetName]) return;
+    _cpcPolicy = JSON.parse(JSON.stringify(PORTAL_PRESETS[presetName]));
+    renderPortalPolicyTables();
+    cpcBanner(`Preset "${presetName}" load hua — ab "Save & Publish to All PCs" dabayein.`, true);
+}
+
+function setPortalPreviewLevel(lv) {
+    _cpcPreviewLevel = lv;
+    ['basic','standard','full'].forEach(k => {
+        const b = document.getElementById(k === 'basic' ? 'cpcPrevBasic' : (k === 'standard' ? 'cpcPrevStd' : 'cpcPrevFull'));
+        if (!b) return;
+        const active = k === lv;
+        b.style.borderColor = active ? '#2563eb' : '#cbd5e1';
+        b.style.background = active ? '#eff6ff' : '#ffffff';
+        b.style.color = active ? '#1d4ed8' : '#0f172a';
+    });
+    renderPortalPolicyPreview();
+}
+
+function renderPortalPolicyPreview() {
+    const box = document.getElementById('cpcPreviewBox');
+    if (!box) return;
+    const rank = { basic: 0, standard: 1, full: 2 };
+    const lv = _cpcPreviewLevel;
+    const ab = document.getElementById('cpcAllowBasic');
+    const as = document.getElementById('cpcAllowStandard');
+    const af = document.getElementById('cpcAllowFull');
+    if (ab) _cpcPolicy.allowBasicView = ab.checked;
+    if (as) _cpcPolicy.allowStandardVerify = as.checked;
+    if (af) _cpcPolicy.allowFullVerify = af.checked;
+
+    const allowed = (lv === 'basic' && _cpcPolicy.allowBasicView) || (lv === 'standard' && _cpcPolicy.allowStandardVerify) || (lv === 'full' && _cpcPolicy.allowFullVerify);
+    if (!allowed) {
+        box.innerHTML = `<div style="color:#b91c1c;font-weight:800;">⛔ "${lv.toUpperCase()}" level aapne band rakha hai.</div>`;
+        return;
+    }
+    const showF = (k) => {
+        const f = _cpcPolicy.fields[k];
+        return f && f.mode !== 'hide' && rank[lv] >= rank[f.minLevel || 'basic'];
+    };
+    const showS = (k) => {
+        const s = _cpcPolicy.services[k];
+        return s && s.enabled && rank[lv] >= rank[s.minLevel || 'basic'];
+    };
+    const nm = showF('customerName') ? (_cpcPolicy.fields.customerName.mode === 'masked' ? 'S**** N**' : 'Sanjay Nag') : 'Grahak';
+    const uid = showF('aadhaar') ? 'XXXX-XXXX-5855' : 'Hidden';
+    const mob = showF('mobile') ? (_cpcPolicy.fields.mobile.mode === 'masked' ? 'XXXXXX8635' : '9616928635') : 'Hidden';
+    const bal = showF('balance') ? '₹1,250 Baki' : 'Hidden';
+    const amt = showF('amount') ? '₹4,000' : 'Hidden';
+    const svcs = PORTAL_SERVICE_META.filter(m => showS(m.key)).map(m => m.label.split(' ').slice(1).join(' ')).join(', ') || 'Koi service nahi';
+    box.innerHTML = `
+        <div><b>Grahak:</b> ${nm} &nbsp;|&nbsp; <b>Aadhaar:</b> ${uid}</div>
+        <div><b>Mobile:</b> ${mob} &nbsp;|&nbsp; <b>Balance:</b> ${bal} &nbsp;|&nbsp; <b>Amount:</b> ${amt}</div>
+        <div style="margin-top:6px;"><b>Visible Services:</b> <span style="color:#047857;font-weight:800;">${svcs}</span></div>
+    `;
+}
+
+async function loadPortalControlPageUI() {
+    try {
+        const res = await apiFetch('/settings/customer-portal/policy');
+        if (!res || !res.success) return;
+        _cpcPolicy = res.policy || JSON.parse(JSON.stringify(PORTAL_PRESETS.balanced));
+        const vb = document.getElementById('cpcVersionBadge');
+        if (vb) vb.textContent = `v${res.version || 1}`;
+        const ks = document.getElementById('cpcAdminKeyState');
+        if (ks) {
+            ks.textContent = res.hasAdminKey ? '✅ ADMIN_KEY configured & protected on Master PC' : '⚠️ ADMIN_KEY abhi set nahi hai';
+            ks.style.color = res.hasAdminKey ? '#059669' : '#d97706';
+        }
+        renderPortalPolicyTables();
+    } catch (err) {
+        cpcBanner('❌ ' + err.message, false);
+    }
+}
+
+async function publishPortalPolicyUI() {
+    const btn = document.getElementById('cpcPublishBtn');
+    const keyIn = (document.getElementById('cpcAdminKeyInput')?.value || '').trim();
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Publishing...'; }
+    try {
+        const res = await apiFetch('/settings/customer-portal/policy', {
+            method: 'POST',
+            body: { policy: _cpcPolicy, ...(keyIn ? { adminKey: keyIn } : {}) }
+        });
+        if (!res || !res.success) throw new Error((res && res.error) || 'Publish failed');
+        const vb = document.getElementById('cpcVersionBadge');
+        if (vb) vb.textContent = `v${res.version}`;
+        const ki = document.getElementById('cpcAdminKeyInput');
+        if (ki) ki.value = '';
+        cpcBanner(`✅ Policy v${res.version} Cloudflare par publish ho gayi! Ab sabhi dukaan PC automatic yahi rule follow karenge.`, true);
+    } catch (err) {
+        cpcBanner('❌ ' + err.message, false);
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '🚀 Save & Publish to All PCs'; }
+    }
+}
+
+window.loadPortalControlPageUI = loadPortalControlPageUI;
+window.publishPortalPolicyUI = publishPortalPolicyUI;
+window.applyPortalPresetUI = applyPortalPresetUI;
+window.updateCpcService = updateCpcService;
+window.updateCpcField = updateCpcField;
+window.setPortalPreviewLevel = setPortalPreviewLevel;
+window.renderPortalPolicyPreview = renderPortalPolicyPreview;
+
+window.loadCustomerPortalConfigUI = loadCustomerPortalConfigUI;
+window.saveCustomerPortalConfigUI = saveCustomerPortalConfigUI;
+window.loadCustomerPortalUsageUI = loadCustomerPortalUsageUI;
+
 
 function selectThemeFromSettings(targetTheme) {
     localStorage.setItem('cash_mgmt_theme', targetTheme);
@@ -19492,12 +19919,14 @@ function updateThemeChooserCardsUI(theme) {
 async function syncFleetTabVisibility() {
     const fleetBtn = document.getElementById('btn-tab-fleet');
     const errBtn = document.getElementById('btn-tab-errors');
+    const cpcBtn = document.getElementById('btn-tab-portal-control');
     try {
         const curUser = window.currentUser || JSON.parse(localStorage.getItem('user') || 'null');
         if (curUser && curUser.Role && curUser.Role !== 'SuperAdmin') {
             _isMasterTelemetryPC = false;
             if (fleetBtn) fleetBtn.style.setProperty('display', 'none', 'important');
             if (errBtn) errBtn.style.setProperty('display', 'none', 'important');
+            if (cpcBtn) cpcBtn.style.setProperty('display', 'none', 'important');
             return false;
         }
         const cfg = await apiFetch('/admin/fleet/config');
@@ -19506,11 +19935,13 @@ async function syncFleetTabVisibility() {
         const disp = isMaster ? 'inline-flex' : 'none';
         if (fleetBtn) fleetBtn.style.setProperty('display', disp, 'important');
         if (errBtn) errBtn.style.setProperty('display', disp, 'important');
+        if (cpcBtn) cpcBtn.style.setProperty('display', disp, 'important');
         return isMaster;
     } catch (_) {
         _isMasterTelemetryPC = false;
         if (fleetBtn) fleetBtn.style.setProperty('display', 'none', 'important');
         if (errBtn) errBtn.style.setProperty('display', 'none', 'important');
+        if (cpcBtn) cpcBtn.style.setProperty('display', 'none', 'important');
         return false;
     }
 }
