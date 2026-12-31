@@ -1,7 +1,7 @@
 
 // Safe fallback when offline / CDN unavailable so lucide.createIcons() never throws
 if (typeof window !== 'undefined' && typeof window.lucide === 'undefined') {
-    window.lucide = { createIcons: function () {} };
+    window.lucide = { createIcons: function () { } };
 }
 
 // Safe Staff / Agent chip helper (shows who created and/or edited/deleted the entry)
@@ -1491,7 +1491,7 @@ function showActionDropdown({
 
     if (activeUniversalDropdownEl && activeUniversalDropdownEl.dataset.triggerId && activeUniversalDropdownEl.dataset.triggerId === triggerBtn.id) {
         if (typeof closeAllActionMenus === 'function') closeAllActionMenus();
-    else closeActionDropdown();
+        else closeActionDropdown();
         return;
     }
 
@@ -1561,7 +1561,7 @@ function showActionDropdown({
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
                 if (typeof closeAllActionMenus === 'function') closeAllActionMenus();
-    else closeActionDropdown();
+                else closeActionDropdown();
                 item.onClick();
             });
         }
@@ -3500,9 +3500,9 @@ function showPage(page, navEl) {
     if (!page) page = 'dashboard';
     if (typeof closeAllActionMenus === 'function') closeAllActionMenus();
 
-    // Reroute relocated modules to their dedicated Settings tabs
+    // Reroute relocated modules to their dedicated targets
     if (page === 'database') {
-        navigateToSettingsTab('database');
+        try { window.open('/db-admin.html', '_blank', 'noopener'); } catch (_) { }
         return;
     }
     if (page === 'extension') {
@@ -3589,15 +3589,15 @@ function showPage(page, navEl) {
         documents: loadDocumentsPage,
         csc: loadCSCPage,
         billpayments: loadBillPaymentsPage,
-        ucl: typeof loadUCLPage === 'function' ? loadUCLPage : (() => {}),
+        ucl: typeof loadUCLPage === 'function' ? loadUCLPage : (() => { }),
         'ucl-report': () => {
             const frame = document.getElementById('uclReportFrame');
             if (frame && !frame.getAttribute('src')) {
                 frame.setAttribute('src', frame.dataset.src || '/ucl-report.html');
             }
         },
-        pac: typeof loadPACPage === 'function' ? loadPACPage : (() => {}),
-        tolls: typeof loadTollsPage === 'function' ? loadTollsPage : (() => {}),
+        pac: typeof loadPACPage === 'function' ? loadPACPage : (() => { }),
+        tolls: typeof loadTollsPage === 'function' ? loadTollsPage : (() => { }),
         history: loadHistoryPage,
         'online-requests': loadOnlineRequestsPageUI,
         settings: loadSettingsPage
@@ -6042,6 +6042,7 @@ function closeAllActionMenus() {
     if (typeof closeAccountActionMenu === 'function') closeAccountActionMenu();
     if (typeof closeTransActionMenu === 'function') closeTransActionMenu();
     if (typeof closeDocActionMenu === 'function') closeDocActionMenu();
+    if (typeof closeOnlineReqMenu === 'function') closeOnlineReqMenu();
 }
 window.positionFloatingMenu = positionFloatingMenu;
 window.closeAllActionMenus = closeAllActionMenus;
@@ -18819,6 +18820,9 @@ function switchSettingsTab(tabKey) {
     if ((tabKey === 'fleet' || tabKey === 'errors' || tabKey === 'portal-control') && !_isMasterTelemetryPC) {
         tabKey = 'shop';
     }
+    if (!document.getElementById(`btn-tab-${tabKey}`) || !document.getElementById(`pane-settings-${tabKey}`)) {
+        tabKey = 'shop';
+    }
     try { localStorage.setItem('activeSettingsTab', tabKey); } catch (e) { }
 
     // 1. Toggle active state on all horizontal tab buttons
@@ -19370,11 +19374,11 @@ function renderFleetDeviceDetailModalContent(device, errors) {
             </div>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:12px;">
                 ${moduleLabels.map(m => {
-                    const mod = modules[m.key] || {};
-                    const showMorePacBtn = m.key === 'pac'
-                        ? `<button type="button" class="btn btn-ghost btn-sm" onclick="openFleetPacDetailModal()" style="margin-top:6px;padding:3px 9px;font-size:11px;font-weight:700;background:rgba(14,165,233,0.12);color:#0ea5e9;border:1px solid rgba(14,165,233,0.3);border-radius:6px;cursor:pointer;">Show More ↗</button>`
-                        : '';
-                    return `
+        const mod = modules[m.key] || {};
+        const showMorePacBtn = m.key === 'pac'
+            ? `<button type="button" class="btn btn-ghost btn-sm" onclick="openFleetPacDetailModal()" style="margin-top:6px;padding:3px 9px;font-size:11px;font-weight:700;background:rgba(14,165,233,0.12);color:#0ea5e9;border:1px solid rgba(14,165,233,0.3);border-radius:6px;cursor:pointer;">Show More ↗</button>`
+            : '';
+        return `
                         <div style="padding:8px 10px;border-radius:9px;border:1px solid var(--border);background:var(--bg-card);">
                             <div style="font-size:11px;color:var(--text-muted);font-weight:700;">${escapeHtml(m.label)}</div>
                             <div style="font-size:13px;font-weight:800;margin-top:2px;">
@@ -19383,7 +19387,7 @@ function renderFleetDeviceDetailModalContent(device, errors) {
                             ${showMorePacBtn}
                         </div>
                     `;
-                }).join('')}
+    }).join('')}
             </div>
         </div>
 
@@ -19626,108 +19630,108 @@ const PORTAL_PRESETS = {
         preset: 'max_privacy',
         allowBasicView: true, allowStandardVerify: true, allowFullVerify: true,
         services: {
-            csc:       { enabled: true,  minLevel: 'basic', maxEntries: 10, filter: 'pending' },
-            ucl:       { enabled: true,  minLevel: 'basic', maxEntries: 5,  filter: 'pending' },
-            bc:        { enabled: true,  minLevel: 'standard', maxEntries: 10, filter: 'all' },
-            bill:      { enabled: true,  minLevel: 'standard', maxEntries: 5,  filter: 'all' },
-            khatabook: { enabled: false, minLevel: 'full',  maxEntries: 10, filter: 'all' },
-            invoices:  { enabled: false, minLevel: 'full',  maxEntries: 10, filter: 'due' }
+            csc: { enabled: true, minLevel: 'basic', maxEntries: 10, filter: 'pending' },
+            ucl: { enabled: true, minLevel: 'basic', maxEntries: 5, filter: 'pending' },
+            bc: { enabled: true, minLevel: 'standard', maxEntries: 10, filter: 'all' },
+            bill: { enabled: true, minLevel: 'standard', maxEntries: 5, filter: 'all' },
+            khatabook: { enabled: false, minLevel: 'full', maxEntries: 10, filter: 'all' },
+            invoices: { enabled: false, minLevel: 'full', maxEntries: 10, filter: 'due' }
         },
         fields: {
-            customerName:   { mode: 'masked', minLevel: 'basic' },
-            aadhaar:        { mode: 'masked', minLevel: 'basic' },
-            mobile:         { mode: 'hide',   minLevel: 'full' },
-            balance:        { mode: 'full',   minLevel: 'full' },
-            amount:         { mode: 'full',   minLevel: 'full' },
-            runningBalance: { mode: 'hide',   minLevel: 'full' },
-            bankAndPortal:  { mode: 'hide',   minLevel: 'standard' },
-            refAndSn:       { mode: 'masked', minLevel: 'basic' },
-            rrn:            { mode: 'hide',   minLevel: 'full' },
-            dateMode:       { mode: 'date',   minLevel: 'basic' },
-            paymentMode:    { mode: 'hide',   minLevel: 'full' },
-            remarks:        { mode: 'hide',   minLevel: 'full' },
-            shopInfo:       { mode: 'phone',  minLevel: 'basic' }
+            customerName: { mode: 'masked', minLevel: 'basic' },
+            aadhaar: { mode: 'masked', minLevel: 'basic' },
+            mobile: { mode: 'hide', minLevel: 'full' },
+            balance: { mode: 'full', minLevel: 'full' },
+            amount: { mode: 'full', minLevel: 'full' },
+            runningBalance: { mode: 'hide', minLevel: 'full' },
+            bankAndPortal: { mode: 'hide', minLevel: 'standard' },
+            refAndSn: { mode: 'masked', minLevel: 'basic' },
+            rrn: { mode: 'hide', minLevel: 'full' },
+            dateMode: { mode: 'date', minLevel: 'basic' },
+            paymentMode: { mode: 'hide', minLevel: 'full' },
+            remarks: { mode: 'hide', minLevel: 'full' },
+            shopInfo: { mode: 'phone', minLevel: 'basic' }
         }
     },
     balanced: {
         preset: 'balanced',
         allowBasicView: true, allowStandardVerify: true, allowFullVerify: true,
         services: {
-            csc:       { enabled: true, minLevel: 'basic',    maxEntries: 15, filter: 'all' },
-            ucl:       { enabled: true, minLevel: 'basic',    maxEntries: 10, filter: 'all' },
-            bc:        { enabled: true, minLevel: 'basic',    maxEntries: 15, filter: 'all' },
-            bill:      { enabled: true, minLevel: 'basic',    maxEntries: 10, filter: 'all' },
-            khatabook: { enabled: true, minLevel: 'full',     maxEntries: 25, filter: 'all' },
-            invoices:  { enabled: true, minLevel: 'standard', maxEntries: 15, filter: 'all' }
+            csc: { enabled: true, minLevel: 'basic', maxEntries: 15, filter: 'all' },
+            ucl: { enabled: true, minLevel: 'basic', maxEntries: 10, filter: 'all' },
+            bc: { enabled: true, minLevel: 'basic', maxEntries: 15, filter: 'all' },
+            bill: { enabled: true, minLevel: 'basic', maxEntries: 10, filter: 'all' },
+            khatabook: { enabled: true, minLevel: 'full', maxEntries: 25, filter: 'all' },
+            invoices: { enabled: true, minLevel: 'standard', maxEntries: 15, filter: 'all' }
         },
         fields: {
-            customerName:   { mode: 'full',   minLevel: 'basic' },
-            aadhaar:        { mode: 'masked', minLevel: 'basic' },
-            mobile:         { mode: 'full',   minLevel: 'full' },
-            balance:        { mode: 'full',   minLevel: 'standard' },
-            amount:         { mode: 'full',   minLevel: 'standard' },
-            runningBalance: { mode: 'full',   minLevel: 'full' },
-            bankAndPortal:  { mode: 'full',   minLevel: 'basic' },
-            refAndSn:       { mode: 'full',   minLevel: 'basic' },
-            rrn:            { mode: 'full',   minLevel: 'full' },
-            dateMode:       { mode: 'date',   minLevel: 'basic' },
-            paymentMode:    { mode: 'full',   minLevel: 'standard' },
-            remarks:        { mode: 'full',   minLevel: 'full' },
-            shopInfo:       { mode: 'both',   minLevel: 'basic' }
+            customerName: { mode: 'full', minLevel: 'basic' },
+            aadhaar: { mode: 'masked', minLevel: 'basic' },
+            mobile: { mode: 'full', minLevel: 'full' },
+            balance: { mode: 'full', minLevel: 'standard' },
+            amount: { mode: 'full', minLevel: 'standard' },
+            runningBalance: { mode: 'full', minLevel: 'full' },
+            bankAndPortal: { mode: 'full', minLevel: 'basic' },
+            refAndSn: { mode: 'full', minLevel: 'basic' },
+            rrn: { mode: 'full', minLevel: 'full' },
+            dateMode: { mode: 'date', minLevel: 'basic' },
+            paymentMode: { mode: 'full', minLevel: 'standard' },
+            remarks: { mode: 'full', minLevel: 'full' },
+            shopInfo: { mode: 'both', minLevel: 'basic' }
         }
     },
     full_verified: {
         preset: 'full_verified',
         allowBasicView: false, allowStandardVerify: false, allowFullVerify: true,
         services: {
-            csc:       { enabled: true, minLevel: 'full', maxEntries: 25, filter: 'all' },
-            ucl:       { enabled: true, minLevel: 'full', maxEntries: 15, filter: 'all' },
-            bc:        { enabled: true, minLevel: 'full', maxEntries: 25, filter: 'all' },
-            bill:      { enabled: true, minLevel: 'full', maxEntries: 15, filter: 'all' },
+            csc: { enabled: true, minLevel: 'full', maxEntries: 25, filter: 'all' },
+            ucl: { enabled: true, minLevel: 'full', maxEntries: 15, filter: 'all' },
+            bc: { enabled: true, minLevel: 'full', maxEntries: 25, filter: 'all' },
+            bill: { enabled: true, minLevel: 'full', maxEntries: 15, filter: 'all' },
             khatabook: { enabled: true, minLevel: 'full', maxEntries: 50, filter: 'all' },
-            invoices:  { enabled: true, minLevel: 'full', maxEntries: 25, filter: 'all' }
+            invoices: { enabled: true, minLevel: 'full', maxEntries: 25, filter: 'all' }
         },
         fields: {
-            customerName:   { mode: 'full',     minLevel: 'full' },
-            aadhaar:        { mode: 'masked',   minLevel: 'full' },
-            mobile:         { mode: 'full',     minLevel: 'full' },
-            balance:        { mode: 'full',     minLevel: 'full' },
-            amount:         { mode: 'full',     minLevel: 'full' },
-            runningBalance: { mode: 'full',     minLevel: 'full' },
-            bankAndPortal:  { mode: 'full',     minLevel: 'full' },
-            refAndSn:       { mode: 'full',     minLevel: 'full' },
-            rrn:            { mode: 'full',     minLevel: 'full' },
-            dateMode:       { mode: 'datetime', minLevel: 'full' },
-            paymentMode:    { mode: 'full',     minLevel: 'full' },
-            remarks:        { mode: 'full',     minLevel: 'full' },
-            shopInfo:       { mode: 'both',     minLevel: 'full' }
+            customerName: { mode: 'full', minLevel: 'full' },
+            aadhaar: { mode: 'masked', minLevel: 'full' },
+            mobile: { mode: 'full', minLevel: 'full' },
+            balance: { mode: 'full', minLevel: 'full' },
+            amount: { mode: 'full', minLevel: 'full' },
+            runningBalance: { mode: 'full', minLevel: 'full' },
+            bankAndPortal: { mode: 'full', minLevel: 'full' },
+            refAndSn: { mode: 'full', minLevel: 'full' },
+            rrn: { mode: 'full', minLevel: 'full' },
+            dateMode: { mode: 'datetime', minLevel: 'full' },
+            paymentMode: { mode: 'full', minLevel: 'full' },
+            remarks: { mode: 'full', minLevel: 'full' },
+            shopInfo: { mode: 'both', minLevel: 'full' }
         }
     }
 };
 
 const PORTAL_SERVICE_META = [
-    { key: 'csc',       label: '📋 CSC Applications',         filters: [['all','All'],['pending','Pending Only']] },
-    { key: 'ucl',       label: '🪪 Aadhaar Update (UCL)',     filters: [['all','All'],['pending','Pending Only']] },
-    { key: 'bc',        label: '🏦 AEPS / Banking',           filters: [['all','All']] },
-    { key: 'bill',      label: '💡 Bill Payments',            filters: [['all','All']] },
-    { key: 'khatabook', label: '📒 Khatabook (Udhaar/Jama)',  filters: [['all','All'],['jama','Jama Only'],['udhaar','Udhaar Only']] },
-    { key: 'invoices',  label: '🧾 Billing / Invoices',       filters: [['all','All'],['due','Due Only']] }
+    { key: 'csc', label: '📋 CSC Applications', filters: [['all', 'All'], ['pending', 'Pending Only']] },
+    { key: 'ucl', label: '🪪 Aadhaar Update (UCL)', filters: [['all', 'All'], ['pending', 'Pending Only']] },
+    { key: 'bc', label: '🏦 AEPS / Banking', filters: [['all', 'All']] },
+    { key: 'bill', label: '💡 Bill Payments', filters: [['all', 'All']] },
+    { key: 'khatabook', label: '📒 Khatabook (Udhaar/Jama)', filters: [['all', 'All'], ['jama', 'Jama Only'], ['udhaar', 'Udhaar Only']] },
+    { key: 'invoices', label: '🧾 Billing / Invoices', filters: [['all', 'All'], ['due', 'Due Only']] }
 ];
 
 const PORTAL_FIELD_META = [
-    { key: 'customerName',   label: 'Customer Name',                 modes: [['full','Full'],['masked','Masked (S**** N**)'],['hide','Hide']] },
-    { key: 'aadhaar',        label: 'Aadhaar Number (UIDAI Safe)',   modes: [['masked','Masked (XXXX-XXXX-1234)'],['hide','Hide']] },
-    { key: 'mobile',         label: 'Mobile Number',                 modes: [['full','Full (10-digit)'],['masked','Masked (XXXXXX1234)'],['hide','Hide']] },
-    { key: 'balance',        label: 'Current Balance & Due',         modes: [['full','Show'],['hide','Hide']] },
-    { key: 'amount',         label: 'Transaction / Invoice Amount',  modes: [['full','Show (₹)'],['hide','Hide']] },
-    { key: 'runningBalance', label: 'Khatabook Running Balance',     modes: [['full','Show'],['hide','Hide']] },
-    { key: 'bankAndPortal',  label: 'Bank Name & Portal Name',       modes: [['full','Show'],['hide','Hide']] },
-    { key: 'refAndSn',       label: 'Ref / Ack / SID / SN Code',     modes: [['full','Full'],['masked','Last 4 Masked'],['hide','Hide']] },
-    { key: 'rrn',            label: 'RRN / UTR Number',              modes: [['full','Full'],['masked','Last 4 Masked'],['hide','Hide']] },
-    { key: 'dateMode',       label: 'Date / Time',                   modes: [['date','Date Only'],['datetime','Date + Time'],['hide','Hide']] },
-    { key: 'paymentMode',    label: 'Payment Mode (Cash/UPI)',       modes: [['full','Show'],['hide','Hide']] },
-    { key: 'remarks',        label: 'Description / Remarks / Notes', modes: [['full','Show'],['hide','Hide']] },
-    { key: 'shopInfo',       label: 'Shop Phone & Address',          modes: [['both','Both Show'],['phone','Phone Only'],['address','Address Only'],['hide','Hide']] }
+    { key: 'customerName', label: 'Customer Name', modes: [['full', 'Full'], ['masked', 'Masked (S**** N**)'], ['hide', 'Hide']] },
+    { key: 'aadhaar', label: 'Aadhaar Number (UIDAI Safe)', modes: [['masked', 'Masked (XXXX-XXXX-1234)'], ['hide', 'Hide']] },
+    { key: 'mobile', label: 'Mobile Number', modes: [['full', 'Full (10-digit)'], ['masked', 'Masked (XXXXXX1234)'], ['hide', 'Hide']] },
+    { key: 'balance', label: 'Current Balance & Due', modes: [['full', 'Show'], ['hide', 'Hide']] },
+    { key: 'amount', label: 'Transaction / Invoice Amount', modes: [['full', 'Show (₹)'], ['hide', 'Hide']] },
+    { key: 'runningBalance', label: 'Khatabook Running Balance', modes: [['full', 'Show'], ['hide', 'Hide']] },
+    { key: 'bankAndPortal', label: 'Bank Name & Portal Name', modes: [['full', 'Show'], ['hide', 'Hide']] },
+    { key: 'refAndSn', label: 'Ref / Ack / SID / SN Code', modes: [['full', 'Full'], ['masked', 'Last 4 Masked'], ['hide', 'Hide']] },
+    { key: 'rrn', label: 'RRN / UTR Number', modes: [['full', 'Full'], ['masked', 'Last 4 Masked'], ['hide', 'Hide']] },
+    { key: 'dateMode', label: 'Date / Time', modes: [['date', 'Date Only'], ['datetime', 'Date + Time'], ['hide', 'Hide']] },
+    { key: 'paymentMode', label: 'Payment Mode (Cash/UPI)', modes: [['full', 'Show'], ['hide', 'Hide']] },
+    { key: 'remarks', label: 'Description / Remarks / Notes', modes: [['full', 'Show'], ['hide', 'Hide']] },
+    { key: 'shopInfo', label: 'Shop Phone & Address', modes: [['both', 'Both Show'], ['phone', 'Phone Only'], ['address', 'Address Only'], ['hide', 'Hide']] }
 ];
 
 let _cpcPolicy = JSON.parse(JSON.stringify(PORTAL_PRESETS.balanced));
@@ -19765,8 +19769,8 @@ function renderPortalPolicyTables() {
                 <td style="padding:9px 12px;font-weight:700;">${m.label}</td>
                 <td style="padding:9px 12px;text-align:center;"><input type="checkbox" ${s.enabled ? 'checked' : ''} onchange="updateCpcService('${m.key}','enabled',this.checked)"></td>
                 <td style="padding:9px 12px;"><select class="form-control" style="padding:5px 8px;font-size:12px;" onchange="updateCpcService('${m.key}','minLevel',this.value)">${lvOpts(s.minLevel)}</select></td>
-                <td style="padding:9px 12px;"><select class="form-control" style="padding:5px 8px;font-size:12px;width:82px;" onchange="updateCpcService('${m.key}','maxEntries',Number(this.value))">${[5,10,15,20,25,50].map(n => `<option value="${n}" ${Number(s.maxEntries)===n?'selected':''}>${n}</option>`).join('')}</select></td>
-                <td style="padding:9px 12px;"><select class="form-control" style="padding:5px 8px;font-size:12px;" onchange="updateCpcService('${m.key}','filter',this.value)">${m.filters.map(([v,t])=>`<option value="${v}" ${s.filter===v?'selected':''}>${t}</option>`).join('')}</select></td>
+                <td style="padding:9px 12px;"><select class="form-control" style="padding:5px 8px;font-size:12px;width:82px;" onchange="updateCpcService('${m.key}','maxEntries',Number(this.value))">${[5, 10, 15, 20, 25, 50].map(n => `<option value="${n}" ${Number(s.maxEntries) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
+                <td style="padding:9px 12px;"><select class="form-control" style="padding:5px 8px;font-size:12px;" onchange="updateCpcService('${m.key}','filter',this.value)">${m.filters.map(([v, t]) => `<option value="${v}" ${s.filter === v ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
             </tr>`;
         }).join('');
     }
@@ -19777,7 +19781,7 @@ function renderPortalPolicyTables() {
             const f = (_cpcPolicy.fields && _cpcPolicy.fields[m.key]) || { mode: m.modes[0][0], minLevel: 'basic' };
             return `<tr style="border-top:1px solid var(--border);">
                 <td style="padding:9px 12px;font-weight:700;">${m.label}</td>
-                <td style="padding:9px 12px;"><select class="form-control" style="padding:5px 8px;font-size:12px;" onchange="updateCpcField('${m.key}','mode',this.value)">${m.modes.map(([v,t])=>`<option value="${v}" ${f.mode===v?'selected':''}>${t}</option>`).join('')}</select></td>
+                <td style="padding:9px 12px;"><select class="form-control" style="padding:5px 8px;font-size:12px;" onchange="updateCpcField('${m.key}','mode',this.value)">${m.modes.map(([v, t]) => `<option value="${v}" ${f.mode === v ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
                 <td style="padding:9px 12px;"><select class="form-control" style="padding:5px 8px;font-size:12px;" onchange="updateCpcField('${m.key}','minLevel',this.value)">${lvOpts(f.minLevel)}</select></td>
             </tr>`;
         }).join('');
@@ -19808,7 +19812,7 @@ function applyPortalPresetUI(presetName) {
 
 function setPortalPreviewLevel(lv) {
     _cpcPreviewLevel = lv;
-    ['basic','standard','full'].forEach(k => {
+    ['basic', 'standard', 'full'].forEach(k => {
         const b = document.getElementById(k === 'basic' ? 'cpcPrevBasic' : (k === 'standard' ? 'cpcPrevStd' : 'cpcPrevFull'));
         if (!b) return;
         const active = k === lv;
@@ -19939,11 +19943,122 @@ async function loadOnlineRequestsPageUI() {
             if (lg && linkRes.lng !== null && linkRes.lng !== undefined) lg.value = linkRes.lng;
         }
     } catch (_) { }
-    await loadOnlineRequestsListUI();
+    await Promise.all([loadOnlineRequestsListUI(), loadOrPortalSearchStatsUI()]);
 }
+
+async function loadOrPortalSearchStatsUI() {
+    const grid = document.getElementById('orPortalSearchStatsGrid');
+    const badge = document.getElementById('orPortalStatsRangeBadge');
+    if (!grid) return;
+    const fromVal = (document.getElementById('orStatsFromDate')?.value || '').trim();
+    const toVal = (document.getElementById('orStatsToDate')?.value || '').trim();
+    const qp = new URLSearchParams();
+    if (fromVal) qp.set('from', fromVal);
+    if (toVal) qp.set('to', toVal);
+    try {
+        const res = await apiFetch('/online-requests/portal-stats' + (qp.toString() ? '?' + qp.toString() : ''), {
+            silent: true,
+            showToast: false,
+            headers: { 'X-Silent-Load': '1' }
+        });
+        if (!res || !res.success) return;
+        const card = (label, data, bg, br, fg) => {
+            const matched = Number(data?.matched || 0);
+            const searches = Number(data?.searches || 0);
+            return `<div style="border-radius:8px;padding:5px 8px;background:${bg};border:1px solid ${br};border-top:3px solid ${fg};color:${fg};display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;">
+                <span style="font-size:10.5px;font-weight:900;white-space:nowrap;">${label}</span>
+                <span style="white-space:nowrap;display:inline-flex;align-items:baseline;gap:3px;">
+                    <b style="font-size:15.5px;font-weight:900;line-height:1;color:#0f172a;" title="Data Show (Matched)">${matched}</b>
+                    <span style="font-size:10px;font-weight:800;color:${fg};" title="Total Searches">/${searches}</span>
+                </span>
+            </div>`;
+        };
+        grid.innerHTML =
+            card('आज', res.today, '#ecfdf5', '#6ee7b7', '#059669') +
+            card('कल', res.yesterday, '#eff6ff', '#93c5fd', '#2563eb') +
+            card('हफ़्ता', res.thisWeek, '#f5f3ff', '#c4b5fd', '#7c3aed') +
+            card('महीना', res.thisMonth, '#fffbeb', '#fcd34d', '#d97706') +
+            card('पिछला माह', res.lastMonth, '#ecfeff', '#67e8f9', '#0891b2') +
+            card('कुल (Total)', res.total, '#fff1f2', '#fda4af', '#be123c');
+
+        if (badge) {
+            if (res.customRange) {
+                const fmtD = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) ? s.split('-').reverse().join('/') : s;
+                badge.style.display = 'inline-block';
+                badge.textContent = `📅 फ़िल्टर (${fmtD(res.customRange.from)} से ${fmtD(res.customRange.to)}): डेटा शो ${res.customRange.matched} / कुल सर्च ${res.customRange.searches}`;
+            } else {
+                badge.style.display = 'none';
+                badge.textContent = '';
+            }
+        }
+    } catch (_) { }
+}
+
+function clearOrPortalStatsFilter() {
+    const f = document.getElementById('orStatsFromDate');
+    const t = document.getElementById('orStatsToDate');
+    if (f) f.value = '';
+    if (t) t.value = '';
+    loadOrPortalSearchStatsUI();
+}
+window.loadOrPortalSearchStatsUI = loadOrPortalSearchStatsUI;
+window.clearOrPortalStatsFilter = clearOrPortalStatsFilter;
 
 let _orRequestsCache = [];
 let _orChatLocalId = null;
+
+const OR_SVC_PALETTE = [
+    { bg: '#eff6ff', br: '#93c5fd', left: '#2563eb', fg: '#1e3a8a' },
+    { bg: '#f5f3ff', br: '#c4b5fd', left: '#7c3aed', fg: '#4c1d95' },
+    { bg: '#ecfdf5', br: '#6ee7b7', left: '#059669', fg: '#065f46' },
+    { bg: '#fffbeb', br: '#fcd34d', left: '#d97706', fg: '#92400e' },
+    { bg: '#ecfeff', br: '#67e8f9', left: '#0891b2', fg: '#155e75' },
+    { bg: '#fdf2f8', br: '#f9a8d4', left: '#db2777', fg: '#9d174d' },
+    { bg: '#eef2ff', br: '#a5b4fc', left: '#4f46e5', fg: '#3730a3' },
+    { bg: '#fff7ed', br: '#fdba74', left: '#ea580c', fg: '#9a3412' }
+];
+
+function getOrServicesArr(r) {
+    const fb = String(r?.Status || 'New');
+    if (Array.isArray(r?.services) && r.services.length) return r.services;
+    try {
+        const parsed = typeof r?.ServicesJson === 'string' ? JSON.parse(r.ServicesJson || '[]') : [];
+        if (Array.isArray(parsed) && parsed.length) return parsed;
+    } catch (_) { }
+    return String(r?.ServiceName || '').split(/,\s*/).map(s => s.trim()).filter(Boolean).map(name => ({ name, status: fb, note: '' }));
+}
+
+function shortOrSvcName(name) {
+    return String(name || '').trim()
+        .replace(/^Aadhaar Update \(UCL\)\s*-\s*/i, 'UCL: ')
+        .replace(/^Aay Praman Patra \(Income Certificate\)$/i, 'आय प्रमाण पत्र')
+        .replace(/^Jati Praman Patra \(Caste Certificate\)$/i, 'जाति प्रमाण पत्र')
+        .replace(/^Niwas Praman Patra \(Domicile\)$/i, 'निवास प्रमाण पत्र')
+        .replace(/^PAN Card \(New \/ Correction\)$/i, 'PAN Card')
+        .replace(/^Other \/ Anya Kaam$/i, 'अन्य काम');
+}
+
+const OR_SVC_SORT_RANK = { New: 0, Accepted: 1, Completed: 2, Rejected: 3 };
+
+function renderOrServiceChipsHtml(r) {
+    const items = getOrServicesArr(r)
+        .map((sv, idx) => ({ sv, idx }))
+        .sort((a, b) => ((OR_SVC_SORT_RANK[a.sv.status] ?? 0) - (OR_SVC_SORT_RANK[b.sv.status] ?? 0)) || (a.idx - b.idx));
+    return items.map(({ sv, idx }) => {
+        const pal = OR_SVC_PALETTE[idx % OR_SVC_PALETTE.length];
+        const st = String(sv.status || 'New');
+        const isRej = st === 'Rejected';
+        const isDone = st === 'Completed';
+        const isAcc = st === 'Accepted';
+        const ico = isDone ? '✓' : (isRej ? '✕' : (isAcc ? '●' : '•'));
+        const bg = isRej ? '#fef2f2' : pal.bg;
+        const br = isRej ? '#fca5a5' : pal.br;
+        const fg = isRej ? '#991b1b' : pal.fg;
+        const txtDec = isRej ? 'text-decoration:line-through;' : '';
+        const title = `${sv.name} — ${st}${sv.note ? ' (' + sv.note + ')' : ''}`;
+        return `<span title="${escapeHtml(title)}" style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:800;padding:2px 8px;border-radius:7px;background:${bg};border:1px solid ${br};color:${fg};${txtDec}white-space:nowrap;">${ico} ${escapeHtml(shortOrSvcName(sv.name))}</span>`;
+    }).join('');
+}
 
 async function loadOnlineRequestsListUI() {
     const q = encodeURIComponent((document.getElementById('orSearchInput')?.value || '').trim());
@@ -19958,12 +20073,12 @@ async function loadOnlineRequestsListUI() {
 
         const statsEl = document.getElementById('orStatsGrid');
         if (statsEl) {
-            const box = (lbl, val, col) => `<div style="border:1.5px solid ${col};border-radius:10px;padding:10px 12px;background:var(--bg-primary);"><div style="font-size:11px;font-weight:700;color:var(--text-muted);">${lbl}</div><div style="font-size:20px;font-weight:900;color:${col};">${val}</div></div>`;
+            const box = (lbl, val, col, bg) => `<div style="border:1.5px solid ${col};border-left:4px solid ${col};border-radius:8px;padding:5px 10px;background:${bg};display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;"><span style="font-size:11.5px;font-weight:800;color:${col};white-space:nowrap;">${lbl}</span><b style="font-size:17px;font-weight:900;line-height:1;color:${col};">${val}</b></div>`;
             statsEl.innerHTML =
-                box('Nayi (New)', c.newCount || 0, '#ef4444') +
-                box('Accepted', c.accepted || 0, '#2563eb') +
-                box('Completed', c.completed || 0, '#059669') +
-                box('Total Saved (Local)', c.total || 0, '#7c3aed');
+                box('Nayi (New)', c.newCount || 0, '#dc2626', '#fef2f2') +
+                box('Accepted', c.accepted || 0, '#2563eb', '#eff6ff') +
+                box('Completed', c.completed || 0, '#059669', '#ecfdf5') +
+                box('Total Saved', c.total || 0, '#7c3aed', '#f5f3ff');
         }
 
         const list = Array.isArray(res.requests) ? res.requests : [];
@@ -19982,7 +20097,7 @@ async function loadOnlineRequestsListUI() {
                     silent: true,
                     showToast: false,
                     headers: { 'X-Silent-Load': '1' }
-                }).catch(() => {});
+                }).catch(() => { });
             });
             updateOnlineRequestBadge(0);
         }
@@ -19990,14 +20105,32 @@ async function loadOnlineRequestsListUI() {
             const col = r.Status === 'Completed' ? '#059669' : (r.Status === 'Accepted' ? '#2563eb' : (r.Status === 'Rejected' ? '#64748b' : '#ef4444'));
             const dt = r.CreatedAt ? new Date(r.CreatedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '';
             const safeMob = String(r.CustomerPhone || '').replace(/\D/g, '');
-            const waText = encodeURIComponent(`Namaste ${r.CustomerName}, aapki ${r.ServiceName} request (${r.ReqCode}) par hamara update: ${r.Status}.`);
+            const tokenNo = Number(r.TokenNo || 0);
+            const tokenTag = tokenNo > 0 ? `Token #${tokenNo}` : '';
+            let tokenFullDt = '';
+            if (r.CreatedAt) {
+                try {
+                    const tdObj = new Date(r.CreatedAt);
+                    if (!isNaN(tdObj.getTime())) {
+                        tokenFullDt = tdObj.toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' })
+                            + ' • ' + tdObj.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+                    }
+                } catch (_) { }
+            }
+            if (!tokenFullDt && r.TokenDate && /^\d{4}-\d{2}-\d{2}$/.test(r.TokenDate)) {
+                tokenFullDt = r.TokenDate.split('-').reverse().join('/');
+            }
+            const tokenPill = tokenNo > 0
+                ? `<button type="button" onclick="openOnlineReqDetailModal(${r.LocalID})" title="क्लिक करके पूरी जानकारी देखें" style="flex:0 0 auto;align-self:stretch;min-height:54px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:none;cursor:pointer;padding:8px 18px;border-radius:11px;background:linear-gradient(125deg,#1d4ed8 0%,#7c3aed 65%,#059669 100%);color:#fff;box-shadow:0 4px 12px rgba(29,78,216,.26);white-space:nowrap;transition:transform .12s,box-shadow .12s;" onmouseover="this.style.transform='translateY(-1px)';this.style.boxShadow='0 7px 18px rgba(29,78,216,.34)';" onmouseout="this.style.transform='none';this.style.boxShadow='0 4px 12px rgba(29,78,216,.26)';"><span style="display:inline-flex;align-items:center;gap:6px;font-size:17px;font-weight:900;line-height:1.1;letter-spacing:.2px;">🎫 टोकन #${tokenNo}</span>${tokenFullDt ? `<span style="font-size:11px;font-weight:700;line-height:1.1;opacity:.95;background:rgba(15,23,42,.26);padding:2px 8px;border-radius:999px;font-variant-numeric:tabular-nums;">${escapeHtml(tokenFullDt)}</span>` : ''}</button>`
+                : '';
+            const waText = encodeURIComponent(`Namaste ${r.CustomerName}, aapki ${r.ServiceName} request (${r.ReqCode}${tokenTag ? ', ' + tokenTag : ''}) par hamara update: ${r.Status}.`);
             return `
                 <div style="border:1.5px solid var(--border);border-left:5px solid ${col};border-radius:11px;padding:9px 13px;background:var(--bg-secondary);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;">
                     <div style="flex:1;min-width:260px;line-height:1.45;">
-                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
                             <span style="font-size:10.5px;font-weight:900;padding:2px 8px;border-radius:999px;background:${col};color:#fff;">${r.Status}</span>
-                            <span style="font-size:11.5px;font-weight:800;color:#2563eb;">${escapeHtml(r.ReqCode || '')}</span>
-                            <span style="font-size:14px;font-weight:800;">${escapeHtml(r.ServiceName || '')}</span>
+                            <span style="font-size:12px;font-weight:800;color:#2563eb;">${escapeHtml(r.ReqCode || '')}</span>
+                            ${renderOrServiceChipsHtml(r)}
                             <span style="font-size:11px;color:var(--text-muted);">• ${escapeHtml(dt)}</span>
                         </div>
                         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12.5px;margin-top:3px;">
@@ -20006,17 +20139,305 @@ async function loadOnlineRequestsListUI() {
                             ${r.Notes ? `<span style="color:var(--text-muted);">• 📝 ${escapeHtml(r.Notes)}</span>` : ''}
                         </div>
                     </div>
-                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                        <button type="button" onclick="replyOnlineReqUI(${r.LocalID})" style="padding:6px 10px;border-radius:8px;border:1.5px solid #2563eb;background:#eff6ff;color:#1d4ed8;font-size:11.5px;font-weight:800;cursor:pointer;">💬 Reply${(Array.isArray(r.messages) && r.messages.length) ? ` (${r.messages.length})` : ''}</button>
-                        <a href="https://wa.me/91${safeMob}?text=${waText}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;padding:6px 10px;border-radius:8px;background:#16a34a;color:#fff;font-size:11.5px;font-weight:800;">WhatsApp</a>
-                        ${r.Status === 'New' ? `<button type="button" onclick="updateOnlineReqStatusUI(${r.LocalID},'Accepted')" style="padding:6px 10px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-size:11.5px;font-weight:800;cursor:pointer;">Accept</button>` : ''}
-                        ${r.Status !== 'Completed' ? `<button type="button" onclick="updateOnlineReqStatusUI(${r.LocalID},'Completed')" style="padding:6px 10px;border-radius:8px;border:none;background:#059669;color:#fff;font-size:11.5px;font-weight:800;cursor:pointer;">Mark Done</button>` : ''}
-                        ${r.Status !== 'Rejected' && r.Status !== 'Completed' ? `<button type="button" onclick="updateOnlineReqStatusUI(${r.LocalID},'Rejected')" style="padding:6px 10px;border-radius:8px;border:1px solid #ef4444;background:transparent;color:#ef4444;font-size:11.5px;font-weight:800;cursor:pointer;">Reject</button>` : ''}
+                    <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
+                        ${tokenPill}
+                        <button type="button" onclick="replyOnlineReqUI(${r.LocalID})" style="padding:7px 12px;border-radius:8px;border:1.5px solid #2563eb;background:#eff6ff;color:#1d4ed8;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap;">💬 Chat${(Array.isArray(r.messages) && r.messages.length) ? ` (${r.messages.length})` : ''}</button>
+                        <button type="button" class="btn-icon or-menu-trigger" onclick="toggleOnlineReqMenu(event, ${r.LocalID})" title="More actions" aria-label="More actions"
+                            style="width:32px;height:32px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg-primary);color:var(--text-primary);font-size:18px;font-weight:900;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;">⋮</button>
                     </div>
                 </div>`;
         }).join('');
     } catch (_) { }
 }
+
+function closeOnlineReqMenu() {
+    const m = document.getElementById('orFloatingActionMenu');
+    if (m) m.remove();
+}
+
+function toggleOnlineReqMenu(e, localId) {
+    if (e) { e.preventDefault(); e.stopPropagation(); }
+    const trigger = e && e.currentTarget;
+    const existing = document.getElementById('orFloatingActionMenu');
+    const wasSame = existing && existing.dataset.localId === String(localId);
+    closeAllActionMenus();
+    if (wasSame) return;
+
+    const r = _orRequestsCache.find(x => Number(x.LocalID) === Number(localId));
+    if (!r) return;
+    const safeMob = String(r.CustomerPhone || '').replace(/\D/g, '');
+    const tokenTag = Number(r.TokenNo || 0) > 0 ? `Token #${Number(r.TokenNo)}` : '';
+    const waText = encodeURIComponent(`Namaste ${r.CustomerName}, aapki ${r.ServiceName} request (${r.ReqCode}${tokenTag ? ', ' + tokenTag : ''}) par hamara update: ${r.Status}.`);
+
+    const menu = document.createElement('div');
+    menu.id = 'orFloatingActionMenu';
+    menu.dataset.localId = String(localId);
+    menu.style.cssText = 'position:fixed;z-index:99999;min-width:170px;background:#ffffff;border:1.5px solid #cbd5e1;border-radius:10px;padding:6px;box-shadow:0 12px 28px rgba(15,23,42,.18);display:flex;flex-direction:column;gap:3px;';
+
+    const itemStyle = 'display:flex;align-items:center;gap:8px;width:100%;text-align:left;text-decoration:none;border:none;background:transparent;padding:8px 10px;border-radius:7px;font-size:12.5px;font-weight:700;cursor:pointer;box-sizing:border-box;';
+    const revertItems = r.Status === 'Rejected'
+        ? `<button type="button" onclick="closeOnlineReqMenu();updateOnlineReqStatusUI(${r.LocalID},'New')" style="${itemStyle}color:#b45309;" onmouseover="this.style.background='#fffbeb'" onmouseout="this.style.background='transparent'">↩️ Revert to New</button>` +
+          `<button type="button" onclick="closeOnlineReqMenu();updateOnlineReqStatusUI(${r.LocalID},'Accepted')" style="${itemStyle}color:#1d4ed8;" onmouseover="this.style.background='#eff6ff'" onmouseout="this.style.background='transparent'">✅ Revert to Accepted</button>`
+        : (r.Status === 'Completed'
+            ? `<button type="button" onclick="closeOnlineReqMenu();updateOnlineReqStatusUI(${r.LocalID},'Accepted')" style="${itemStyle}color:#1d4ed8;" onmouseover="this.style.background='#eff6ff'" onmouseout="this.style.background='transparent'">↩️ Revert to Accepted</button>` +
+              `<button type="button" onclick="closeOnlineReqMenu();updateOnlineReqStatusUI(${r.LocalID},'New')" style="${itemStyle}color:#b45309;" onmouseover="this.style.background='#fffbeb'" onmouseout="this.style.background='transparent'">↩️ Revert to New</button>`
+            : (r.Status === 'Accepted'
+                ? `<button type="button" onclick="closeOnlineReqMenu();updateOnlineReqStatusUI(${r.LocalID},'New')" style="${itemStyle}color:#b45309;" onmouseover="this.style.background='#fffbeb'" onmouseout="this.style.background='transparent'">↩️ Revert to New</button>`
+                : ''));
+    menu.innerHTML =
+        `<a href="https://wa.me/91${safeMob}?text=${waText}" target="_blank" rel="noopener noreferrer" onclick="closeOnlineReqMenu()" style="${itemStyle}color:#15803d;" onmouseover="this.style.background='#f0fdf4'" onmouseout="this.style.background='transparent'">📲 WhatsApp</a>` +
+        (r.Status === 'New' ? `<button type="button" onclick="closeOnlineReqMenu();updateOnlineReqStatusUI(${r.LocalID},'Accepted')" style="${itemStyle}color:#1d4ed8;" onmouseover="this.style.background='#eff6ff'" onmouseout="this.style.background='transparent'">✅ Accept</button>` : '') +
+        (r.Status !== 'Completed' && r.Status !== 'Rejected' ? `<button type="button" onclick="closeOnlineReqMenu();updateOnlineReqStatusUI(${r.LocalID},'Completed')" style="${itemStyle}color:#047857;" onmouseover="this.style.background='#ecfdf5'" onmouseout="this.style.background='transparent'">✔️ Mark Done</button>` : '') +
+        (revertItems ? `<div style="height:1px;background:#e2e8f0;margin:2px 4px;"></div>${revertItems}` : '') +
+        (r.Status !== 'Rejected' && r.Status !== 'Completed' ? `<div style="height:1px;background:#e2e8f0;margin:2px 4px;"></div><button type="button" onclick="closeOnlineReqMenu();updateOnlineReqStatusUI(${r.LocalID},'Rejected')" style="${itemStyle}color:#dc2626;" onmouseover="this.style.background='#fef2f2'" onmouseout="this.style.background='transparent'">❌ Reject</button>` : '');
+
+    document.body.appendChild(menu);
+    if (trigger && typeof positionFloatingMenu === 'function') {
+        positionFloatingMenu(menu, trigger);
+    } else if (trigger) {
+        const rect = trigger.getBoundingClientRect();
+        const mw = menu.offsetWidth || 170;
+        const mh = menu.offsetHeight || 160;
+        let top = rect.bottom + 6;
+        if (top + mh > window.innerHeight - 10) top = Math.max(8, rect.top - mh - 6);
+        let left = Math.max(8, Math.min(window.innerWidth - mw - 8, rect.right - mw));
+        menu.style.top = top + 'px';
+        menu.style.left = left + 'px';
+    }
+}
+if (!window._orMenuOutsideBound) {
+    window._orMenuOutsideBound = true;
+    document.addEventListener('click', (ev) => {
+        if (!ev.target.closest('#orFloatingActionMenu') && !ev.target.closest('.or-menu-trigger')) {
+            closeOnlineReqMenu();
+        }
+    });
+}
+window.toggleOnlineReqMenu = toggleOnlineReqMenu;
+window.closeOnlineReqMenu = closeOnlineReqMenu;
+
+let _orModalSelectedIdxs = new Set();
+let _orModalActiveLocalId = null;
+
+function syncOrModalSvcSelection() {
+    const boxes = document.querySelectorAll('.or-svc-chk');
+    let checkedCnt = 0;
+    boxes.forEach(ch => {
+        const idx = Number(ch.dataset.idx);
+        const on = _orModalSelectedIdxs.has(idx);
+        ch.checked = on;
+        if (on) checkedCnt++;
+    });
+    const allChk = document.getElementById('orSvcSelectAllChk');
+    if (allChk) allChk.checked = boxes.length > 0 && checkedCnt === boxes.length;
+    const lbl = document.getElementById('orSvcSelCountLbl');
+    if (lbl) lbl.textContent = checkedCnt > 0 ? `${checkedCnt} काम चुने गए (सिर्फ़ इन पर लागू होगा)` : 'सब चुनें या अलग-अलग टिक करें';
+    const bar = document.getElementById('orSvcBulkBar');
+    if (bar) bar.style.opacity = checkedCnt > 0 ? '1' : '0.6';
+}
+
+function toggleOrSvcCheck(idx, checked) {
+    if (checked) _orModalSelectedIdxs.add(idx);
+    else _orModalSelectedIdxs.delete(idx);
+    syncOrModalSvcSelection();
+}
+
+function toggleOrSvcSelectAll(checked, totalLen) {
+    _orModalSelectedIdxs.clear();
+    if (checked) {
+        for (let i = 0; i < totalLen; i++) _orModalSelectedIdxs.add(i);
+    }
+    syncOrModalSvcSelection();
+}
+
+async function applyOrSelectedServicesStatus(localId, status, explicitIdxs) {
+    const idxs = Array.isArray(explicitIdxs) ? explicitIdxs : Array.from(_orModalSelectedIdxs);
+    if (!idxs.length) {
+        alert('पहले कम से कम 1 सेवा के चेकबॉक्स पर टिक करें!');
+        return;
+    }
+    if (status === 'Rejected') {
+        openOrRejectReasonModal(localId, idxs);
+        return;
+    }
+    try {
+        await apiFetch(`/online-requests/${localId}/status`, { method: 'POST', body: { status, serviceIndexes: idxs, shopNote: '' } });
+        _orModalSelectedIdxs.clear();
+        await loadOnlineRequestsListUI();
+        if (_orModalActiveLocalId === Number(localId)) openOnlineReqDetailModal(localId);
+    } catch (err) {
+        alert('Error: ' + err.message);
+    }
+}
+
+function closeOnlineReqDetailModal() {
+    _orModalActiveLocalId = null;
+    _orModalSelectedIdxs.clear();
+    const m = document.getElementById('orDetailModalOverlay');
+    if (m) m.remove();
+}
+
+function fmtOrIstFull(iso) {
+    if (!iso) return '-';
+    try {
+        const dt = new Date(iso);
+        if (isNaN(dt.getTime())) return String(iso);
+        return dt.toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' })
+            + ' • ' + dt.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+    } catch (_) {
+        return String(iso);
+    }
+}
+
+function openOnlineReqDetailModal(localId) {
+    const m = document.getElementById('orDetailModalOverlay');
+    if (m) m.remove();
+    closeAllActionMenus();
+    const r = _orRequestsCache.find(x => Number(x.LocalID) === Number(localId));
+    if (!r) return;
+    _orModalActiveLocalId = Number(localId);
+    _orModalSelectedIdxs.clear();
+
+    const stCol = r.Status === 'Completed' ? '#059669' : (r.Status === 'Accepted' ? '#2563eb' : (r.Status === 'Rejected' ? '#64748b' : '#dc2626'));
+    const tokenNo = Number(r.TokenNo || 0);
+    const tokenTag = tokenNo > 0 ? `Token #${tokenNo}` : '';
+    const safeMob = String(r.CustomerPhone || '').replace(/\D/g, '');
+    const waText = encodeURIComponent(`Namaste ${r.CustomerName}, aapki ${r.ServiceName} request (${r.ReqCode}${tokenTag ? ', ' + tokenTag : ''}) par hamara update: ${r.Status}.`);
+    const createdFull = fmtOrIstFull(r.CreatedAt);
+    const updatedFull = fmtOrIstFull(r.UpdatedAt || r.CreatedAt);
+    const msgCount = Array.isArray(r.messages) ? r.messages.length : 0;
+    const svcs = getOrServicesArr(r);
+
+    const stStyle = (st) => {
+        if (st === 'Completed') return { bg: '#dcfce7', br: '#86efac', fg: '#166534', ico: '✓' };
+        if (st === 'Accepted') return { bg: '#dbeafe', br: '#93c5fd', fg: '#1e3a8a', ico: '●' };
+        if (st === 'Rejected') return { bg: '#fee2e2', br: '#fca5a5', fg: '#991b1b', ico: '✕' };
+        return { bg: '#fef3c7', br: '#fcd34d', fg: '#92400e', ico: '⏳' };
+    };
+
+    const sortedSvcs = svcs
+        .map((sv, idx) => ({ sv, idx }))
+        .sort((a, b) => ((OR_SVC_SORT_RANK[a.sv.status] ?? 0) - (OR_SVC_SORT_RANK[b.sv.status] ?? 0)) || (a.idx - b.idx));
+
+    const svcBoxesHtml = sortedSvcs.map(({ sv, idx }, dispIdx) => {
+        const pal = OR_SVC_PALETTE[idx % OR_SVC_PALETTE.length];
+        const st = String(sv.status || 'New');
+        const ss = stStyle(st);
+        const isRej = st === 'Rejected';
+        const boxBg = isRej ? '#fef2f2' : pal.bg;
+        const boxBr = isRej ? '#fca5a5' : pal.br;
+        const boxLeft = isRej ? '#dc2626' : pal.left;
+        const miniBtn = (lbl, targetSt, fg, bg, br) =>
+            `<button type="button" onclick="applyOrSelectedServicesStatus(${r.LocalID},'${targetSt}',[${idx}])" title="${targetSt}" style="padding:3px 7px;border-radius:6px;border:1px solid ${br};background:${bg};color:${fg};font-size:10.5px;font-weight:800;cursor:pointer;">${lbl}</button>`;
+        return `
+            <div style="background:${boxBg};border:1.5px solid ${boxBr};border-left:5px solid ${boxLeft};border-radius:11px;padding:9px 11px;display:flex;flex-direction:column;gap:5px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;flex:1;min-width:160px;font-size:13px;font-weight:900;color:${isRej ? '#991b1b' : pal.fg};${isRej ? 'text-decoration:line-through;' : ''}">
+                        <input type="checkbox" class="or-svc-chk" data-idx="${idx}" onchange="toggleOrSvcCheck(${idx},this.checked)" style="width:17px;height:17px;accent-color:${boxLeft};cursor:pointer;flex-shrink:0;">
+                        <span>${dispIdx + 1}. ${escapeHtml(shortOrSvcName(sv.name))}</span>
+                    </label>
+                    <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                        <span style="font-size:10.5px;font-weight:900;padding:2px 8px;border-radius:999px;background:${ss.bg};border:1px solid ${ss.br};color:${ss.fg};">${ss.ico} ${escapeHtml(st)}</span>
+                        ${st !== 'Accepted' && st !== 'Completed' ? miniBtn('Accept', 'Accepted', '#1d4ed8', '#eff6ff', '#93c5fd') : ''}
+                        ${st !== 'Completed' ? miniBtn('Done', 'Completed', '#047857', '#ecfdf5', '#6ee7b7') : ''}
+                        ${st !== 'Rejected' ? miniBtn('Reject', 'Rejected', '#dc2626', '#fef2f2', '#fca5a5') : ''}
+                        ${st !== 'New' ? miniBtn('↩', 'New', '#b45309', '#fffbeb', '#fcd34d') : ''}
+                    </div>
+                </div>
+                ${isRej && sv.note ? `<div style="font-size:11.5px;font-weight:800;color:#991b1b;background:rgba(255,255,255,.8);border:1px solid #fca5a5;border-radius:7px;padding:4px 8px;">कारण: ${escapeHtml(sv.note)}</div>` : ''}
+            </div>`;
+    }).join('');
+
+    const kvCell = (icon, label, valueHtml) =>
+        `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px 11px;">
+            <div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.3px;">${icon} ${label}</div>
+            <div style="font-size:13px;font-weight:800;color:#0f172a;margin-top:2px;word-break:break-word;">${valueHtml}</div>
+        </div>`;
+
+    const overlay = document.createElement('div');
+    overlay.id = 'orDetailModalOverlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,.58);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;';
+    overlay.onclick = (ev) => { if (ev.target === overlay) closeOnlineReqDetailModal(); };
+
+    overlay.innerHTML = `
+        <div style="width:100%;max-width:640px;max-height:92vh;overflow-y:auto;background:#ffffff;border-radius:18px;border:2px solid #93c5fd;box-shadow:0 24px 60px rgba(15,23,42,.35);color:#0f172a;font-family:inherit;">
+            <div style="background:linear-gradient(125deg,#1d4ed8 0%,#7c3aed 58%,#059669 100%);color:#fff;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+                <div style="flex:1;min-width:190px;">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <span style="font-size:11px;font-weight:900;background:rgba(255,255,255,.22);border:1px solid rgba(255,255,255,.4);padding:2px 10px;border-radius:999px;">${escapeHtml(r.ReqCode || '')}</span>
+                        <span style="font-size:11px;font-weight:900;background:${stCol};border:1px solid rgba(255,255,255,.45);padding:2px 10px;border-radius:999px;">● ${escapeHtml(r.Status || 'New')}</span>
+                    </div>
+                    <div style="font-size:16.5px;font-weight:900;margin-top:6px;line-height:1.25;">🎫 ${tokenNo > 0 ? 'अपॉइंटमेंट / टोकन विवरण' : 'ऑनलाइन अनुरोध विवरण'}</div>
+                    <div style="display:inline-flex;align-items:center;gap:6px;margin-top:5px;padding:3px 10px;border-radius:8px;background:rgba(15,23,42,.32);border:1px solid rgba(255,255,255,.28);font-size:11.5px;font-weight:800;color:#fef9c3;">📅 ${escapeHtml(createdFull)}</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;">
+                    ${tokenNo > 0 ? `<div style="text-align:center;background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.7);border-radius:14px;padding:7px 16px;min-width:78px;"><div style="font-size:9.5px;font-weight:800;letter-spacing:.4px;opacity:.92;">TOKEN</div><div style="font-size:32px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums;">#${tokenNo}</div></div>` : ''}
+                    <button type="button" onclick="closeOnlineReqDetailModal()" title="Close" style="width:32px;height:32px;border-radius:999px;border:1px solid rgba(255,255,255,.5);background:rgba(15,23,42,.25);color:#fff;font-size:16px;font-weight:900;cursor:pointer;display:flex;align-items:center;justify-content:center;align-self:flex-start;">✕</button>
+                </div>
+            </div>
+
+            <div style="padding:14px 18px;">
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;margin-bottom:12px;">
+                    ${kvCell('👤', 'ग्राहक', escapeHtml(r.CustomerName || '-'))}
+                    ${kvCell('📞', 'मोबाइल', safeMob ? `<a href="tel:${safeMob}" style="color:#1d4ed8;text-decoration:none;">+91 ${escapeHtml(safeMob)}</a>` : '-')}
+                    ${kvCell('🔄', 'आख़िरी अपडेट', escapeHtml(updatedFull))}
+                </div>
+
+                <!-- Separate Color-Coded Service Boxes with Checkboxes -->
+                <div style="border:1.5px solid #cbd5e1;border-radius:13px;padding:10px 12px;background:#f8fafc;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                        <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:12.5px;font-weight:900;color:#0f172a;">
+                            <input type="checkbox" id="orSvcSelectAllChk" onchange="toggleOrSvcSelectAll(this.checked,${svcs.length})" style="width:17px;height:17px;accent-color:#2563eb;cursor:pointer;">
+                            <span>📋 मांगी गई सेवाएं (${svcs.length}) — <span id="orSvcSelCountLbl" style="color:#475569;font-weight:700;">सब चुनें या अलग-अलग टिक करें</span></span>
+                        </label>
+                    </div>
+                    <div style="display:flex;flex-direction:column;gap:7px;">${svcBoxesHtml}</div>
+                    <div id="orSvcBulkBar" style="margin-top:9px;padding-top:8px;border-top:1px dashed #cbd5e1;display:flex;gap:6px;flex-wrap:wrap;align-items:center;opacity:.6;transition:opacity .15s;">
+                        <span style="font-size:11px;font-weight:800;color:#475569;">चुने हुए पर लागू करें:</span>
+                        <button type="button" onclick="applyOrSelectedServicesStatus(${r.LocalID},'Accepted')" style="padding:5px 10px;border-radius:7px;border:none;background:#2563eb;color:#fff;font-size:11.5px;font-weight:800;cursor:pointer;">✅ Accept</button>
+                        <button type="button" onclick="applyOrSelectedServicesStatus(${r.LocalID},'Completed')" style="padding:5px 10px;border-radius:7px;border:none;background:#059669;color:#fff;font-size:11.5px;font-weight:800;cursor:pointer;">✔️ Done</button>
+                        <button type="button" onclick="applyOrSelectedServicesStatus(${r.LocalID},'New')" style="padding:5px 10px;border-radius:7px;border:1px solid #d97706;background:#fffbeb;color:#b45309;font-size:11.5px;font-weight:800;cursor:pointer;">↩️ Revert New</button>
+                        <button type="button" onclick="applyOrSelectedServicesStatus(${r.LocalID},'Rejected')" style="padding:5px 10px;border-radius:7px;border:1px solid #ef4444;background:#fef2f2;color:#dc2626;font-size:11.5px;font-weight:800;cursor:pointer;">❌ Reject</button>
+                    </div>
+                </div>
+
+                ${r.Notes ? `
+                    <div style="margin-top:11px;padding:10px 12px;border-radius:11px;background:#fffbeb;border:1.5px solid #fcd34d;border-left:5px solid #d97706;">
+                        <div style="font-size:11px;font-weight:900;color:#92400e;margin-bottom:2px;">📝 ग्राहक का नोट / संदेश</div>
+                        <div style="font-size:13px;font-weight:700;color:#451a03;line-height:1.4;white-space:pre-wrap;">${escapeHtml(r.Notes)}</div>
+                    </div>` : ''}
+
+                ${r.ShopNote ? `
+                    <div style="margin-top:9px;padding:9px 12px;border-radius:11px;background:#eff6ff;border:1.5px solid #93c5fd;border-left:5px solid #2563eb;">
+                        <div style="font-size:11px;font-weight:900;color:#1e3a8a;margin-bottom:2px;">🏪 दुकान का आख़िरी जवाब</div>
+                        <div style="font-size:12.5px;font-weight:700;color:#0f172a;line-height:1.4;white-space:pre-wrap;">${escapeHtml(r.ShopNote)}</div>
+                    </div>` : ''}
+
+                <div style="margin-top:13px;padding-top:11px;border-top:1.5px dashed #cbd5e1;display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+                    <div style="display:flex;gap:7px;flex-wrap:wrap;">
+                        <button type="button" onclick="closeOnlineReqDetailModal();replyOnlineReqUI(${r.LocalID})" style="padding:8px 13px;border-radius:9px;border:1.5px solid #2563eb;background:#eff6ff;color:#1d4ed8;font-size:12.5px;font-weight:800;cursor:pointer;">💬 Chat${msgCount ? ` (${msgCount})` : ''}</button>
+                        <a href="https://wa.me/91${safeMob}?text=${waText}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;padding:8px 13px;border-radius:9px;background:#16a34a;color:#fff;font-size:12.5px;font-weight:800;display:inline-flex;align-items:center;">📲 WhatsApp</a>
+                    </div>
+                    <button type="button" onclick="closeOnlineReqDetailModal()" style="padding:8px 16px;border-radius:9px;border:1.5px solid #cbd5e1;background:#f1f5f9;color:#0f172a;font-size:12.5px;font-weight:800;cursor:pointer;">बंद करें</button>
+                </div>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(overlay);
+}
+
+window.toggleOrSvcCheck = toggleOrSvcCheck;
+window.toggleOrSvcSelectAll = toggleOrSvcSelectAll;
+window.applyOrSelectedServicesStatus = applyOrSelectedServicesStatus;
+
+if (!window._orDetailEscBound) {
+    window._orDetailEscBound = true;
+    document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') closeOnlineReqDetailModal();
+    });
+}
+window.openOnlineReqDetailModal = openOnlineReqDetailModal;
+window.closeOnlineReqDetailModal = closeOnlineReqDetailModal;
 
 function updateOnlineRequestBadge(unread) {
     const b = document.getElementById('badge-online-requests');
@@ -20060,7 +20481,7 @@ function replyOnlineReqUI(localId) {
     _orChatLocalId = localId;
     const t = document.getElementById('orChatTitle');
     const s = document.getElementById('orChatSub');
-    if (t) t.textContent = `💬 ${reqObj.CustomerName} (${reqObj.ReqCode})`;
+    if (t) t.textContent = `💬 ${reqObj.CustomerName} (${reqObj.ReqCode}${Number(reqObj.TokenNo || 0) > 0 ? ' • टोकन #' + Number(reqObj.TokenNo) : ''})`;
     if (s) s.textContent = `${reqObj.ServiceName} • 📞 ${reqObj.CustomerPhone} • ${reqObj.Status}`;
     renderOrChatBubbles(reqObj);
     const m = document.getElementById('orChatModal');
@@ -20068,7 +20489,7 @@ function replyOnlineReqUI(localId) {
     const inp = document.getElementById('orChatInput');
     if (inp) { inp.value = ''; setTimeout(() => inp.focus(), 60); }
     // Mark customer messages as SEEN (Blue Tick) & sync to Cloudflare
-    apiFetch(`/online-requests/${localId}/seen`, { method: 'POST' }).catch(() => {});
+    apiFetch(`/online-requests/${localId}/seen`, { method: 'POST' }).catch(() => { });
 }
 
 function closeOrChatModal() {
@@ -20110,9 +20531,113 @@ window.closeOrChatModal = closeOrChatModal;
 window.insertOrQuickReply = insertOrQuickReply;
 window.sendOrChatReply = sendOrChatReply;
 
-async function updateOnlineReqStatusUI(localId, status) {
+function closeOrRejectReasonModal() {
+    const m = document.getElementById('orRejectModalOverlay');
+    if (m) m.remove();
+}
+
+let _orPendingRejectServiceIndexes = null;
+
+function openOrRejectReasonModal(localId, serviceIndexes = null) {
+    closeOrRejectReasonModal();
+    _orPendingRejectServiceIndexes = Array.isArray(serviceIndexes) && serviceIndexes.length ? serviceIndexes : null;
+    const r = _orRequestsCache.find(x => Number(x.LocalID) === Number(localId));
+    const tokenNo = Number(r?.TokenNo || 0);
+    let targetSvcText = r?.ServiceName || '';
+    if (_orPendingRejectServiceIndexes && r) {
+        const svcs = getOrServicesArr(r);
+        targetSvcText = _orPendingRejectServiceIndexes.map(i => svcs[i] ? shortOrSvcName(svcs[i].name) : '').filter(Boolean).join(', ');
+    }
+    const metaText = r
+        ? `${r.ReqCode || ''}${tokenNo > 0 ? ' • टोकन #' + tokenNo : ''} • ${r.CustomerName || ''} (${targetSvcText})`
+        : '';
+
+    const quickReasons = [
+        'दस्तावेज़ अधूरे हैं',
+        'अभी यह सेवा बंद है',
+        'ग्राहक से संपर्क नहीं हुआ',
+        'डुप्लिकेट अनुरोध',
+        'दुकान पर आकर मिलें'
+    ];
+
+    const overlay = document.createElement('div');
+    overlay.id = 'orRejectModalOverlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:100010;background:rgba(15,23,42,.58);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;';
+    overlay.onclick = (ev) => { if (ev.target === overlay) closeOrRejectReasonModal(); };
+
+    overlay.innerHTML = `
+        <div style="width:100%;max-width:460px;background:#ffffff;border-radius:16px;border:2px solid #fca5a5;box-shadow:0 24px 56px rgba(15,23,42,.35);overflow:hidden;color:#0f172a;font-family:inherit;">
+            <div style="background:linear-gradient(125deg,#dc2626,#991b1b);color:#fff;padding:14px 18px;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
+                <div>
+                    <div style="font-size:16px;font-weight:900;">❌ अनुरोध अस्वीकृत करें (Reject)</div>
+                    ${metaText ? `<div style="font-size:11.5px;font-weight:700;opacity:.92;margin-top:3px;">${escapeHtml(metaText)}</div>` : ''}
+                </div>
+                <button type="button" onclick="closeOrRejectReasonModal()" style="width:30px;height:30px;border-radius:999px;border:1px solid rgba(255,255,255,.45);background:rgba(15,23,42,.22);color:#fff;font-size:15px;font-weight:900;cursor:pointer;flex-shrink:0;">✕</button>
+            </div>
+            <div style="padding:16px 18px;">
+                <div style="font-size:12px;font-weight:800;color:#334155;margin-bottom:7px;">त्वरित कारण चुनें (क्लिक करें):</div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">
+                    ${quickReasons.map(txt => `<button type="button" data-reason="${escapeHtml(txt)}" onclick="const ta=document.getElementById('orRejectReasonInput');if(ta){ta.value=this.dataset.reason;ta.focus();}" style="padding:5px 10px;border-radius:999px;border:1.5px solid #fca5a5;background:#fef2f2;color:#991b1b;font-size:11.5px;font-weight:800;cursor:pointer;">${escapeHtml(txt)}</button>`).join('')}
+                </div>
+                <label for="orRejectReasonInput" style="display:block;font-size:12.5px;font-weight:800;color:#0f172a;margin-bottom:6px;">Reject का कारण लिखें (वैकल्पिक):</label>
+                <textarea id="orRejectReasonInput" rows="3" maxlength="240" placeholder="उदाहरण: सही कागज़ात के साथ कल सुबह दुकान पर आएं..." style="width:100%;box-sizing:border-box;padding:10px 12px;border:2px solid #cbd5e1;border-radius:10px;font-size:13.5px;font-weight:600;color:#0f172a;resize:vertical;outline:none;font-family:inherit;" onfocus="this.style.borderColor='#dc2626'" onblur="this.style.borderColor='#cbd5e1'"></textarea>
+                <div id="orRejectErrMsg" style="display:none;margin-top:8px;font-size:12px;font-weight:700;color:#b91c1c;"></div>
+                <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+                    <button type="button" onclick="closeOrRejectReasonModal()" style="padding:8px 15px;border-radius:9px;border:1.5px solid #cbd5e1;background:#f1f5f9;color:#0f172a;font-size:13px;font-weight:800;cursor:pointer;">रद्द करें</button>
+                    <button type="button" id="orConfirmRejectBtn" onclick="confirmOrReject(${Number(localId)})" style="padding:8px 16px;border-radius:9px;border:none;background:linear-gradient(125deg,#dc2626,#b91c1c);color:#fff;font-size:13px;font-weight:900;cursor:pointer;box-shadow:0 4px 12px rgba(220,38,38,.28);">❌ Reject करें</button>
+                </div>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(overlay);
+    const ta = document.getElementById('orRejectReasonInput');
+    if (ta) {
+        ta.focus();
+        ta.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) confirmOrReject(localId);
+        });
+    }
+}
+
+async function confirmOrReject(localId) {
+    const btn = document.getElementById('orConfirmRejectBtn');
+    const errEl = document.getElementById('orRejectErrMsg');
+    const shopNote = (document.getElementById('orRejectReasonInput')?.value || '').trim().slice(0, 240);
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Saving...'; }
+    if (errEl) errEl.style.display = 'none';
     try {
-        const shopNote = (status === 'Rejected') ? (prompt('Reason likhein (optional):', '') || '') : '';
+        const body = { status: 'Rejected', shopNote };
+        if (Array.isArray(_orPendingRejectServiceIndexes) && _orPendingRejectServiceIndexes.length) {
+            body.serviceIndexes = _orPendingRejectServiceIndexes;
+        }
+        await apiFetch(`/online-requests/${localId}/status`, { method: 'POST', body });
+        _orPendingRejectServiceIndexes = null;
+        closeOrRejectReasonModal();
+        await loadOnlineRequestsListUI();
+        if (_orModalActiveLocalId === Number(localId)) openOnlineReqDetailModal(localId);
+    } catch (err) {
+        if (errEl) { errEl.textContent = 'Error: ' + err.message; errEl.style.display = 'block'; }
+        if (btn) { btn.disabled = false; btn.textContent = '❌ Reject करें'; }
+    }
+}
+
+if (!window._orRejectEscBound) {
+    window._orRejectEscBound = true;
+    document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') closeOrRejectReasonModal();
+    });
+}
+window.openOrRejectReasonModal = openOrRejectReasonModal;
+window.closeOrRejectReasonModal = closeOrRejectReasonModal;
+window.confirmOrReject = confirmOrReject;
+
+async function updateOnlineReqStatusUI(localId, status, shopNoteOverride) {
+    if (status === 'Rejected' && shopNoteOverride === undefined) {
+        openOrRejectReasonModal(localId);
+        return;
+    }
+    try {
+        const shopNote = String(shopNoteOverride || '').trim();
         await apiFetch(`/online-requests/${localId}/status`, { method: 'POST', body: { status, shopNote } });
         await loadOnlineRequestsListUI();
     } catch (err) {
@@ -20201,13 +20726,13 @@ setTimeout(() => {
     if (document.hidden) return;
     apiFetch('/online-requests', { silent: true, showToast: false, headers: { 'X-Silent-Load': '1' } })
         .then(r => r && r.counts && updateOnlineRequestBadge(r.counts.unread || 0))
-        .catch(() => {});
+        .catch(() => { });
 }, 4000);
 setInterval(() => {
     if (document.hidden) return;
     apiFetch('/online-requests', { silent: true, showToast: false, headers: { 'X-Silent-Load': '1' } })
         .then(r => r && r.counts && updateOnlineRequestBadge(r.counts.unread || 0))
-        .catch(() => {});
+        .catch(() => { });
 }, 60000);
 
 window.loadCustomerPortalConfigUI = loadCustomerPortalConfigUI;

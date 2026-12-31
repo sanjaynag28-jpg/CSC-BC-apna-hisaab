@@ -1290,7 +1290,8 @@ function processMasterExchange(body, meta = {}) {
                         }
                     } catch (_) { }
                     if (['New', 'Accepted', 'Completed', 'Rejected'].includes(row.Status)) {
-                        portal.pushRequestStatusToPortal(pCfg, row.CloudReqID, row.Status, lastShopNote, false).catch(() => { });
+                        const svcs = portal.parseServicesJson(row.ServicesJson, row.ServiceName, row.Status);
+                        portal.pushRequestStatusToPortal(pCfg, row.CloudReqID, row.Status, lastShopNote, false, svcs).catch(() => { });
                     }
                     if (hasSeenCustomerMsg || Number(row.IsRead) === 1) {
                         portal.pushRequestSeenToPortal(pCfg, row.CloudReqID).catch(() => { });

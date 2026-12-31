@@ -790,6 +790,13 @@ async function processPendingRequests() {
             currentPollMs = Math.max(15000, Math.min(180000, Number(data.nextPollSec) * 1000));
         }
 
+        // Auto-sync live PORTAL_SALT from Cloudflare so every shop PC always hashes Aadhaar identically
+        const remoteSalt = typeof data?.portalSalt === 'string' ? data.portalSalt.trim() : '';
+        if (remoteSalt && remoteSalt !== cfg.portalSalt) {
+            cfg = savePortalConfig({ portalSalt: remoteSalt });
+            cachedIndex.builtAt = 0;
+        }
+
         // Sync central Master Policy from Cloudflare (read-only enforcement on every shop PC)
         let activePolicy = getCachedCentralPolicy().policy;
         if (data && data.policy && typeof data.policy === 'object') {
@@ -840,10 +847,14 @@ async function processPendingRequests() {
                 policy: activePolicy,
                 index
             });
-            if (!reply) continue;
+            if (!reply) {
+                recordPortalSearchStat(db, req.req_id, 0, 0);
+                continue;
+            }
 
             const rCtrl = new AbortController();
             const rTimer = setTimeout(() => rCtrl.abort(), 8000);
+            let sentOk = 0;
             try {
                 const rr = await fetch(`${cfg.endpoint}/api/shop/reply`, {
                     method: 'POST',
@@ -855,11 +866,12 @@ async function processPendingRequests() {
                     body: JSON.stringify(reply),
                     signal: rCtrl.signal
                 });
-                if (rr.ok) matched++;
+                if (rr.ok) { matched++; sentOk = 1; }
             } catch (_) {
             } finally {
                 clearTimeout(rTimer);
             }
+            recordPortalSearchStat(db, req.req_id, 1, sentOk);
         }
 
         if ((newestCursor && newestCursor !== since) || (newestReqCursor && newestReqCursor !== reqSince) || (newestLookupCursor && newestLookupCursor !== lookupSince)) {
@@ -875,14 +887,56 @@ async function processPendingRequests() {
 
 let lastProfileSyncAt = 0;
 
+function getIstDateStr(nowMs = Date.now()) {
+    const ist = new Date(nowMs + 5.5 * 60 * 60 * 1000);
+    return ist.toISOString().slice(0, 10);
+}
+
+function ensurePortalSearchStatsTable(db) {
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS PortalSearchStats (
+            StatID INTEGER PRIMARY KEY AUTOINCREMENT,
+            ReqID TEXT NOT NULL,
+            EventDate TEXT NOT NULL,
+            EventAt TEXT NOT NULL,
+            Matched INTEGER NOT NULL DEFAULT 0,
+            RepliedOk INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(ReqID, EventDate)
+        );
+        CREATE INDEX IF NOT EXISTS idx_pss_date ON PortalSearchStats(EventDate);
+    `);
+}
+
+function recordPortalSearchStat(db, reqId, matched = 0, repliedOk = 0) {
+    try {
+        const cleanId = String(reqId || '').trim().toLowerCase();
+        if (!cleanId) return;
+        ensurePortalSearchStatsTable(db);
+        const now = Date.now();
+        const eventDate = getIstDateStr(now);
+        const eventAt = new Date(now).toISOString();
+        db.prepare(`
+            INSERT INTO PortalSearchStats (ReqID, EventDate, EventAt, Matched, RepliedOk)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(ReqID, EventDate) DO UPDATE SET
+                Matched = MAX(PortalSearchStats.Matched, excluded.Matched),
+                RepliedOk = MAX(PortalSearchStats.RepliedOk, excluded.RepliedOk),
+                EventAt = excluded.EventAt
+        `).run(cleanId, eventDate, eventAt, matched ? 1 : 0, repliedOk ? 1 : 0);
+    } catch (_) { }
+}
+
 function ensureOnlineRequestsTable(db) {
     db.exec(`
         CREATE TABLE IF NOT EXISTS OnlineRequests (
             LocalID INTEGER PRIMARY KEY AUTOINCREMENT,
             CloudReqID TEXT UNIQUE NOT NULL,
             ReqCode TEXT NOT NULL,
+            TokenNo INTEGER NOT NULL DEFAULT 0,
+            TokenDate TEXT DEFAULT '',
             ShopHWID TEXT NOT NULL,
             ServiceName TEXT NOT NULL,
+            ServicesJson TEXT DEFAULT '[]',
             CustomerName TEXT NOT NULL,
             CustomerPhone TEXT NOT NULL,
             Notes TEXT DEFAULT '',
@@ -898,6 +952,37 @@ function ensureOnlineRequestsTable(db) {
         CREATE INDEX IF NOT EXISTS idx_onlreq_status ON OnlineRequests(Status, CreatedAt DESC);
     `);
     try { db.exec("ALTER TABLE OnlineRequests ADD COLUMN MessagesJson TEXT DEFAULT '[]'"); } catch (_) { }
+    try { db.exec("ALTER TABLE OnlineRequests ADD COLUMN TokenNo INTEGER NOT NULL DEFAULT 0"); } catch (_) { }
+    try { db.exec("ALTER TABLE OnlineRequests ADD COLUMN TokenDate TEXT DEFAULT ''"); } catch (_) { }
+    try { db.exec("ALTER TABLE OnlineRequests ADD COLUMN ServicesJson TEXT DEFAULT '[]'"); } catch (_) { }
+}
+
+const VALID_OR_STATUSES = ['New', 'Accepted', 'Completed', 'Rejected'];
+
+function parseServicesJson(raw, serviceName = '', fallbackStatus = 'New') {
+    const defSt = VALID_OR_STATUSES.includes(fallbackStatus) ? fallbackStatus : 'New';
+    try {
+        const arr = typeof raw === 'string' ? JSON.parse(raw || '[]') : raw;
+        if (Array.isArray(arr) && arr.length) {
+            const clean = arr.slice(0, 20).map(item => ({
+                name: String(item?.name || item?.service || '').trim().slice(0, 140),
+                status: VALID_OR_STATUSES.includes(item?.status) ? item.status : defSt,
+                note: String(item?.note || '').trim().slice(0, 240)
+            })).filter(x => x.name);
+            if (clean.length) return clean;
+        }
+    } catch (_) { }
+    return String(serviceName || '').split(/,\s*/).map(s => s.trim()).filter(Boolean).slice(0, 20).map(name => ({ name, status: defSt, note: '' }));
+}
+
+function computeOverallStatusFromServices(items, fallback = 'New') {
+    if (!Array.isArray(items) || !items.length) return fallback;
+    const sts = items.map(x => x.status);
+    if (sts.every(s => s === 'Completed')) return 'Completed';
+    if (sts.every(s => s === 'Rejected')) return 'Rejected';
+    if (sts.every(s => s === 'Completed' || s === 'Rejected')) return 'Completed';
+    if (sts.some(s => s === 'Accepted' || s === 'Completed')) return 'Accepted';
+    return 'New';
 }
 
 async function syncShopProfileToPortal(db, cfg, force = false) {
@@ -946,14 +1031,19 @@ function saveServiceRequestsToDb(db, hwid, list) {
     ensureOnlineRequestsTable(db);
     const insertStmt = db.prepare(`
         INSERT OR IGNORE INTO OnlineRequests
-        (CloudReqID, ReqCode, ShopHWID, ServiceName, CustomerName, CustomerPhone, Notes, Status, ShopNote, MessagesJson, IsRead, CreatedAt, UpdatedAt, SavedAt)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+        (CloudReqID, ReqCode, TokenNo, TokenDate, ShopHWID, ServiceName, ServicesJson, CustomerName, CustomerPhone, Notes, Status, ShopNote, MessagesJson, IsRead, CreatedAt, UpdatedAt, SavedAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
     `);
     const updateMsgsStmt = db.prepare(`
-        UPDATE OnlineRequests SET Status = ?, ShopNote = ?, MessagesJson = ?, IsRead = CASE WHEN ? > 0 THEN 0 ELSE IsRead END, UpdatedAt = ?
+        UPDATE OnlineRequests
+        SET Status = ?, ShopNote = ?, MessagesJson = ?,
+            ServicesJson = CASE WHEN ? <> '' AND ? <> '[]' THEN ? ELSE ServicesJson END,
+            TokenNo = CASE WHEN ? > 0 THEN ? ELSE TokenNo END,
+            TokenDate = CASE WHEN ? <> '' THEN ? ELSE TokenDate END,
+            IsRead = CASE WHEN ? > 0 THEN 0 ELSE IsRead END, UpdatedAt = ?
         WHERE CloudReqID = ?
     `);
-    const getCurMsgsStmt = db.prepare('SELECT MessagesJson, Status FROM OnlineRequests WHERE CloudReqID = ? LIMIT 1');
+    const getCurMsgsStmt = db.prepare('SELECT MessagesJson, Status, TokenNo, TokenDate, ServicesJson FROM OnlineRequests WHERE CloudReqID = ? LIMIT 1');
     const nowIso = new Date().toISOString();
     let saved = 0;
     let newestUpdatedAt = '';
@@ -963,11 +1053,18 @@ function saveServiceRequestsToDb(db, hwid, list) {
         }
         const incomingMsgs = Array.isArray(r.messages) ? r.messages : [];
         const incomingJson = JSON.stringify(incomingMsgs);
+        const tokenNo = Math.max(0, Math.round(Number(r.token_no ?? r.tokenNo ?? 0) || 0));
+        const tokenDate = String(r.token_date || r.tokenDate || '').trim().slice(0, 20);
+        const incomingSvcs = parseServicesJson(r.services || r.services_json, r.service_name, r.status || 'New');
+        const incomingSvcsJson = JSON.stringify(incomingSvcs);
         const info = insertStmt.run(
             String(r.req_id || ''),
             String(r.req_code || 'REQ-0000'),
+            tokenNo,
+            tokenDate,
             String(r.shop_hwid || hwid),
             String(r.service_name || 'CSC Service'),
+            incomingSvcsJson,
             String(r.customer_name || 'Grahak'),
             String(r.customer_phone || ''),
             String(r.notes || ''),
@@ -983,15 +1080,22 @@ function saveServiceRequestsToDb(db, hwid, list) {
         } else {
             const curRow = getCurMsgsStmt.get(String(r.req_id || ''));
             const curJson = String(curRow?.MessagesJson || '[]');
+            const curSvcsJson = String(curRow?.ServicesJson || '[]');
             const statusChanged = r.status && String(r.status) !== String(curRow?.Status || '');
-            if (incomingJson !== curJson || statusChanged) {
+            const tokenChanged = (tokenNo > 0 && Number(curRow?.TokenNo || 0) !== tokenNo) || (tokenDate && String(curRow?.TokenDate || '') !== tokenDate);
+            const svcsChanged = incomingSvcsJson !== '[]' && incomingSvcsJson !== curSvcsJson && Array.isArray(r.services) && r.services.length > 0;
+            if (incomingJson !== curJson || statusChanged || tokenChanged || svcsChanged) {
                 let curLen = 0;
                 try { curLen = JSON.parse(curJson).length; } catch (_) { }
                 const hasNewCustomerMsg = (incomingMsgs.length > curLen && incomingMsgs[incomingMsgs.length - 1]?.sender === 'customer') ? 1 : 0;
+                const svcsToWrite = svcsChanged ? incomingSvcsJson : '';
                 updateMsgsStmt.run(
                     String(r.status || curRow?.Status || 'New'),
                     String(r.shop_note || ''),
                     incomingJson,
+                    svcsToWrite, svcsToWrite, svcsToWrite,
+                    tokenNo, tokenNo,
+                    tokenDate, tokenDate,
                     hasNewCustomerMsg,
                     String(r.updated_at || nowIso),
                     String(r.req_id || '')
@@ -1019,7 +1123,7 @@ async function processServiceRequestLookups(db, cfg, hwid, lookups) {
 
         if (!allRows) {
             allRows = db.prepare(`
-                SELECT CloudReqID, ReqCode, ShopHWID, ServiceName, CustomerName, CustomerPhone,
+                SELECT CloudReqID, ReqCode, TokenNo, TokenDate, ShopHWID, ServiceName, ServicesJson, CustomerName, CustomerPhone,
                        Notes, Status, ShopNote, MessagesJson, CreatedAt, UpdatedAt
                 FROM OnlineRequests
                 ORDER BY CreatedAt DESC
@@ -1055,7 +1159,10 @@ async function processServiceRequestLookups(db, cfg, hwid, lookups) {
                     requests: matchedRows.map(r => ({
                         reqId: r.CloudReqID,
                         reqCode: r.ReqCode,
+                        tokenNo: Number(r.TokenNo || 0),
+                        tokenDate: String(r.TokenDate || ''),
                         serviceName: r.ServiceName,
+                        servicesJson: r.ServicesJson || '[]',
                         customerName: r.CustomerName,
                         customerPhone: r.CustomerPhone,
                         notes: r.Notes,
@@ -1101,7 +1208,7 @@ async function pullAndSaveServiceRequests(db, cfg) {
     }
 }
 
-async function pushRequestStatusToPortal(cfg, cloudReqId, status, shopNote = '', replyOnly = false) {
+async function pushRequestStatusToPortal(cfg, cloudReqId, status, shopNote = '', replyOnly = false, services = undefined) {
     if (!cfg || !cfg.configured || !cloudReqId) return { ok: false };
     const hwid = getSafeShopHwid();
     const ctrl = new AbortController();
@@ -1119,7 +1226,8 @@ async function pushRequestStatusToPortal(cfg, cloudReqId, status, shopNote = '',
                 shopHwid: hwid,
                 status,
                 shopNote: String(shopNote || ''),
-                replyOnly: Boolean(replyOnly)
+                replyOnly: Boolean(replyOnly),
+                ...(Array.isArray(services) && services.length ? { services } : {})
             }),
             signal: ctrl.signal
         });
@@ -1215,6 +1323,11 @@ module.exports = {
     getPortalConfig,
     savePortalConfig,
     ensureOnlineRequestsTable,
+    ensurePortalSearchStatsTable,
+    getIstDateStr,
+    parseServicesJson,
+    parseServicesJson,
+    computeOverallStatusFromServices,
     ensureShopRegistered,
     syncShopProfileToPortal,
     pullAndSaveServiceRequests,

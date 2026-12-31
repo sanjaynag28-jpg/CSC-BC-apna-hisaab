@@ -25,7 +25,8 @@ router.get('/', (req, res) => {
         const q = String(req.query.q || '').trim().toLowerCase();
 
         const rows = db.prepare(`
-            SELECT LocalID, CloudReqID, ReqCode, ShopHWID, ServiceName, CustomerName, CustomerPhone,
+            SELECT LocalID, CloudReqID, ReqCode, COALESCE(TokenNo, 0) AS TokenNo, COALESCE(TokenDate, '') AS TokenDate,
+                   ShopHWID, ServiceName, COALESCE(ServicesJson, '[]') AS ServicesJson, CustomerName, CustomerPhone,
                    Notes, Status, ShopNote, MessagesJson, IsRead, CSCAppID, CreatedAt, UpdatedAt, SavedAt
             FROM OnlineRequests
             ORDER BY CreatedAt DESC, LocalID DESC
@@ -33,7 +34,8 @@ router.get('/', (req, res) => {
         `).all().map(r => {
             let messages = [];
             try { messages = JSON.parse(r.MessagesJson || '[]'); } catch (_) { }
-            return { ...r, messages: Array.isArray(messages) ? messages : [] };
+            const services = portal.parseServicesJson(r.ServicesJson, r.ServiceName, r.Status);
+            return { ...r, messages: Array.isArray(messages) ? messages : [], services };
         });
 
         const counts = { total: rows.length, newCount: 0, accepted: 0, completed: 0, rejected: 0, unread: 0 };
@@ -51,12 +53,80 @@ router.get('/', (req, res) => {
         }
         if (q) {
             filtered = filtered.filter(r =>
-                (String(r.ReqCode) + ' ' + String(r.CustomerName) + ' ' + String(r.CustomerPhone) + ' ' + String(r.ServiceName) + ' ' + String(r.Notes))
+                (String(r.ReqCode) + ' token #' + String(r.TokenNo || '') + ' ' + String(r.TokenDate || '') + ' ' + String(r.CustomerName) + ' ' + String(r.CustomerPhone) + ' ' + String(r.ServiceName) + ' ' + String(r.Notes))
                     .toLowerCase().includes(q)
             );
         }
 
         return res.json({ success: true, counts, requests: filtered });
+    } catch (err) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// GET /api/online-requests/portal-stats - Per-shop Customer Status Search & Data-Shown Analytics (IST)
+router.get('/portal-stats', (req, res) => {
+    try {
+        const db = getDb();
+        portal.ensurePortalSearchStatsTable(db);
+
+        const nowMs = Date.now();
+        const istNow = new Date(nowMs + 5.5 * 60 * 60 * 1000);
+        const fmtYmd = (d) => d.toISOString().slice(0, 10);
+
+        const today = fmtYmd(istNow);
+        const yestDate = new Date(istNow.getTime() - 24 * 60 * 60 * 1000);
+        const yesterday = fmtYmd(yestDate);
+
+        // Monday start of current week in IST
+        const dow = istNow.getUTCDay(); // 0=Sun..6=Sat
+        const daysSinceMon = (dow + 6) % 7;
+        const weekStart = fmtYmd(new Date(istNow.getTime() - daysSinceMon * 24 * 60 * 60 * 1000));
+
+        // Current month & last month in IST
+        const yr = istNow.getUTCFullYear();
+        const mo = istNow.getUTCMonth(); // 0..11
+        const thisMonthStart = fmtYmd(new Date(Date.UTC(yr, mo, 1)));
+        const lastMonthStart = fmtYmd(new Date(Date.UTC(yr, mo - 1, 1)));
+        const lastMonthEnd = fmtYmd(new Date(Date.UTC(yr, mo, 0)));
+
+        const qRange = (from, to) => {
+            const row = db.prepare(`
+                SELECT COUNT(*) AS searches, COALESCE(SUM(CASE WHEN RepliedOk = 1 THEN 1 ELSE 0 END), 0) AS matched
+                FROM PortalSearchStats
+                WHERE EventDate >= ? AND EventDate <= ?
+            `).get(from, to);
+            return { searches: Number(row?.searches || 0), matched: Number(row?.matched || 0) };
+        };
+
+        const totalRow = db.prepare(`
+            SELECT COUNT(*) AS searches, COALESCE(SUM(CASE WHEN RepliedOk = 1 THEN 1 ELSE 0 END), 0) AS matched
+            FROM PortalSearchStats
+        `).get();
+
+        const rawFrom = String(req.query.from || '').trim();
+        const rawTo = String(req.query.to || '').trim();
+        const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+        let customRange = null;
+        if (isYmd(rawFrom) || isYmd(rawTo)) {
+            const from = isYmd(rawFrom) ? rawFrom : '2000-01-01';
+            const to = isYmd(rawTo) ? rawTo : today;
+            const lo = from <= to ? from : to;
+            const hi = from <= to ? to : from;
+            customRange = { from: lo, to: hi, ...qRange(lo, hi) };
+        }
+
+        return res.json({
+            success: true,
+            today: qRange(today, today),
+            yesterday: qRange(yesterday, yesterday),
+            thisWeek: qRange(weekStart, today),
+            thisMonth: qRange(thisMonthStart, today),
+            lastMonth: qRange(lastMonthStart, lastMonthEnd),
+            total: { searches: Number(totalRow?.searches || 0), matched: Number(totalRow?.matched || 0) },
+            customRange,
+            dates: { today, yesterday, weekStart, thisMonthStart, lastMonthStart, lastMonthEnd }
+        });
     } catch (err) {
         return res.status(500).json({ success: false, error: err.message });
     }
@@ -155,30 +225,64 @@ router.post('/:localId/status', async (req, res) => {
         }
         const db = getDb();
         portal.ensureOnlineRequestsTable(db);
-        const row = db.prepare('SELECT LocalID, CloudReqID, MessagesJson FROM OnlineRequests WHERE LocalID = ? LIMIT 1').get(localId);
+        const row = db.prepare('SELECT LocalID, CloudReqID, ServiceName, ServicesJson, Status, ShopNote, MessagesJson FROM OnlineRequests WHERE LocalID = ? LIMIT 1').get(localId);
         if (!row) return res.status(404).json({ success: false, error: 'Request nahi mili' });
 
         let msgs = [];
         try { msgs = JSON.parse(row.MessagesJson || '[]'); } catch (_) { }
         const nowIso = new Date().toISOString();
-        if (shopNote) msgs.push({ sender: 'shop', text: shopNote, at: nowIso });
+
+        // Smart per-service status update (partial reject/accept/done/revert!)
+        let services = portal.parseServicesJson(row.ServicesJson, row.ServiceName, row.Status);
+        const idxArr = Array.isArray(req.body?.serviceIndexes)
+            ? req.body.serviceIndexes.map(Number).filter(i => Number.isInteger(i) && i >= 0 && i < services.length)
+            : [];
+        let chatNote = shopNote;
+        if (Array.isArray(req.body?.services) && req.body.services.length) {
+            services = portal.parseServicesJson(req.body.services, row.ServiceName, status);
+        } else if (idxArr.length > 0) {
+            const idxSet = new Set(idxArr);
+            const changedNames = [];
+            services = services.map((sv, i) => {
+                if (!idxSet.has(i)) return sv;
+                changedNames.push(sv.name);
+                return {
+                    ...sv,
+                    status,
+                    note: status === 'Rejected' ? shopNote : ''
+                };
+            });
+            if (changedNames.length && (status === 'Rejected' || shopNote)) {
+                const shortList = changedNames.map(n => n.replace(/^Aadhaar Update \(UCL\) - /i, 'UCL: ')).join(', ');
+                chatNote = `[${shortList} → ${status}]${shopNote ? ' ' + shopNote : ''}`.slice(0, 280);
+            }
+        } else {
+            services = services.map(sv => ({
+                ...sv,
+                status,
+                note: status === 'Rejected' ? shopNote : ''
+            }));
+        }
+        const nextOverallStatus = portal.computeOverallStatusFromServices(services, status);
+        if (chatNote) msgs.push({ sender: 'shop', text: chatNote, at: nowIso });
         const trimmed = msgs.slice(-30);
+        const nextShopNote = chatNote || row.ShopNote || '';
 
         db.prepare(`
-            UPDATE OnlineRequests SET Status = ?, ShopNote = ?, MessagesJson = ?, IsRead = 1, UpdatedAt = ?
+            UPDATE OnlineRequests SET Status = ?, ShopNote = ?, ServicesJson = ?, MessagesJson = ?, IsRead = 1, UpdatedAt = ?
             WHERE LocalID = ?
-        `).run(status, shopNote, JSON.stringify(trimmed), nowIso, localId);
+        `).run(nextOverallStatus, nextShopNote, JSON.stringify(services), JSON.stringify(trimmed), nowIso, localId);
 
         const cfg = portal.getPortalConfig();
         let cloudSynced = false;
         if (cfg.configured && row.CloudReqID) {
-            const pr = await portal.pushRequestStatusToPortal(cfg, row.CloudReqID, status, shopNote, false);
+            const pr = await portal.pushRequestStatusToPortal(cfg, row.CloudReqID, nextOverallStatus, chatNote, false, services);
             cloudSynced = Boolean(pr && pr.ok);
         } else if (isAgentMode(db)) {
             triggerAgentSyncSoon(300);
         }
 
-        return res.json({ success: true, localId, status, shopNote, messages: trimmed, cloudSynced, updatedAt: nowIso });
+        return res.json({ success: true, localId, status: nextOverallStatus, shopNote: nextShopNote, services, messages: trimmed, cloudSynced, updatedAt: nowIso });
     } catch (err) {
         return res.status(500).json({ success: false, error: err.message });
     }

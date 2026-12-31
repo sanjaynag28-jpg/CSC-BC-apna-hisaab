@@ -216,8 +216,11 @@ function ensureSyncSchema(db) {
                 "LocalID" INTEGER PRIMARY KEY AUTOINCREMENT,
                 "CloudReqID" TEXT UNIQUE NOT NULL,
                 "ReqCode" TEXT NOT NULL,
+                "TokenNo" INTEGER NOT NULL DEFAULT 0,
+                "TokenDate" TEXT DEFAULT '',
                 "ShopHWID" TEXT NOT NULL,
                 "ServiceName" TEXT NOT NULL,
+                "ServicesJson" TEXT DEFAULT '[]',
                 "CustomerName" TEXT NOT NULL,
                 "CustomerPhone" TEXT NOT NULL,
                 "Notes" TEXT DEFAULT '',
@@ -233,6 +236,21 @@ function ensureSyncSchema(db) {
             CREATE INDEX IF NOT EXISTS idx_onlreq_status ON "OnlineRequests"("Status", "CreatedAt" DESC);
         `);
         try { db.exec(`ALTER TABLE "OnlineRequests" ADD COLUMN "MessagesJson" TEXT DEFAULT '[]'`); } catch (_) { }
+        try { db.exec(`ALTER TABLE "OnlineRequests" ADD COLUMN "TokenNo" INTEGER NOT NULL DEFAULT 0`); } catch (_) { }
+        try { db.exec(`ALTER TABLE "OnlineRequests" ADD COLUMN "TokenDate" TEXT DEFAULT ''`); } catch (_) { }
+        try { db.exec(`ALTER TABLE "OnlineRequests" ADD COLUMN "ServicesJson" TEXT DEFAULT '[]'`); } catch (_) { }
+        db.exec(`
+            CREATE TABLE IF NOT EXISTS "PortalSearchStats" (
+                "StatID" INTEGER PRIMARY KEY AUTOINCREMENT,
+                "ReqID" TEXT NOT NULL,
+                "EventDate" TEXT NOT NULL,
+                "EventAt" TEXT NOT NULL,
+                "Matched" INTEGER NOT NULL DEFAULT 0,
+                "RepliedOk" INTEGER NOT NULL DEFAULT 0,
+                UNIQUE("ReqID", "EventDate")
+            );
+            CREATE INDEX IF NOT EXISTS idx_pss_date ON "PortalSearchStats"("EventDate");
+        `);
     } catch (_) { }
 
     const existingTables = new Set(
