@@ -35,6 +35,7 @@ const PAGE_KEYS = [
     'categories',
     'recyclebin',
     'history',
+    'online-requests',
     'settings'
 ];
 
@@ -66,6 +67,7 @@ const API_PAGE_MAP = [
     ['/pac', 'pac'],
     ['/recyclebin', 'recyclebin'],
     ['/history', 'history'],
+    ['/online-requests', 'online-requests'],
     ['/settings', 'settings'],
     ['/system', 'settings'],
     ['/license', 'settings'],

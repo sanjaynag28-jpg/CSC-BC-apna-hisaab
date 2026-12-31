@@ -700,7 +700,7 @@
         'dashboard', 'bc', 'transactions', 'accounts', 'parties', 'customers',
         'billing', 'khatabook', 'documents', 'csc', 'billpayments', 'ucl', 'ucl-report',
         'pac', 'tolls', 'budgets', 'bills', 'reports', 'categories',
-        'recyclebin', 'history', 'settings'
+        'recyclebin', 'history', 'online-requests', 'settings'
     ];
     const CM_PAGE_LABELS = {
         dashboard: 'Dashboard',
@@ -724,8 +724,26 @@
         categories: 'Categories',
         recyclebin: 'Recycle Bin',
         history: 'Activity History',
+        'online-requests': 'Online Requests',
         settings: 'Settings'
     };
+
+    // Auto-discover any new sidebar nav-<key> pages added in index.html
+    // so new services automatically appear in Dukaan & Mitra permissions.
+    function cmSyncDynamicSidebarPages() {
+        try {
+            document.querySelectorAll('.nav-menu .nav-item[id^="nav-"]').forEach((el) => {
+                const key = String(el.id || '').replace(/^nav-/, '').trim().toLowerCase();
+                if (!key || CM_PAGE_KEYS.includes(key)) return;
+                const span = el.querySelector('span:not(.nav-badge):not(.nav-lock-icon)');
+                const label = (span ? span.textContent : el.textContent || key).trim().slice(0, 40) || key;
+                const settingsIdx = CM_PAGE_KEYS.indexOf('settings');
+                if (settingsIdx >= 0) CM_PAGE_KEYS.splice(settingsIdx, 0, key);
+                else CM_PAGE_KEYS.push(key);
+                CM_PAGE_LABELS[key] = label;
+            });
+        } catch (_) { }
+    }
     const CM_DEFAULT_STAFF_PERMISSIONS = CM_PAGE_KEYS.slice();
 
     function cmNormalizePermissions(input) {
@@ -819,6 +837,7 @@
     }
 
     function applyStaffSidebarLock(user) {
+        cmSyncDynamicSidebarPages();
         const isStaff = Boolean(user && (user.Role || user.role) === 'Staff');
         const allowed = isStaff ? new Set(cmResolveStaffPermissions(user)) : null;
         try {
@@ -905,7 +924,7 @@
         const grid = document.getElementById('permsCheckboxGrid');
         if (!grid) return;
         const set = new Set(selected || []);
-        grid.innerHTML = CM_PAGE_KEYS.map(k => `
+        grid.innerHTML = (cmSyncDynamicSidebarPages(), CM_PAGE_KEYS).map(k => `
             <label style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border,#e2e8f0);border-radius:8px;background:var(--bg-secondary,#f8fafc);font-size:12.5px;font-weight:700;color:var(--text-primary,#0f172a);cursor:pointer;">
                 <input type="checkbox" class="perms-cb" data-page-key="${k}" ${set.has(k) ? 'checked' : ''} style="width:16px;height:16px;accent-color:#7c3aed;cursor:pointer;">
                 <span>${CM_PAGE_LABELS[k] || k}</span>
@@ -1526,7 +1545,7 @@
         if (!grid || grid.dataset.rendered === '1') return;
         grid.dataset.rendered = '1';
         const set = new Set(CM_DEFAULT_STAFF_PERMISSIONS);
-        grid.innerHTML = CM_PAGE_KEYS.map(k => `
+        grid.innerHTML = (cmSyncDynamicSidebarPages(), CM_PAGE_KEYS).map(k => `
             <label style="display:flex;align-items:center;gap:5px;padding:4px 6px;border:1px solid var(--border,#e2e8f0);border-radius:6px;background:var(--bg-secondary,#f8fafc);font-size:11px;line-height:1.25;font-weight:700;color:var(--text-primary,#0f172a);cursor:pointer;">
                 <input type="checkbox" class="new-perm-cb" data-page-key="${k}" ${set.has(k) ? 'checked' : ''} style="width:14px;height:14px;flex:0 0 14px;accent-color:#10b981;cursor:pointer;">
                 <span>${CM_PAGE_LABELS[k] || k}</span>
