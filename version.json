@@ -1,10 +1,10 @@
 {
-  "version": "1.0.192",
+  "version": "1.0.193",
   "critical": false,
   "releasedAt": "2026-12-31",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Online Service Requests inbox with 2-way customer chat and Blue Tick (Seen), merged customer portal polling to cut Cloudflare Free Tier usage, 3-step Hindi Customer Live Status Portal wizard, and updated server route.",
+  "notes": "Auto-register shops to Customer Live Status Portal without manual setup (public config + per-shop token), 7-day expired request restore from shop PC, 4-step tracking progress with Seen indicator, silent background badge polling (no tab-switch loader), and Light Mode lock.",
   "checksums": {
     "server.js": "5d5a2abddbbaf7ec39c9584c923b59df28e319bbcf21e61d87641bbe1c688f74",
     "package.json": "dfa9744acff1200d6dd8ccd61256d1f0b1936c74e84c4dfa9a03902c28ab71d1",
