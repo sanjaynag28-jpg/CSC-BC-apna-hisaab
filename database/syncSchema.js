@@ -63,6 +63,7 @@ const SYNC_TABLES = [
         { col: 'PartyID', ref: 'Parties', refPk: 'PartyID' }
     ] },
     { table: 'PACEntries', pk: 'PACID', fks: [] },
+    { table: 'UCLReportRecords', pk: 'ReportID', fks: [] },
     { table: 'UniversalTxnRegistry', pk: 'GlobalSerialNo', fks: [] }
 ];
 

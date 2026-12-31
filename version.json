@@ -1,10 +1,10 @@
 {
-  "version": "1.0.194",
+  "version": "1.0.195",
   "critical": false,
   "releasedAt": "2026-12-31",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Auto-mark New online requests as Seen (shop_seen_at) as soon as shop opens the Online Requests inbox, clearing the unread badge and updating Customer Portal status immediately.",
+  "notes": "Merged separate ucl_report.db into main cash_management.db (table: UCLReportRecords) with automatic one-time migration and full LAN Sync support so Agent PCs receive all UCL Report records automatically.",
   "checksums": {
     "server.js": "5d5a2abddbbaf7ec39c9584c923b59df28e319bbcf21e61d87641bbe1c688f74",
     "package.json": "dfa9744acff1200d6dd8ccd61256d1f0b1936c74e84c4dfa9a03902c28ab71d1",

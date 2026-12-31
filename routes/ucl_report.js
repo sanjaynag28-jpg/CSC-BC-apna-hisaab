@@ -1,9 +1,12 @@
 /**
  * routes/ucl_report.js
  * ---------------------------------------------------------------------------
- * Aadhaar UCL Rejection & Enrolment Report Router (merged from D:\data recject)
- * Uses a dedicated SQLite DB at database/data/ucl_report.db so main
- * cash_management.db accounting tables remain 100% isolated.
+ * Aadhaar UCL Rejection & Enrolment Report Router
+ * Stored inside the main cash_management.db (table: UCLReportRecords)
+ * so LAN Sync, backups, and Agent PCs all stay automatically in sync.
+ *
+ * One-time safe migration: if legacy database/data/ucl_report.db exists,
+ * its records and import_logs are copied automatically via INSERT OR IGNORE.
  * ---------------------------------------------------------------------------
  */
 
@@ -13,71 +16,149 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const Database = require('better-sqlite3');
+const { getDb } = require('../database/db');
 
 const router = express.Router();
 
-const DATA_DIR = path.join(__dirname, '..', 'database', 'data');
-if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-}
-const DB_PATH = path.join(DATA_DIR, 'ucl_report.db');
+const LEGACY_DB_PATH = path.join(__dirname, '..', 'database', 'data', 'ucl_report.db');
 
-let _db = null;
+let _initializedDb = null;
 let _stmts = null;
 
-function getUclReportDb() {
-    if (_db) return _db;
-    const db = new Database(DB_PATH);
-    db.pragma('journal_mode = WAL');
+function ensureUclReportTables(db) {
     db.exec(`
-        CREATE TABLE IF NOT EXISTS records (
-            enrolment_no TEXT PRIMARY KEY,
-            slno INTEGER,
-            date_iso TEXT,
-            time_str TEXT,
-            date_time_key TEXT,
-            appointment_id TEXT,
-            type TEXT,
-            mandatory_bio TEXT,
-            is_nri TEXT,
-            tin_no TEXT,
-            operator_id TEXT,
-            introducer TEXT,
-            proof TEXT,
-            resident_name TEXT,
-            status TEXT,
-            gst_amount REAL DEFAULT 0,
-            new_amount REAL DEFAULT 0,
-            update_amount REAL DEFAULT 0,
-            total_amount REAL DEFAULT 0,
-            processing_state TEXT,
-            reject_reason TEXT,
-            packet_skipped TEXT,
-            foreign_resident TEXT,
-            source_file TEXT,
-            updated_at TEXT
+        CREATE TABLE IF NOT EXISTS "UCLReportRecords" (
+            "ReportID" INTEGER PRIMARY KEY AUTOINCREMENT,
+            "enrolment_no" TEXT NOT NULL UNIQUE,
+            "slno" INTEGER DEFAULT 0,
+            "date_iso" TEXT DEFAULT '',
+            "time_str" TEXT DEFAULT '',
+            "date_time_key" TEXT DEFAULT '',
+            "appointment_id" TEXT DEFAULT '',
+            "type" TEXT DEFAULT '',
+            "mandatory_bio" TEXT DEFAULT '',
+            "is_nri" TEXT DEFAULT '',
+            "tin_no" TEXT DEFAULT '',
+            "operator_id" TEXT DEFAULT '',
+            "introducer" TEXT DEFAULT '',
+            "proof" TEXT DEFAULT '',
+            "resident_name" TEXT DEFAULT '',
+            "status" TEXT DEFAULT '',
+            "gst_amount" REAL DEFAULT 0,
+            "new_amount" REAL DEFAULT 0,
+            "update_amount" REAL DEFAULT 0,
+            "total_amount" REAL DEFAULT 0,
+            "processing_state" TEXT DEFAULT '',
+            "reject_reason" TEXT DEFAULT '',
+            "packet_skipped" TEXT DEFAULT '',
+            "foreign_resident" TEXT DEFAULT '',
+            "source_file" TEXT DEFAULT '',
+            "updated_at" TEXT DEFAULT ''
         );
 
-        CREATE INDEX IF NOT EXISTS idx_records_status ON records(status);
-        CREATE INDEX IF NOT EXISTS idx_records_date ON records(date_iso);
-        CREATE INDEX IF NOT EXISTS idx_records_operator ON records(operator_id);
+        CREATE INDEX IF NOT EXISTS idx_ucl_rep_status ON "UCLReportRecords"("status");
+        CREATE INDEX IF NOT EXISTS idx_ucl_rep_date ON "UCLReportRecords"("date_iso");
+        CREATE INDEX IF NOT EXISTS idx_ucl_rep_operator ON "UCLReportRecords"("operator_id");
 
-        CREATE TABLE IF NOT EXISTS import_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            file_name TEXT,
-            added_count INTEGER,
-            updated_count INTEGER,
-            skipped_count INTEGER,
-            imported_at TEXT
+        CREATE TABLE IF NOT EXISTS "UCLReportImportLogs" (
+            "LogID" INTEGER PRIMARY KEY AUTOINCREMENT,
+            "file_name" TEXT DEFAULT '',
+            "added_count" INTEGER DEFAULT 0,
+            "updated_count" INTEGER DEFAULT 0,
+            "skipped_count" INTEGER DEFAULT 0,
+            "imported_at" TEXT DEFAULT ''
         );
     `);
-    _db = db;
+
+    // Ensure LAN Sync metadata columns exist when running standalone or before syncSchema re-runs
+    try {
+        const { ensureSyncSchema } = require('../database/syncSchema');
+        ensureSyncSchema(db);
+    } catch (_) { }
+}
+
+function migrateLegacyUclReportDb(db) {
+    if (!fs.existsSync(LEGACY_DB_PATH)) return;
+    let legacyDb = null;
+    try {
+        const curCount = db.prepare('SELECT COUNT(*) AS cnt FROM "UCLReportRecords"').get().cnt;
+        legacyDb = new Database(LEGACY_DB_PATH, { readonly: true });
+        const hasRecordsTbl = legacyDb.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='records'").get();
+        if (!hasRecordsTbl) return;
+
+        const legacyCount = legacyDb.prepare('SELECT COUNT(*) AS cnt FROM records').get().cnt;
+        if (legacyCount === 0 || curCount >= legacyCount) return;
+
+        const legacyRows = legacyDb.prepare('SELECT * FROM records').all();
+        const ins = db.prepare(`
+            INSERT OR IGNORE INTO "UCLReportRecords" (
+                enrolment_no, slno, date_iso, time_str, date_time_key, appointment_id, type,
+                mandatory_bio, is_nri, tin_no, operator_id, introducer, proof, resident_name,
+                status, gst_amount, new_amount, update_amount, total_amount,
+                processing_state, reject_reason, packet_skipped, foreign_resident, source_file, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+
+        let migrated = 0;
+        const tx = db.transaction((rows) => {
+            for (const r of rows) {
+                if (!r || !r.enrolment_no) continue;
+                const info = ins.run(
+                    r.enrolment_no, r.slno || 0, r.date_iso || '', r.time_str || '', r.date_time_key || '',
+                    r.appointment_id || '', r.type || '', r.mandatory_bio || '', r.is_nri || '', r.tin_no || '',
+                    r.operator_id || '', r.introducer || '', r.proof || '', r.resident_name || '',
+                    r.status || '', r.gst_amount || 0, r.new_amount || 0, r.update_amount || 0, r.total_amount || 0,
+                    r.processing_state || '', r.reject_reason || '', r.packet_skipped || '', r.foreign_resident || '',
+                    r.source_file || '', r.updated_at || new Date().toISOString()
+                );
+                if (info && info.changes > 0) migrated++;
+            }
+        });
+        tx(legacyRows);
+
+        const hasLogsTbl = legacyDb.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='import_logs'").get();
+        if (hasLogsTbl) {
+            const curLogCount = db.prepare('SELECT COUNT(*) AS cnt FROM "UCLReportImportLogs"').get().cnt;
+            if (curLogCount === 0) {
+                const logs = legacyDb.prepare('SELECT * FROM import_logs').all();
+                const logIns = db.prepare(`
+                    INSERT INTO "UCLReportImportLogs" (file_name, added_count, updated_count, skipped_count, imported_at)
+                    VALUES (?, ?, ?, ?, ?)
+                `);
+                for (const l of logs) {
+                    logIns.run(l.file_name || '', l.added_count || 0, l.updated_count || 0, l.skipped_count || 0, l.imported_at || '');
+                }
+            }
+        }
+
+        if (migrated > 0) {
+            console.log(`✅ [UCL Report] Migrated ${migrated} records from legacy ucl_report.db into main cash_management.db`);
+        }
+    } catch (err) {
+        console.warn('⚠️ [UCL Report] Legacy migration skipped:', err.message);
+    } finally {
+        if (legacyDb) {
+            try { legacyDb.close(); } catch (_) { }
+        }
+    }
+}
+
+function getUclReportDb() {
+    const db = getDb();
+    if (_initializedDb === db && _stmts) return db;
+
+    ensureUclReportTables(db);
+    migrateLegacyUclReportDb(db);
+
+    const cols = new Set(db.prepare('PRAGMA table_info("UCLReportRecords")').all().map(c => c.name));
+    const hasSyncUpdatedAt = cols.has('UpdatedAt');
+
     _stmts = {
-        selectById: db.prepare('SELECT * FROM records WHERE enrolment_no = ?'),
-        selectAll: db.prepare('SELECT * FROM records ORDER BY slno DESC, date_time_key DESC'),
-        countAll: db.prepare('SELECT COUNT(*) AS cnt FROM records'),
+        selectById: db.prepare('SELECT * FROM "UCLReportRecords" WHERE "enrolment_no" = ?'),
+        selectAll: db.prepare('SELECT * FROM "UCLReportRecords" ORDER BY "slno" DESC, "date_time_key" DESC'),
+        countAll: db.prepare('SELECT COUNT(*) AS cnt FROM "UCLReportRecords"'),
         insertStmt: db.prepare(`
-            INSERT INTO records (
+            INSERT INTO "UCLReportRecords" (
                 enrolment_no, slno, date_iso, time_str, date_time_key, appointment_id, type,
                 mandatory_bio, is_nri, tin_no, operator_id, introducer, proof, resident_name,
                 status, gst_amount, new_amount, update_amount, total_amount,
@@ -85,19 +166,21 @@ function getUclReportDb() {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `),
         updateStmt: db.prepare(`
-            UPDATE records SET
+            UPDATE "UCLReportRecords" SET
                 slno = ?, date_iso = ?, time_str = ?, date_time_key = ?, appointment_id = ?, type = ?,
                 mandatory_bio = ?, is_nri = ?, tin_no = ?, operator_id = ?, introducer = ?, proof = ?, resident_name = ?,
                 status = ?, gst_amount = ?, new_amount = ?, update_amount = ?, total_amount = ?,
                 processing_state = ?, reject_reason = ?, packet_skipped = ?, foreign_resident = ?, source_file = ?, updated_at = ?
+                ${hasSyncUpdatedAt ? ', "UpdatedAt" = datetime(\'now\', \'localtime\'), "SyncStatus" = \'PENDING\'' : ''}
             WHERE enrolment_no = ?
         `),
         logStmt: db.prepare(`
-            INSERT INTO import_logs (file_name, added_count, updated_count, skipped_count, imported_at)
+            INSERT INTO "UCLReportImportLogs" (file_name, added_count, updated_count, skipped_count, imported_at)
             VALUES (?, ?, ?, ?, ?)
         `)
     };
-    return _db;
+    _initializedDb = db;
+    return db;
 }
 
 function rowToRecord(row) {
@@ -235,3 +318,4 @@ router.post('/clear', (req, res) => {
 });
 
 module.exports = router;
+module.exports.getUclReportDb = getUclReportDb;
