@@ -1,14 +1,14 @@
 {
-  "version": "1.0.200",
+  "version": "1.0.201",
   "critical": false,
-  "releasedAt": "2026-12-31",
+  "releasedAt": "2027-01-01",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Auto-mirror Master public/uploads/documents/ folder onto Agent PCs in the background (GET /api/sync/document-files + syncAllDocFilesFromMaster) so every document is available locally on Agent PCs even offline.",
+  "notes": "Daily token popup, per-service status boxes, revert/reject modal, portal search analytics & compact UI",
   "checksums": {
     "server.js": "4e5d84c375ed55a58603bc22a784d9b6c0645d5eba1ed88aa54c3540c8046c8e",
-    "package.json": "dfa9744acff1200d6dd8ccd61256d1f0b1936c74e84c4dfa9a03902c28ab71d1",
-    "package-lock.json": "3c38029c47153991e8d877ca596f12afdbab8b71f06a79dac18fd70a6c3658a1",
+    "package.json": "5b095dcbaed5466fffe3a2c3e1d7b775d22c3e5f1e39c010366a256664b25c15",
+    "package-lock.json": "f17d6a34d9240b3d02b2af2d9754b4ae7881f8192244d25a1727b669265b21e8",
     "database/sqlite_schema.sql": "fa7a66eaf221a52fb388fee22b5881eb05a7095015c6fcda878e89d0e9db9fd0",
     "database/db.js": "1f04e213661dda5515ed02d3bec8c08303a27f880b6c441107dfd2709734c1e3"
   }
