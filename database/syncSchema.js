@@ -12,17 +12,31 @@
 const crypto = require('crypto');
 
 const SYNC_TABLES = [
+    { table: 'TxnModules', pk: 'ModuleID', fks: [] },
     { table: 'Categories', pk: 'CategoryID', fks: [] },
     { table: 'Accounts', pk: 'AccountID', fks: [] },
     { table: 'Parties', pk: 'PartyID', fks: [] },
     { table: 'Customers', pk: 'CustomerID', fks: [] },
+    { table: 'Budgets', pk: 'BudgetID', fks: [
+        { col: 'CategoryID', ref: 'Categories', refPk: 'CategoryID' }
+    ] },
+    { table: 'RecurringTransactions', pk: 'RecurringID', fks: [
+        { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' },
+        { col: 'ToAccountID', ref: 'Accounts', refPk: 'AccountID' },
+        { col: 'CategoryID', ref: 'Categories', refPk: 'CategoryID' },
+        { col: 'PartyID', ref: 'Parties', refPk: 'PartyID' }
+    ] },
     { table: 'BCTransactions', pk: 'BCID', fks: [
         { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' },
         { col: 'CashAccountID', ref: 'Accounts', refPk: 'AccountID' },
         { col: 'PortalAccountID', ref: 'Accounts', refPk: 'AccountID' }
     ] },
+    { table: 'BCCounterSessions', pk: 'SessionID', fks: [] },
     { table: 'Invoices', pk: 'InvoiceID', fks: [
         { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' }
+    ] },
+    { table: 'InvoiceItems', pk: 'ItemID', fks: [
+        { col: 'InvoiceID', ref: 'Invoices', refPk: 'InvoiceID' }
     ] },
     { table: 'Bills', pk: 'BillID', fks: [
         { col: 'PartyID', ref: 'Parties', refPk: 'PartyID' },
@@ -39,9 +53,16 @@ const SYNC_TABLES = [
         { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' },
         { col: 'CashAccountID', ref: 'Accounts', refPk: 'AccountID' }
     ] },
+    { table: 'CSCServices', pk: 'ServiceID', fks: [] },
     { table: 'CSCApplications', pk: 'AppID', fks: [
         { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' },
         { col: 'AccountID', ref: 'Accounts', refPk: 'AccountID' }
+    ] },
+    { table: 'OnlineRequests', pk: 'LocalID', fks: [
+        { col: 'CSCAppID', ref: 'CSCApplications', refPk: 'AppID' }
+    ] },
+    { table: 'Documents', pk: 'DocumentID', fks: [
+        { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' }
     ] },
     { table: 'UCLUpdates', pk: 'UCLID', fks: [
         { col: 'CustomerID', ref: 'Customers', refPk: 'CustomerID' },
@@ -64,6 +85,7 @@ const SYNC_TABLES = [
     ] },
     { table: 'PACEntries', pk: 'PACID', fks: [] },
     { table: 'UCLReportRecords', pk: 'ReportID', fks: [] },
+    { table: 'AuditLogs', pk: 'LogID', fks: [] },
     { table: 'UniversalTxnRegistry', pk: 'GlobalSerialNo', fks: [] }
 ];
 
@@ -145,6 +167,72 @@ function ensureSyncSchema(db) {
     try {
         db.exec('DROP TRIGGER IF EXISTS "trg_dirty_UniversalTxnRegistry_ins"');
         db.exec('DROP TRIGGER IF EXISTS "trg_dirty_UniversalTxnRegistry_upd"');
+    } catch (_) { }
+
+    // Ensure UCLReportRecords exists BEFORE iterating SYNC_TABLES so fresh Agent
+    // PCs receive Master's UCL Report rows even before opening the UCL Report page.
+    try {
+        db.exec(`
+            CREATE TABLE IF NOT EXISTS "UCLReportRecords" (
+                "ReportID" INTEGER PRIMARY KEY AUTOINCREMENT,
+                "enrolment_no" TEXT NOT NULL UNIQUE,
+                "slno" INTEGER DEFAULT 0,
+                "date_iso" TEXT DEFAULT '',
+                "time_str" TEXT DEFAULT '',
+                "date_time_key" TEXT DEFAULT '',
+                "appointment_id" TEXT DEFAULT '',
+                "type" TEXT DEFAULT '',
+                "mandatory_bio" TEXT DEFAULT '',
+                "is_nri" TEXT DEFAULT '',
+                "tin_no" TEXT DEFAULT '',
+                "operator_id" TEXT DEFAULT '',
+                "introducer" TEXT DEFAULT '',
+                "proof" TEXT DEFAULT '',
+                "resident_name" TEXT DEFAULT '',
+                "status" TEXT DEFAULT '',
+                "gst_amount" REAL DEFAULT 0,
+                "new_amount" REAL DEFAULT 0,
+                "update_amount" REAL DEFAULT 0,
+                "total_amount" REAL DEFAULT 0,
+                "processing_state" TEXT DEFAULT '',
+                "reject_reason" TEXT DEFAULT '',
+                "packet_skipped" TEXT DEFAULT '',
+                "foreign_resident" TEXT DEFAULT '',
+                "source_file" TEXT DEFAULT '',
+                "updated_at" TEXT DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS idx_ucl_rep_status ON "UCLReportRecords"("status");
+            CREATE INDEX IF NOT EXISTS idx_ucl_rep_date ON "UCLReportRecords"("date_iso");
+            CREATE INDEX IF NOT EXISTS idx_ucl_rep_operator ON "UCLReportRecords"("operator_id");
+            CREATE TABLE IF NOT EXISTS "UCLReportImportLogs" (
+                "LogID" INTEGER PRIMARY KEY AUTOINCREMENT,
+                "file_name" TEXT DEFAULT '',
+                "added_count" INTEGER DEFAULT 0,
+                "updated_count" INTEGER DEFAULT 0,
+                "skipped_count" INTEGER DEFAULT 0,
+                "imported_at" TEXT DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS "OnlineRequests" (
+                "LocalID" INTEGER PRIMARY KEY AUTOINCREMENT,
+                "CloudReqID" TEXT UNIQUE NOT NULL,
+                "ReqCode" TEXT NOT NULL,
+                "ShopHWID" TEXT NOT NULL,
+                "ServiceName" TEXT NOT NULL,
+                "CustomerName" TEXT NOT NULL,
+                "CustomerPhone" TEXT NOT NULL,
+                "Notes" TEXT DEFAULT '',
+                "Status" TEXT NOT NULL DEFAULT 'New',
+                "ShopNote" TEXT DEFAULT '',
+                "MessagesJson" TEXT DEFAULT '[]',
+                "IsRead" INTEGER NOT NULL DEFAULT 0,
+                "CSCAppID" INTEGER,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NOT NULL,
+                "SavedAt" TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_onlreq_status ON "OnlineRequests"("Status", "CreatedAt" DESC);
+        `);
+        try { db.exec(`ALTER TABLE "OnlineRequests" ADD COLUMN "MessagesJson" TEXT DEFAULT '[]'`); } catch (_) { }
     } catch (_) { }
 
     const existingTables = new Set(

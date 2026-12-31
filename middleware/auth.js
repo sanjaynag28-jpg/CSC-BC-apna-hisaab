@@ -70,6 +70,8 @@ const PUBLIC_PATHS = [
     '/api/sync/ping-paired',
     '/sync/snapshot',
     '/api/sync/snapshot',
+    '/sync/document-files',
+    '/api/sync/document-files',
     '/sync/update-manifest',
     '/api/sync/update-manifest',
     '/sync/update-bundle',
@@ -140,7 +142,9 @@ async function authenticateUser(req, res, next) {
     // 1. Check if public path (exact normalized path match; never prefix-match /api/logs/client-error -> /api/logs/client-errors)
     const relPath = normalizePath((req.path || '').split('?')[0]);
     const fullPath = normalizePath((req.originalUrl || req.url || '').split('?')[0]);
-    const isPublic = PUBLIC_PATHS.some(p => relPath === p || fullPath === p);
+    const isSyncDocFilePath = /^\/(?:api\/)?sync\/document-file\/[A-Za-z0-9][A-Za-z0-9._-]{0,180}$/.test(relPath)
+        || /^\/(?:api\/)?sync\/document-file\/[A-Za-z0-9][A-Za-z0-9._-]{0,180}$/.test(fullPath);
+    const isPublic = isSyncDocFilePath || PUBLIC_PATHS.some(p => relPath === p || fullPath === p);
 
     if (isPublic) {
         // If token was passed to public endpoint (e.g. client error logger), decode it silently

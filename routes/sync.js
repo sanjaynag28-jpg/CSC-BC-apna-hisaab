@@ -17,7 +17,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { getDb, closePool, getReplicaDbPath, readSyncMode, updateSyncModeMeta, switchActiveDb } = require('../database/db');
-const { getJwtSecret, isLoopback } = require('../middleware/auth');
+const { getJwtSecret, isLoopback, clearAuthTokenCache } = require('../middleware/auth');
 const { clearStaffPermissionCache } = require('../middleware/staffPermissions');
 const { ensureSyncSchema, getSyncConfigSync, invalidateSyncConfigCache } = require('../database/syncSchema');
 const { resolveStaffPermissions } = require('../utils/pagePermissions');
@@ -652,13 +652,14 @@ router.post('/agent-profile', (req, res) => {
             return res.status(400).json({ success: false, error: 'Agent username zaroori hai.' });
         }
         const user = db.prepare(`
-            SELECT UserID, Username, ShopName, OwnerName, Role, ParentUserID, PermissionsJson
-            FROM "Users" WHERE LOWER("Username") = LOWER(?) AND "IsActive" = 1 LIMIT 1
+            SELECT UserID, Username, ShopName, OwnerName, Role, ParentUserID, IsActive, PermissionsJson
+            FROM "Users" WHERE LOWER("Username") = LOWER(?) AND "UserID" > 1 AND "Role" <> 'SuperAdmin' LIMIT 1
         `).get(username);
-        if (!user || user.Role !== 'Staff') {
-            return res.status(404).json({ success: false, error: 'Active Staff profile nahi mila.' });
+        if (!user) {
+            return res.status(404).json({ success: false, error: 'Staff profile nahi mila.' });
         }
 
+        const isActive = Number(user.IsActive) === 1;
         res.json({
             success: true,
             user: {
@@ -666,8 +667,9 @@ router.post('/agent-profile', (req, res) => {
                 shopName: user.ShopName,
                 ownerName: user.OwnerName || user.Username,
                 role: user.Role,
+                isActive,
                 parentUserId: user.ParentUserID || null,
-                permissions: resolveStaffPermissions(user.PermissionsJson)
+                permissions: user.Role === 'Staff' ? resolveStaffPermissions(user.PermissionsJson) : []
             }
         });
     } catch (err) {
@@ -732,16 +734,52 @@ router.post('/refresh-agent-profile', async (req, res) => {
                 error: masterData.error || `Master profile refresh fail hua (HTTP ${masterResponse.status}).`
             });
         }
-        if (String(masterData.user.username || '').toLowerCase() !== String(localUser.Username || '').toLowerCase()
-            || masterData.user.role !== 'Staff' || !Array.isArray(masterData.user.permissions)) {
+        if (String(masterData.user.username || '').toLowerCase() !== String(localUser.Username || '').toLowerCase()) {
             return res.status(502).json({ success: false, error: 'Master se aaya Staff profile match nahi hua.' });
+        }
+
+        const isActiveOnMaster = masterData.user.isActive !== false;
+        const nextRole = String(masterData.user.role || 'Staff');
+        if (!isActiveOnMaster) {
+            db.prepare(`
+                UPDATE "Users"
+                SET "IsActive" = 0, "ActiveSessionToken" = NULL, "UpdatedAt" = datetime('now', 'localtime')
+                WHERE "UserID" = ?
+            `).run(localUser.UserID);
+            clearStaffPermissionCache(localUser.UserID);
+            clearAuthTokenCache();
+            return res.json({
+                success: true,
+                refreshed: true,
+                accountDisabled: true,
+                user: { Role: nextRole, IsActive: false, Permissions: [] }
+            });
+        }
+        if (nextRole !== 'Staff') {
+            db.prepare(`
+                UPDATE "Users"
+                SET "Role" = ?, "ParentUserID" = NULL, "PermissionsJson" = NULL,
+                    "ShopName" = ?, "OwnerName" = ?, "UpdatedAt" = datetime('now', 'localtime')
+                WHERE "UserID" = ?
+            `).run(nextRole, masterData.user.shopName || '', masterData.user.ownerName || localUser.Username, localUser.UserID);
+            clearStaffPermissionCache(localUser.UserID);
+            clearAuthTokenCache();
+            return res.json({
+                success: true,
+                refreshed: true,
+                roleChanged: true,
+                user: { Role: nextRole, IsActive: true, Permissions: null }
+            });
+        }
+        if (!Array.isArray(masterData.user.permissions)) {
+            return res.status(502).json({ success: false, error: 'Master se aaya Staff permissions format sahi nahi hai.' });
         }
 
         const permissions = resolveStaffPermissions(masterData.user.permissions);
         db.prepare(`
             UPDATE "Users"
             SET "Role" = 'Staff', "ParentUserID" = ?, "PermissionsJson" = ?, "ShopName" = ?, "OwnerName" = ?,
-                "UpdatedAt" = datetime('now', 'localtime')
+                "IsActive" = 1, "UpdatedAt" = datetime('now', 'localtime')
             WHERE "UserID" = ?
         `).run(
             masterData.user.parentUserId || null,
@@ -755,7 +793,7 @@ router.post('/refresh-agent-profile', async (req, res) => {
         res.json({
             success: true,
             refreshed: true,
-            user: { Role: 'Staff', Permissions: permissions }
+            user: { Role: 'Staff', IsActive: true, Permissions: permissions }
         });
     } catch (err) {
         res.status(502).json({ success: false, error: err.message });
@@ -818,6 +856,11 @@ async function downloadAndActivateMasterReplica(masterUrl, syncKey, meta = {}) {
             WHERE "ConfigID" = 1
         `).run(meta.agentCode || 'AG1', masterUrl, syncKey || '', Number(meta.masterUserId || 1), nowRow?.now || null);
         invalidateSyncConfigCache();
+        setImmediate(() => {
+            try {
+                require('../utils/lanDocProxy').syncAllDocFilesFromMaster({ force: true }).catch(() => { });
+            } catch (_) { }
+        });
         return db;
     } finally {
         clearTimeout(timer);
@@ -1042,6 +1085,13 @@ router.post('/agent-login', async (req, res) => {
         };
         const token = jwt.sign(userPayload, getJwtSecret(), { expiresIn: '30d' });
 
+        res.cookie('token', token, {
+            httpOnly: false,
+            maxAge: 30 * 24 * 60 * 60 * 1000,
+            sameSite: 'lax',
+            path: '/'
+        });
+
         res.json({
             success: true,
             token,
@@ -1138,6 +1188,63 @@ router.get('/peers', (req, res) => {
         res.json({ success: true, peers: enriched });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// GET /api/sync/document-files (Master lists active document files so Agents mirror public/uploads/documents/)
+router.get('/document-files', (req, res) => {
+    try {
+        if (rejectIfPinBlocked(req, res, 'docfile')) return;
+        const db = getDb();
+        ensureSyncSchema(db);
+        const cfg = getSyncConfigSync(db);
+        if (!cfg.syncEnabled || cfg.syncRole !== 'MASTER') {
+            return res.status(403).json({ success: false, error: 'Ye PC Master Server mode me set nahi hai.' });
+        }
+        const providedKey = String(req.headers['x-sync-key'] || '').trim();
+        if (!cfg.syncKey || providedKey !== cfg.syncKey) {
+            recordPinFailure(req, 'docfile');
+            return res.status(401).json({ success: false, error: 'Galat Sync Key' });
+        }
+        clearPinFailures(req, 'docfile');
+
+        const { listLocalDocFiles } = require('../utils/lanDocProxy');
+        return res.json({ success: true, files: listLocalDocFiles() });
+    } catch (err) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// GET /api/sync/document-file/:fileName (Master serves document files to authenticated Agents via X-Sync-Key)
+router.get('/document-file/:fileName', (req, res) => {
+    try {
+        if (rejectIfPinBlocked(req, res, 'docfile')) return;
+        const db = getDb();
+        ensureSyncSchema(db);
+        const cfg = getSyncConfigSync(db);
+        if (!cfg.syncEnabled || cfg.syncRole !== 'MASTER') {
+            return res.status(403).json({ success: false, error: 'Ye PC Master Server mode me set nahi hai.' });
+        }
+        const providedKey = String(req.headers['x-sync-key'] || '').trim();
+        if (!cfg.syncKey || providedKey !== cfg.syncKey) {
+            recordPinFailure(req, 'docfile');
+            return res.status(401).json({ success: false, error: 'Galat Sync Key' });
+        }
+        clearPinFailures(req, 'docfile');
+
+        const { sanitizeDocFileName, resolveExistingLocalDoc } = require('../utils/lanDocProxy');
+        const safeName = sanitizeDocFileName(req.params.fileName);
+        if (!safeName) {
+            return res.status(400).json({ success: false, error: 'Invalid document filename' });
+        }
+        const fullPath = resolveExistingLocalDoc(safeName);
+        if (!fullPath) {
+            return res.status(404).json({ success: false, error: 'Document file Master PC par nahi mili' });
+        }
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        return res.sendFile(fullPath);
+    } catch (err) {
+        return res.status(500).json({ success: false, error: err.message });
     }
 });
 

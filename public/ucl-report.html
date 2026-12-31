@@ -943,6 +943,13 @@
       updateStorageSummary();
     }
 
+    window.addEventListener('message', (ev) => {
+      if (ev.origin !== window.location.origin) return;
+      if (ev.data && ev.data.type === 'UCL_REPORT_REFRESH') {
+        loadFromStorage();
+      }
+    });
+
     function saveToStorage() {
       if (IS_SERVER) {
         updateStorageSummary();

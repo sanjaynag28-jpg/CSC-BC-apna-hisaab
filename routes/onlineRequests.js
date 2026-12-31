@@ -4,6 +4,17 @@ const express = require('express');
 const router = express.Router();
 const { getDb } = require('../database/db');
 const portal = require('../utils/customerPortalAgent');
+const { getSyncConfigSync } = require('../database/syncSchema');
+const { runAgentSyncCycle, triggerAgentSyncSoon } = require('../utils/lanSync');
+
+function isAgentMode(db) {
+    try {
+        const cfg = getSyncConfigSync(db);
+        return Boolean(cfg && cfg.syncEnabled && cfg.syncRole === 'AGENT');
+    } catch (_) {
+        return false;
+    }
+}
 
 // GET /api/online-requests - List permanently stored local requests + counts
 router.get('/', (req, res) => {
@@ -55,9 +66,14 @@ router.get('/', (req, res) => {
 router.get('/shop-link', (req, res) => {
     try {
         const db = getDb();
+        portal.ensureOnlineRequestsTable(db);
         const cfg = portal.getPortalConfig();
         const shop = portal.getShopInfo(db);
-        const hwid = portal.getSafeShopHwid();
+        let hwid = portal.getSafeShopHwid();
+        if (isAgentMode(db)) {
+            const masterRow = db.prepare("SELECT ShopHWID FROM OnlineRequests WHERE ShopHWID IS NOT NULL AND ShopHWID <> '' ORDER BY LocalID DESC LIMIT 1").get();
+            if (masterRow && masterRow.ShopHWID) hwid = masterRow.ShopHWID;
+        }
         const baseUrl = cfg.endpoint || 'https://cmbc-customer-portal.sanjaynag28.workers.dev';
         const requestUrl = `${baseUrl}/?shop=${encodeURIComponent(hwid)}`;
         return res.json({
@@ -71,7 +87,8 @@ router.get('/shop-link', (req, res) => {
             lng: cfg.lng,
             requestUrl,
             portalUrl: baseUrl,
-            configured: cfg.configured
+            configured: cfg.configured,
+            isAgentMode: isAgentMode(db)
         });
     } catch (err) {
         return res.status(500).json({ success: false, error: err.message });
@@ -105,6 +122,13 @@ router.post('/shop-location', async (req, res) => {
 router.post('/sync', async (req, res) => {
     try {
         const db = getDb();
+        if (isAgentMode(db)) {
+            const syncRes = await runAgentSyncCycle();
+            if (!syncRes || !syncRes.ok) {
+                return res.status(502).json({ success: false, error: syncRes?.error || 'Main PC se sync nahi ho paya.' });
+            }
+            return res.json({ success: true, pulledFromMaster: true, saved: syncRes.appliedCount || 0 });
+        }
         let cfg = portal.getPortalConfig();
         if (!cfg.configured && cfg.enabled && cfg.endpoint) {
             cfg = await portal.ensureShopRegistered(db, cfg);
@@ -150,6 +174,8 @@ router.post('/:localId/status', async (req, res) => {
         if (cfg.configured && row.CloudReqID) {
             const pr = await portal.pushRequestStatusToPortal(cfg, row.CloudReqID, status, shopNote, false);
             cloudSynced = Boolean(pr && pr.ok);
+        } else if (isAgentMode(db)) {
+            triggerAgentSyncSoon(300);
         }
 
         return res.json({ success: true, localId, status, shopNote, messages: trimmed, cloudSynced, updatedAt: nowIso });
@@ -182,6 +208,8 @@ router.post('/:localId/reply', async (req, res) => {
         if (cfg.configured && row.CloudReqID) {
             const pr = await portal.pushRequestStatusToPortal(cfg, row.CloudReqID, row.Status, text, true);
             cloudSynced = Boolean(pr && pr.ok);
+        } else if (isAgentMode(db)) {
+            triggerAgentSyncSoon(300);
         }
         return res.json({ success: true, localId, messages: trimmed, cloudSynced, updatedAt: nowIso });
     } catch (err) {
@@ -207,6 +235,8 @@ router.post('/:localId/seen', async (req, res) => {
         const cfg = portal.getPortalConfig();
         if (cfg.configured && row.CloudReqID) {
             await portal.pushRequestSeenToPortal(cfg, row.CloudReqID);
+        } else if (isAgentMode(db)) {
+            triggerAgentSyncSoon(300);
         }
         return res.json({ success: true, messages: updated });
     } catch (err) {

@@ -13,7 +13,10 @@
  *   - Staff with PermissionsJson === '[]' : nothing allowed (explicitly cleared).
  */
 
-const PAGE_KEYS = [
+const fs = require('fs');
+const path = require('path');
+
+const BASE_PAGE_KEYS = [
     'dashboard',
     'bc',
     'transactions',
@@ -39,6 +42,29 @@ const PAGE_KEYS = [
     'settings'
 ];
 
+function discoverSidebarPageKeys() {
+    const keys = BASE_PAGE_KEYS.slice();
+    try {
+        const indexPath = path.join(__dirname, '..', 'public', 'index.html');
+        const html = fs.readFileSync(indexPath, 'utf8');
+        const re = /class="[^"]*\bnav-item\b[^"]*"[^>]*\bid="nav-([a-z0-9][a-z0-9_-]{0,40})"/gi;
+        const reAlt = /\bid="nav-([a-z0-9][a-z0-9_-]{0,40})"[^>]*class="[^"]*\bnav-item\b[^"]*"/gi;
+        const found = [];
+        let m;
+        while ((m = re.exec(html)) !== null) found.push(String(m[1]).toLowerCase());
+        while ((m = reAlt.exec(html)) !== null) found.push(String(m[1]).toLowerCase());
+        for (const key of found) {
+            if (!key || keys.includes(key)) continue;
+            const settingsIdx = keys.indexOf('settings');
+            if (settingsIdx >= 0) keys.splice(settingsIdx, 0, key);
+            else keys.push(key);
+        }
+    } catch (_) { }
+    return keys;
+}
+
+const PAGE_KEYS = discoverSidebarPageKeys();
+
 // An unset permission list means all pages; an explicit saved list applies restrictions.
 const DEFAULT_STAFF_PERMISSIONS = PAGE_KEYS.slice();
 
@@ -54,6 +80,7 @@ const API_PAGE_MAP = [
     ['/khatabook', 'khatabook'],
     ['/documents', 'documents'],
     ['/transactions', 'transactions'],
+    ['/recurring', 'transactions'],
     ['/parties', 'parties'],
     ['/customers', 'customers'],
     ['/accounts', 'accounts'],
@@ -136,6 +163,7 @@ module.exports = {
     DEFAULT_STAFF_PERMISSIONS,
     PRIVATE_FULL_BLOCK_PAGES,
     API_PAGE_MAP,
+    discoverSidebarPageKeys,
     normalizeApiPath,
     normalizePermissions,
     resolveStaffPermissions,

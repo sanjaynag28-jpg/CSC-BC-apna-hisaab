@@ -303,8 +303,14 @@ function collectDeltaRows(db, since, scopeUserId = 1, includePendingOnly = false
         } else if (since) {
             // >= avoids losing a row written in the same second as the watermark.
             // Upserts are idempotent, so an overlap is safe.
-            sql += ` AND ("UpdatedAt" >= ? OR "SyncStatus" = 'PENDING_SN')`;
-            params.push(since);
+            if (def.table === 'OnlineRequests') {
+                // OnlineRequests.UpdatedAt may be ISO UTC ('...T...Z') while watermark is local SQLite time.
+                sql += ` AND ("UpdatedAt" >= ? OR ("UpdatedAt" LIKE '%T%' AND datetime("UpdatedAt", 'localtime') >= ?) OR "SyncStatus" = 'PENDING_SN')`;
+                params.push(since, since);
+            } else {
+                sql += ` AND ("UpdatedAt" >= ? OR "SyncStatus" = 'PENDING_SN')`;
+                params.push(since);
+            }
         }
         sql += ` ORDER BY "${def.pk}" ASC LIMIT ${MAX_ROWS_PER_TABLE}`;
 
@@ -443,6 +449,18 @@ function findNaturalMatch(db, table, row, colsSet, targetUserId) {
         }
         if (table === 'PACEntries' && row.PACCode && colsSet.has('PACCode')) {
             return db.prepare(`SELECT "PACID" AS id, "SyncUUID" FROM "PACEntries" WHERE "PACCode" = ? AND "IsDeleted" = 0${uidSql} LIMIT 1`).get(row.PACCode, ...uidArgs);
+        }
+        if (table === 'UCLReportRecords' && row.enrolment_no && colsSet.has('enrolment_no')) {
+            return db.prepare(`SELECT "ReportID" AS id, "SyncUUID" FROM "UCLReportRecords" WHERE "enrolment_no" = ? LIMIT 1`).get(row.enrolment_no);
+        }
+        if (table === 'OnlineRequests' && row.CloudReqID && colsSet.has('CloudReqID')) {
+            return db.prepare(`SELECT "LocalID" AS id, "SyncUUID" FROM "OnlineRequests" WHERE "CloudReqID" = ? LIMIT 1`).get(row.CloudReqID);
+        }
+        if (table === 'TxnModules' && row.ModuleCode && colsSet.has('ModuleCode')) {
+            return db.prepare(`SELECT "ModuleID" AS id, "SyncUUID" FROM "TxnModules" WHERE "ModuleCode" = ? LIMIT 1`).get(row.ModuleCode);
+        }
+        if (table === 'CSCServices' && row.ServiceName && colsSet.has('ServiceName')) {
+            return db.prepare(`SELECT "ServiceID" AS id, "SyncUUID" FROM "CSCServices" WHERE LOWER(TRIM("ServiceName")) = LOWER(TRIM(?))${uidSql} LIMIT 1`).get(row.ServiceName, ...uidArgs);
         }
     } catch (_) { }
     return null;
@@ -1024,6 +1042,115 @@ function applyMasterShopProfileOnAgent(db, agentUserId, profile) {
     } catch (_) { }
 }
 
+function collectStaffProfiles(db) {
+    try {
+        const hasUsers = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='Users'").get();
+        if (!hasUsers) return [];
+        const cols = new Set(getTableColumns(db, 'Users'));
+        if (!cols.has('PermissionsJson')) return [];
+        const rows = db.prepare(`
+            SELECT "UserID", "Username", "ShopName", "OwnerName", "Role", "ParentUserID", "IsActive", "PermissionsJson", "UpdatedAt"
+            FROM "Users"
+            WHERE "UserID" > 1 AND "Role" <> 'SuperAdmin'
+            ORDER BY "UserID" ASC
+        `).all();
+        return rows.map(r => ({
+            username: r.Username,
+            shopName: r.ShopName || '',
+            ownerName: r.OwnerName || r.Username,
+            role: r.Role || 'User',
+            parentUserId: r.ParentUserID || null,
+            isActive: Number(r.IsActive) === 1,
+            permissionsJson: r.PermissionsJson === undefined ? null : r.PermissionsJson,
+            updatedAt: r.UpdatedAt || null
+        }));
+    } catch (_) {
+        return [];
+    }
+}
+
+function applyStaffProfilesOnAgent(db, staffProfiles) {
+    const result = { permissionUpdates: [], disabledUsers: [], changedCount: 0 };
+    if (!Array.isArray(staffProfiles) || !staffProfiles.length) return result;
+    try {
+        const { clearStaffPermissionCache } = require('../middleware/staffPermissions');
+        const { clearAuthTokenCache } = require('../middleware/auth');
+        const { resolveStaffPermissions } = require('./pagePermissions');
+
+        const selStmt = db.prepare(`
+            SELECT "UserID", "Username", "ShopName", "OwnerName", "Role", "ParentUserID", "IsActive", "PermissionsJson"
+            FROM "Users" WHERE LOWER("Username") = LOWER(?) LIMIT 1
+        `);
+        const updStmt = db.prepare(`
+            UPDATE "Users"
+            SET "Role" = ?, "ParentUserID" = ?, "PermissionsJson" = ?, "IsActive" = ?,
+                "ShopName" = CASE WHEN ? <> '' THEN ? ELSE "ShopName" END,
+                "OwnerName" = CASE WHEN ? <> '' THEN ? ELSE "OwnerName" END,
+                "ActiveSessionToken" = CASE WHEN ? = 0 THEN NULL ELSE "ActiveSessionToken" END,
+                "UpdatedAt" = datetime('now', 'localtime')
+            WHERE "UserID" = ?
+        `);
+
+        let cacheCleared = false;
+        for (const p of staffProfiles) {
+            if (!p || !p.username) continue;
+            const local = selStmt.get(String(p.username).trim());
+            if (!local || Number(local.UserID) === 1 || local.Role === 'SuperAdmin') continue;
+
+            const nextRole = String(p.role || local.Role || 'User');
+            if (nextRole === 'SuperAdmin') continue;
+            const nextParent = nextRole === 'Staff' ? (p.parentUserId || local.ParentUserID || 1) : null;
+            const nextIsActive = p.isActive ? 1 : 0;
+            const nextPermJson = nextRole === 'Staff'
+                ? (p.permissionsJson === null || p.permissionsJson === undefined ? null : String(p.permissionsJson))
+                : null;
+            const nextShop = String(p.shopName || '');
+            const nextOwner = String(p.ownerName || '');
+
+            const permChanged = (local.PermissionsJson ?? null) !== (nextPermJson ?? null);
+            const roleChanged = String(local.Role || '') !== nextRole;
+            const statusChanged = Number(local.IsActive) !== nextIsActive;
+            const parentChanged = (local.ParentUserID ?? null) !== (nextParent ?? null);
+            const metaChanged = (nextShop && local.ShopName !== nextShop) || (nextOwner && local.OwnerName !== nextOwner);
+
+            if (!permChanged && !roleChanged && !statusChanged && !parentChanged && !metaChanged) continue;
+
+            updStmt.run(
+                nextRole,
+                nextParent,
+                nextPermJson,
+                nextIsActive,
+                nextShop, nextShop,
+                nextOwner, nextOwner,
+                nextIsActive,
+                local.UserID
+            );
+            clearStaffPermissionCache(local.UserID);
+            cacheCleared = true;
+            result.changedCount++;
+
+            if (nextIsActive === 0 && statusChanged) {
+                result.disabledUsers.push({ userId: Number(local.UserID), username: local.Username, roleChanged: false });
+            } else if (roleChanged && local.Role === 'Staff' && nextRole !== 'Staff') {
+                result.disabledUsers.push({ userId: Number(local.UserID), username: local.Username, roleChanged: true });
+            } else if (permChanged || roleChanged || parentChanged) {
+                result.permissionUpdates.push({
+                    userId: Number(local.UserID),
+                    username: local.Username,
+                    role: nextRole,
+                    permissions: nextRole === 'Staff' ? resolveStaffPermissions(nextPermJson) : null
+                });
+            }
+        }
+        if (cacheCleared) {
+            try { clearAuthTokenCache(); } catch (_) { }
+        }
+    } catch (err) {
+        console.warn('⚠️ [LAN Sync] applyStaffProfilesOnAgent warning:', err.message);
+    }
+    return result;
+}
+
 function processMasterExchange(body, meta = {}) {
     const db = getDb();
     ensureSyncSchema(db);
@@ -1036,6 +1163,9 @@ function processMasterExchange(body, meta = {}) {
     const allowedTables = Array.isArray(body?.tables) && body.tables.length
         ? body.tables.filter(t => SYNC_TABLES.some(d => d.table === t && d.table !== 'UniversalTxnRegistry'))
         : null;
+    const forceFullTables = Array.isArray(body?.forceFullTables) && body.forceFullTables.length
+        ? body.forceFullTables.filter(t => SYNC_TABLES.some(d => d.table === t && d.table !== 'UniversalTxnRegistry'))
+        : [];
 
     const tx = db.transaction(() => {
         let prevSuppress = 0;
@@ -1058,6 +1188,19 @@ function processMasterExchange(body, meta = {}) {
             db.prepare('UPDATE "SyncApplyGuard" SET "Suppress" = ? WHERE "GuardID" = 1').run(prevSuppress ? 1 : 0);
         }
         const serverRows = collectDeltaRows(db, since, masterUserId, false, allowedTables);
+        // Backfill newly introduced / empty tables (e.g. UCLReportRecords) even when
+        // the Agent's LastSyncAt watermark is newer than Master's imported rows.
+        if (forceFullTables.length > 0) {
+            const fullTablesToFetch = allowedTables
+                ? forceFullTables.filter(t => allowedTables.includes(t))
+                : forceFullTables;
+            if (fullTablesToFetch.length > 0) {
+                const fullRows = collectDeltaRows(db, null, masterUserId, false, fullTablesToFetch);
+                for (const [tbl, rows] of Object.entries(fullRows)) {
+                    if (Array.isArray(rows) && rows.length) serverRows[tbl] = rows;
+                }
+            }
+        }
         // Rows the Master rejected (its copy is newer) must still travel back so
         // the Agent overwrites its stale local edit instead of diverging.
         for (const [tbl, rows] of Object.entries(rejectedRows)) {
@@ -1070,6 +1213,7 @@ function processMasterExchange(body, meta = {}) {
             }
         }
         const serverTombstones = collectTombstones(db, since, null, allowedTables);
+        const staffProfiles = collectStaffProfiles(db);
         db.prepare(`UPDATE "LanSyncConfig" SET "LastSyncAt" = ?, "LastPeerStatus" = 'ONLINE', "LastSyncSummary" = ? WHERE "ConfigID" = 1`)
             .run(serverNow, `Synced ${appliedCount} incoming, deleted ${deletedCount}, issued ${confirmedNumbers.length} SNs`);
         invalidateSyncConfigCache();
@@ -1117,13 +1261,46 @@ function processMasterExchange(body, meta = {}) {
             serverRows,
             tombstones: serverTombstones,
             shopProfile,
+            staffProfiles,
             masterVersion,
             masterPcName: os.hostname() || '',
             lanUpdateEnabled: cfg.lanUpdateEnabled !== false
         };
     });
 
-    return tx();
+    const out = tx();
+
+    // If an Agent updated OnlineRequests (status/reply/seen), Master forwards it live to Cloudflare.
+    if (Array.isArray(incomingRows.OnlineRequests) && incomingRows.OnlineRequests.length > 0) {
+        setImmediate(() => {
+            try {
+                const portal = require('./customerPortalAgent');
+                const pCfg = portal.getPortalConfig();
+                if (!pCfg || !pCfg.configured) return;
+                for (const row of incomingRows.OnlineRequests) {
+                    if (!row || !row.CloudReqID) continue;
+                    let lastShopNote = String(row.ShopNote || '').trim();
+                    let hasSeenCustomerMsg = false;
+                    try {
+                        const msgs = JSON.parse(row.MessagesJson || '[]');
+                        if (Array.isArray(msgs)) {
+                            const shopMsgs = msgs.filter(m => m && m.sender === 'shop' && m.text);
+                            if (shopMsgs.length) lastShopNote = String(shopMsgs[shopMsgs.length - 1].text || '').slice(0, 300);
+                            hasSeenCustomerMsg = msgs.some(m => m && m.sender === 'customer' && m.seen);
+                        }
+                    } catch (_) { }
+                    if (['New', 'Accepted', 'Completed', 'Rejected'].includes(row.Status)) {
+                        portal.pushRequestStatusToPortal(pCfg, row.CloudReqID, row.Status, lastShopNote, false).catch(() => { });
+                    }
+                    if (hasSeenCustomerMsg || Number(row.IsRead) === 1) {
+                        portal.pushRequestSeenToPortal(pCfg, row.CloudReqID).catch(() => { });
+                    }
+                }
+            } catch (_) { }
+        });
+    }
+
+    return out;
 }
 
 function applyConfirmedNumbersOnAgent(db, confirmedNumbers) {
@@ -1247,6 +1424,32 @@ async function runAgentSyncCycle(options = {}) {
         const localRows = collectDeltaRows(db, null, agentUserId, false, null, true);
         const localTombstones = collectTombstones(db, null, agentUserId, null, true);
 
+        // Backfill any newly added / empty module tables locally even when Master's
+        // existing rows have UpdatedAt older than pullSince.
+        const BACKFILL_TABLES = [
+            'UCLReportRecords',
+            'OnlineRequests',
+            'TxnModules',
+            'CSCServices',
+            'Documents',
+            'InvoiceItems',
+            'BCCounterSessions',
+            'Budgets',
+            'RecurringTransactions',
+            'AuditLogs'
+        ];
+        const forceFullTables = [];
+        if (pullSince) {
+            for (const tbl of BACKFILL_TABLES) {
+                try {
+                    const existsTbl = db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name=?`).get(tbl);
+                    if (!existsTbl || Number(db.prepare(`SELECT COUNT(*) AS cnt FROM "${tbl}"`).get()?.cnt || 0) === 0) {
+                        forceFullTables.push(tbl);
+                    }
+                } catch (_) { }
+            }
+        }
+
         const approxBytes = Buffer.byteLength(JSON.stringify({ rows: localRows, tombstones: localTombstones }));
         const mustChunk = !pullSince || approxBytes > MAX_SINGLE_PAYLOAD_BYTES;
         const plans = mustChunk
@@ -1263,6 +1466,8 @@ async function runAgentSyncCycle(options = {}) {
         let totalApplied = 0;
         let totalConfirmed = 0;
         let totalDeleted = 0;
+        const allPermissionUpdates = [];
+        const allDisabledUsers = [];
         let lastError = null;
         let rediscoveredMasterThisCycle = false;
         let seenMasterVersion = null;
@@ -1291,6 +1496,7 @@ async function runAgentSyncCycle(options = {}) {
                 pcName: os.hostname() || 'Agent-PC',
                 since: pullSince,
                 tables: plan.tables,
+                forceFullTables,
                 rows: plan.rows,
                 tombstones: plan.tombstones
             };
@@ -1360,7 +1566,10 @@ async function runAgentSyncCycle(options = {}) {
                     if (payload.shopProfile) {
                         applyMasterShopProfileOnAgent(db, agentUserId, payload.shopProfile);
                     }
-                    return { confirmedCount, appliedCount, deletedCount };
+                    const staffSync = Array.isArray(payload.staffProfiles)
+                        ? applyStaffProfilesOnAgent(db, payload.staffProfiles)
+                        : { permissionUpdates: [], disabledUsers: [], changedCount: 0 };
+                    return { confirmedCount, appliedCount, deletedCount, staffSync };
                 } finally {
                     db.prepare('UPDATE "SyncApplyGuard" SET "Suppress" = ? WHERE "GuardID" = 1').run(prev ? 1 : 0);
                 }
@@ -1373,6 +1582,10 @@ async function runAgentSyncCycle(options = {}) {
             totalApplied += res.appliedCount;
             totalConfirmed += res.confirmedCount;
             totalDeleted += res.deletedCount;
+            if (res.staffSync) {
+                if (Array.isArray(res.staffSync.permissionUpdates)) allPermissionUpdates.push(...res.staffSync.permissionUpdates);
+                if (Array.isArray(res.staffSync.disabledUsers)) allDisabledUsers.push(...res.staffSync.disabledUsers);
+            }
             // Use the EARLIEST server clock as the next pull watermark. Later
             // plans may have run after a change to an earlier table, so starting
             // from the first timestamp guarantees nothing is skipped.
@@ -1401,8 +1614,22 @@ async function runAgentSyncCycle(options = {}) {
             updateSyncModeMeta({ masterUrl: cfg.masterUrl, masterPcName: seenMasterPcName });
         }
         invalidateSyncConfigCache();
-        if (onSyncApplied && (totalApplied > 0 || totalConfirmed > 0 || totalDeleted > 0)) {
-            try { onSyncApplied({ appliedCount: totalApplied, confirmedCount: totalConfirmed, deletedCount: totalDeleted }); } catch (_) { }
+        // Keep Agent's public/uploads/documents/ folder automatically mirrored from Master.
+        setImmediate(() => {
+            try {
+                require('./lanDocProxy').syncAllDocFilesFromMaster({ force: totalApplied > 0 }).catch(() => { });
+            } catch (_) { }
+        });
+        if (onSyncApplied && (totalApplied > 0 || totalConfirmed > 0 || totalDeleted > 0 || allPermissionUpdates.length > 0 || allDisabledUsers.length > 0)) {
+            try {
+                onSyncApplied({
+                    appliedCount: totalApplied,
+                    confirmedCount: totalConfirmed,
+                    deletedCount: totalDeleted,
+                    permissionUpdates: allPermissionUpdates,
+                    disabledUsers: allDisabledUsers
+                });
+            } catch (_) { }
         }
         if (cfg.lanUpdateEnabled !== false && seenLanUpdateEnabled && seenMasterVersion) {
             try {
@@ -1886,6 +2113,8 @@ module.exports = {
     markTombstonesSynced,
     readMasterShopProfile,
     applyMasterShopProfileOnAgent,
+    collectStaffProfiles,
+    applyStaffProfilesOnAgent,
     setSyncAppliedListener,
     triggerAgentSyncSoon,
     syncAgentNowForSn,

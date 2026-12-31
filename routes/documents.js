@@ -11,6 +11,7 @@ const fs = require('fs');
 const multer = require('multer');
 const { query } = require('../database/db');
 const { logAudit } = require('../utils/auditLogger');
+const { ensureDocFileAvailable } = require('../utils/lanDocProxy');
 
 // ---------------------------------------------------------------------------
 // Uploads directory (project ke andar hi — portable)
@@ -516,9 +517,12 @@ router.get('/:id/view', async (req, res) => {
             res.setHeader('Cache-Control', 'no-store');
             return res.redirect(302, doc.FilePath.trim());
         }
-        const diskPath = getResolvedDocPath(doc.FilePath, doc.FileName);
+        let diskPath = getResolvedDocPath(doc.FilePath, doc.FileName);
         if (!diskPath || !fs.existsSync(diskPath)) {
-            return res.status(410).json({ success: false, error: 'File server par maujood nahi hai' });
+            diskPath = await ensureDocFileAvailable(doc.FileName, doc.FilePath);
+        }
+        if (!diskPath || !fs.existsSync(diskPath)) {
+            return res.status(410).json({ success: false, error: 'File local PC par nahi hai aur Master PC abhi offline/unreachable hai' });
         }
         const rawFt = (doc.FileType || '').toLowerCase();
         const nameExt = path.extname(doc.OriginalName || doc.FileName || '').toLowerCase();
@@ -545,9 +549,12 @@ router.get('/:id/download', async (req, res) => {
             res.setHeader('Cache-Control', 'no-store');
             return res.redirect(302, doc.FilePath.trim());
         }
-        const diskPath = getResolvedDocPath(doc.FilePath, doc.FileName);
+        let diskPath = getResolvedDocPath(doc.FilePath, doc.FileName);
         if (!diskPath || !fs.existsSync(diskPath)) {
-            return res.status(410).json({ success: false, error: 'File server par maujood nahi hai' });
+            diskPath = await ensureDocFileAvailable(doc.FileName, doc.FilePath);
+        }
+        if (!diskPath || !fs.existsSync(diskPath)) {
+            return res.status(410).json({ success: false, error: 'File local PC par nahi hai aur Master PC abhi offline/unreachable hai' });
         }
         res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(doc.OriginalName)}"`);
         res.setHeader('Cache-Control', 'no-store');

@@ -25,11 +25,12 @@
     }
 
     async function refreshAgentStaffPermissions(token) {
-        if (!token) return null;
+        if (!token && !isLocalServerHost()) return null;
         try {
+            const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
             const res = await originalFetch('/api/sync/refresh-agent-profile', {
                 method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` }
+                headers
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data.success) {
@@ -37,6 +38,12 @@
                 return null;
             }
             if (!data.refreshed) return { refreshed: false, user: null };
+            if (data.accountDisabled) {
+                return { refreshed: true, accountDisabled: true, user: data.user || { IsActive: false, Permissions: [] } };
+            }
+            if (data.roleChanged) {
+                return { refreshed: true, roleChanged: true, user: data.user || {} };
+            }
             const refreshedUser = data.user || {};
             // केवल तभी permissions overwrite करें जब मास्टर से वैध array आया हो।
             // अन्यथा login response की permissions बरकरार रहेंगी।
@@ -51,13 +58,71 @@
         }
     }
 
+    function forceDisabledStaffLogout(message) {
+        clearClientAuth(false);
+        showLoginModal();
+        const errEl = document.getElementById('loginErrorMsg');
+        if (errEl) {
+            errEl.innerHTML = message || '⚠️ <b>Account Disabled:</b> Aapka Staff account Admin dwara disable kar diya gaya hai.';
+            errEl.style.display = 'block';
+            errEl.style.background = 'rgba(239, 68, 68, 0.15)';
+            errEl.style.borderColor = '#ef4444';
+            errEl.style.color = '#fca5a5';
+        }
+    }
+
+    // Live SSE event handler — Master ya Agent LAN sync se permission update aate hi TURANT sidebar/page lock lagata hai.
+    window.applyLiveStaffPermissions = function (data = {}) {
+        if (!window.currentUser || window.currentUser.Role !== 'Staff') return;
+        const myActorId = Number(window.currentUser.ActualUserID || window.currentUser.UserID);
+        if (data.userId != null && Number(data.userId) !== myActorId) return;
+
+        if (data.role && data.role !== 'Staff') {
+            window.refreshStaffPermissions({ silent: true }).then(() => {
+                try { window.location.reload(); } catch (_) { }
+            });
+            return;
+        }
+
+        if (Array.isArray(data.permissions)) {
+            const nextPerms = cmNormalizePermissions(data.permissions) || [];
+            const freshUser = {
+                ...window.currentUser,
+                Permissions: nextPerms,
+                permissions: nextPerms
+            };
+            window.currentUser = freshUser;
+            localStorage.setItem('user', JSON.stringify(freshUser));
+            localStorage.setItem('cm_last_active_user', JSON.stringify(freshUser));
+            applyStaffSidebarLock(freshUser);
+            return;
+        }
+
+        window.refreshStaffPermissions({ silent: true });
+    };
+
+    window.handleLiveAccountStatusChange = function (data = {}) {
+        if (!window.currentUser) return;
+        const myActorId = Number(window.currentUser.ActualUserID || window.currentUser.UserID);
+        if (data.userId != null && Number(data.userId) !== myActorId) return;
+        if (data.isActive === false) {
+            forceDisabledStaffLogout('⚠️ <b>Account Disabled:</b> Aapka account Admin dwara band kar diya gaya hai.');
+            return;
+        }
+        if (data.roleChanged) {
+            window.refreshStaffPermissions({ silent: true }).then(() => {
+                try { window.location.reload(); } catch (_) { }
+            });
+        }
+    };
+
     let staffPermissionRefreshPromise = null;
 
     // क्लाइंट-साइड permission refresh — admin द्वारा permissions बदलने के बाद बिना logout किये नए permissions लेकर आता है।
     window.refreshStaffPermissions = async function (options = {}) {
         if (!window.currentUser || window.currentUser.Role !== 'Staff') return false;
         const token = localStorage.getItem('token');
-        if (!token) return false;
+        if (!token && !isLocalServerHost()) return false;
         if (staffPermissionRefreshPromise) return staffPermissionRefreshPromise;
 
         staffPermissionRefreshPromise = (async () => {
@@ -69,13 +134,26 @@
                     }
                     return false;
                 }
+                if (profileRefresh.accountDisabled) {
+                    forceDisabledStaffLogout('⚠️ <b>Account Disabled:</b> Aapka Staff account Admin dwara disable kar diya gaya hai.');
+                    return false;
+                }
+                if (profileRefresh.roleChanged) {
+                    try { window.location.reload(); } catch (_) { }
+                    return true;
+                }
 
+                const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
                 const res = await originalFetch('/api/auth/me', {
                     method: 'GET',
-                    headers: { 'Authorization': `Bearer ${token}` }
+                    headers
                 });
                 const data = await res.json();
                 if (!res.ok || !data.success || !data.user) {
+                    if (res.status === 401 && data && data.accountDisabled) {
+                        forceDisabledStaffLogout();
+                        return false;
+                    }
                     throw new Error(data.error || `Profile refresh failed (HTTP ${res.status})`);
                 }
                 const freshUser = { ...window.currentUser, ...data.user };
@@ -1150,6 +1228,10 @@
                 try {
                     const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
                     const refreshed = await refreshAgentStaffPermissions(token);
+                    if (refreshed && refreshed.accountDisabled) {
+                        forceDisabledStaffLogout('⚠️ <b>Account Disabled:</b> Aapka Staff account Admin dwara disable kar diya gaya hai.');
+                        return;
+                    }
                     if (refreshed && refreshed.refreshed && window.currentUser) {
                         const freshUser = { ...window.currentUser, ...refreshed.user };
                         window.currentUser = freshUser;
@@ -1193,6 +1275,10 @@
 
             try {
                 const refreshed = await refreshAgentStaffPermissions(token);
+                if (refreshed && refreshed.accountDisabled) {
+                    forceDisabledStaffLogout('⚠️ <b>Account Disabled:</b> Aapka Staff account Admin dwara disable kar diya gaya hai.');
+                    return;
+                }
                 if (refreshed && refreshed.refreshed && window.currentUser) {
                     window.currentUser.Permissions = refreshed.user.Permissions;
                     window.currentUser.permissions = refreshed.user.Permissions;

@@ -698,6 +698,11 @@ async function refreshAllActiveViews(source = '') {
 
         if (currentPage === 'dashboard' && typeof loadDashboard === 'function') {
             tasks.push(loadDashboard());
+        } else if (currentPage === 'ucl-report') {
+            const frame = document.getElementById('uclReportFrame');
+            if (frame && frame.contentWindow) {
+                try { frame.contentWindow.postMessage({ type: 'UCL_REPORT_REFRESH' }, window.location.origin); } catch (_) { }
+            }
         } else if (currentPage === 'bc' && typeof loadBCDashboard === 'function') {
             tasks.push(loadBCDashboard());
             if (typeof currentBCViewTab !== 'undefined' && currentBCViewTab === 'settlement' && typeof loadSettlements === 'function') {
@@ -727,6 +732,12 @@ async function refreshAllActiveViews(source = '') {
             tasks.push(loadDocumentsPage(true));
         } else if (currentPage === 'csc' && typeof loadCSCPage === 'function') {
             tasks.push(loadCSCPage());
+        } else if (currentPage === 'online-requests' && typeof loadOnlineRequestsListUI === 'function') {
+            tasks.push(loadOnlineRequestsListUI());
+        } else if (currentPage === 'history' && typeof loadHistoryPage === 'function') {
+            tasks.push(loadHistoryPage());
+        } else if (currentPage === 'recyclebin' && typeof loadRecycleBinPage === 'function') {
+            tasks.push(loadRecycleBinPage());
         } else if ((currentPage === 'pac' || currentPage === 'tolls') && typeof TollsApp !== 'undefined' && typeof TollsApp.refreshPac === 'function') {
             tasks.push(TollsApp.refreshPac({ silent: true }));
         }
@@ -863,6 +874,14 @@ function handleLiveEventMessage(event) {
             // Ignore the echo of this very tab's own save; it already refreshed.
             if (data.clientId && data.clientId === CM_CLIENT_ID) return;
             scheduleRemoteRefresh('sse_realtime');
+        } else if (data.type === 'PERMISSIONS_UPDATED') {
+            if (typeof window.applyLiveStaffPermissions === 'function') {
+                window.applyLiveStaffPermissions(data);
+            }
+        } else if (data.type === 'ACCOUNT_STATUS_CHANGED') {
+            if (typeof window.handleLiveAccountStatusChange === 'function') {
+                window.handleLiveAccountStatusChange(data);
+            }
         } else if (data.type === 'UPDATE_STAGE_PROGRESS') {
             if (typeof window.showUpdateStageProgress === 'function') {
                 window.showUpdateStageProgress(data);

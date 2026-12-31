@@ -152,6 +152,7 @@ function getUclReportDb() {
 
     const cols = new Set(db.prepare('PRAGMA table_info("UCLReportRecords")').all().map(c => c.name));
     const hasSyncUpdatedAt = cols.has('UpdatedAt');
+    const hasSyncDirty = cols.has('SyncDirty');
 
     _stmts = {
         selectById: db.prepare('SELECT * FROM "UCLReportRecords" WHERE "enrolment_no" = ?'),
@@ -171,7 +172,8 @@ function getUclReportDb() {
                 mandatory_bio = ?, is_nri = ?, tin_no = ?, operator_id = ?, introducer = ?, proof = ?, resident_name = ?,
                 status = ?, gst_amount = ?, new_amount = ?, update_amount = ?, total_amount = ?,
                 processing_state = ?, reject_reason = ?, packet_skipped = ?, foreign_resident = ?, source_file = ?, updated_at = ?
-                ${hasSyncUpdatedAt ? ', "UpdatedAt" = datetime(\'now\', \'localtime\'), "SyncStatus" = \'PENDING\'' : ''}
+                ${hasSyncUpdatedAt ? ', "UpdatedAt" = datetime(\'now\', \'localtime\'), "SyncStatus" = \'SYNCED\'' : ''}
+                ${hasSyncDirty ? ', "SyncDirty" = 1' : ''}
             WHERE enrolment_no = ?
         `),
         logStmt: db.prepare(`

@@ -532,6 +532,7 @@ app.get('/api/live-events', authenticateUser, async (req, res) => {
     if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
     res._sseUserId = req.user ? Number(req.user.UserID) : null;
+    res._sseActualUserId = req.user ? Number(req.user.ActualUserID || req.user.UserID) : null;
     res._sseRole = req.user ? req.user.Role : null;
     sseClients.add(res);
 
@@ -564,8 +565,14 @@ app.get('/api/live-events', authenticateUser, async (req, res) => {
 
 function broadcastDataChange(eventData, targetUserId = null) {
     const payload = `data: ${JSON.stringify(eventData)}\n\n`;
+    const targetActualId = eventData && eventData.targetActualUserId != null
+        ? Number(eventData.targetActualUserId)
+        : null;
     for (const client of sseClients) {
-        if (targetUserId != null && client._sseRole !== 'SuperAdmin' && Number(client._sseUserId) !== Number(targetUserId)) {
+        if (targetActualId != null && client._sseActualUserId != null && Number(client._sseActualUserId) !== targetActualId) {
+            continue;
+        }
+        if (targetActualId == null && targetUserId != null && client._sseRole !== 'SuperAdmin' && Number(client._sseUserId) !== Number(targetUserId)) {
             continue;
         }
         try {
@@ -575,6 +582,7 @@ function broadcastDataChange(eventData, targetUserId = null) {
         }
     }
 }
+app.locals.broadcastDataChange = broadcastDataChange;
 
 // 4. Global Automatic Real-Time Broadcast Middleware:
 // Har ek successful POST, PUT, DELETE par sabhi connected screens ko instant live update bhejo.
@@ -619,6 +627,11 @@ app.use('/api', (req, res, next) => {
                 }, req.user?.UserID || null);
             }
             return;
+        }
+        if (res.locals && Array.isArray(res.locals.customSseEvents)) {
+            for (const ev of res.locals.customSseEvents) {
+                broadcastDataChange(ev);
+            }
         }
         broadcastDataChange({
             type: 'DATA_CHANGED',
@@ -860,6 +873,52 @@ app.use((req, res, next) => {
         return res.status(404).end();
     }
     next();
+});
+// Guard direct static access to standalone module pages (e.g. /tolls.html) for Staff without page permission
+app.use(async (req, res, next) => {
+    const reqPath = String(req.path || '').toLowerCase();
+    const requiredPage = reqPath === '/tolls.html' ? 'tolls' : null;
+    if (!requiredPage) return next();
+    try {
+        let token = null;
+        const authHeader = req.headers.authorization;
+        if (authHeader && authHeader.startsWith('Bearer ')) {
+            token = authHeader.slice(7).trim();
+        } else if (req.headers.cookie) {
+            const m = req.headers.cookie.match(/(?:^|;\s*)token=([^;]+)/);
+            if (m) token = decodeURIComponent(m[1]);
+        }
+        if (!token) return next();
+        const jwt = require('jsonwebtoken');
+        const { getJwtSecret } = require('./middleware/auth');
+        const decoded = jwt.verify(token, getJwtSecret());
+        if (!decoded || decoded.Role !== 'Staff') return next();
+        const actorId = Number(decoded.ActualUserID || decoded.UserID);
+        const { resolveStaffPermissions } = require('./utils/pagePermissions');
+        const userRes = await query('SELECT PermissionsJson, Role, IsActive FROM Users WHERE UserID = @id', { id: actorId });
+        const row = userRes && userRes.recordset && userRes.recordset[0];
+        if (!row || Number(row.IsActive) !== 1) {
+            return res.status(403).type('html').send('<h3>Account Disabled</h3><p>Aapka Staff account disable hai.</p>');
+        }
+        if (row.Role === 'Staff' && !resolveStaffPermissions(row.PermissionsJson).includes(requiredPage)) {
+            return res.status(403).type('html').send('<h3>Access Restricted</h3><p>Is Staff account ko "Tolls" section ki permission nahi hai.</p>');
+        }
+    } catch (_) { }
+    return next();
+});
+// On Agent PCs, transparently fetch missing /uploads/documents/:fileName files from Master over LAN
+app.get('/uploads/documents/:fileName', async (req, res, next) => {
+    try {
+        const { resolveExistingLocalDoc, ensureDocFileAvailable } = require('./utils/lanDocProxy');
+        const fileName = req.params.fileName;
+        if (resolveExistingLocalDoc(fileName)) return next();
+        const fetched = await ensureDocFileAvailable(fileName);
+        if (fetched) {
+            res.setHeader('Cache-Control', 'private, max-age=3600');
+            return res.sendFile(fetched);
+        }
+    } catch (_) { }
+    return next();
 });
 app.use(express.static(path.join(__dirname, 'public'), staticOptions));
 app.use('/extension', express.static(path.join(__dirname, 'extension'), staticOptions));
@@ -1283,6 +1342,16 @@ async function mountDeferredRoutesAndFinalize() {
     app.use('/api/bill-payments', require('./routes/bill_payments'));
     app.use('/api/ucl', require('./routes/ucl'));
     app.use('/api/ucl-report', require('./routes/ucl_report'));
+    try {
+        // Ensure UCLReportRecords exists & migrate legacy ucl_report.db on startup
+        // so LAN Sync immediately replicates all UCL Report records to Agent PCs.
+        const uclReportRoute = require('./routes/ucl_report');
+        if (typeof uclReportRoute.getUclReportDb === 'function') {
+            uclReportRoute.getUclReportDb();
+        }
+    } catch (uclInitErr) {
+        console.warn('⚠️ [UCL Report] Startup init warning:', uclInitErr.message);
+    }
     app.use('/api/pac', require('./routes/pac'));
     app.use('/api/recurring', require('./routes/recurring'));
     app.use('/api/settings', require('./routes/settings'));
@@ -1291,14 +1360,40 @@ async function mountDeferredRoutesAndFinalize() {
     app.use('/api/sync', require('./routes/sync'));
     try {
         const lanSync = require('./utils/lanSync');
-        lanSync.setSyncAppliedListener(() => {
-            broadcastDataChange({
-                type: 'DATA_CHANGED',
-                method: 'SYNC',
-                path: '/api/sync/exchange',
-                clientId: 'lan-sync',
-                timestamp: Date.now()
-            });
+        lanSync.setSyncAppliedListener((info) => {
+            if (info && Array.isArray(info.permissionUpdates)) {
+                for (const pu of info.permissionUpdates) {
+                    broadcastDataChange({
+                        type: 'PERMISSIONS_UPDATED',
+                        userId: Number(pu.userId),
+                        targetActualUserId: Number(pu.userId),
+                        permissions: pu.permissions,
+                        role: pu.role,
+                        timestamp: Date.now()
+                    });
+                }
+            }
+            if (info && Array.isArray(info.disabledUsers)) {
+                for (const du of info.disabledUsers) {
+                    broadcastDataChange({
+                        type: 'ACCOUNT_STATUS_CHANGED',
+                        userId: Number(du.userId),
+                        targetActualUserId: Number(du.userId),
+                        isActive: false,
+                        roleChanged: Boolean(du.roleChanged),
+                        timestamp: Date.now()
+                    });
+                }
+            }
+            if (!info || info.appliedCount > 0 || info.confirmedCount > 0 || info.deletedCount > 0) {
+                broadcastDataChange({
+                    type: 'DATA_CHANGED',
+                    method: 'SYNC',
+                    path: '/api/sync/exchange',
+                    clientId: 'lan-sync',
+                    timestamp: Date.now()
+                });
+            }
         });
         lanSync.startLanSyncBackgroundLoop();
     } catch (syncStartErr) {

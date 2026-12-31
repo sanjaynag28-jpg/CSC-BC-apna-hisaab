@@ -1,12 +1,12 @@
 {
-  "version": "1.0.196",
+  "version": "1.0.200",
   "critical": false,
   "releasedAt": "2026-12-31",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Added Online Requests permission to Dukaan & Mitra (pagePermissions.js and auth.js) and automatic sidebar page discovery so future services appear in Staff/Agent permissions automatically.",
+  "notes": "Auto-mirror Master public/uploads/documents/ folder onto Agent PCs in the background (GET /api/sync/document-files + syncAllDocFilesFromMaster) so every document is available locally on Agent PCs even offline.",
   "checksums": {
-    "server.js": "5d5a2abddbbaf7ec39c9584c923b59df28e319bbcf21e61d87641bbe1c688f74",
+    "server.js": "4e5d84c375ed55a58603bc22a784d9b6c0645d5eba1ed88aa54c3540c8046c8e",
     "package.json": "dfa9744acff1200d6dd8ccd61256d1f0b1936c74e84c4dfa9a03902c28ab71d1",
     "package-lock.json": "3c38029c47153991e8d877ca596f12afdbab8b71f06a79dac18fd70a6c3658a1",
     "database/sqlite_schema.sql": "fa7a66eaf221a52fb388fee22b5881eb05a7095015c6fcda878e89d0e9db9fd0",

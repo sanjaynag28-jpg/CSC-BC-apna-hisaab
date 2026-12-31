@@ -173,6 +173,16 @@ router.put('/users/:id/status', async (req, res) => {
         if (!isActive) {
             clearSession(targetId);
         }
+        res.locals.customSseEvents = [
+            ...(res.locals.customSseEvents || []),
+            {
+                type: 'ACCOUNT_STATUS_CHANGED',
+                userId: targetId,
+                targetActualUserId: targetId,
+                isActive: Boolean(isActive),
+                timestamp: Date.now()
+            }
+        ];
 
         res.json({ success: true, message: `Account status updated to ${isActive ? 'Active' : 'Disabled'}.` });
     } catch (err) {
@@ -228,10 +238,21 @@ router.put('/users/:id/permissions', async (req, res) => {
 
         clearStaffPermissionCache(targetId);
         clearAuthTokenCache();
+        res.locals.customSseEvents = [
+            ...(res.locals.customSseEvents || []),
+            {
+                type: 'PERMISSIONS_UPDATED',
+                userId: targetId,
+                targetActualUserId: targetId,
+                permissions: cleanPermissions,
+                role: 'Staff',
+                timestamp: Date.now()
+            }
+        ];
 
         res.json({
             success: true,
-            message: 'Staff permissions safalta se update ho gayi! Agent ke next reload/login par lagu hogi.',
+            message: 'Staff permissions safalta se update ho gayi! Connected Staff/Agent par turant laagu hongi.',
             permissions: cleanPermissions
         });
     } catch (err) {
@@ -301,6 +322,19 @@ router.put('/users/:id', async (req, res) => {
         });
         clearAuthTokenCache();
         clearStaffPermissionCache(targetId);
+        if (role !== undefined || hasPermissionsUpdate) {
+            res.locals.customSseEvents = [
+                ...(res.locals.customSseEvents || []),
+                {
+                    type: 'PERMISSIONS_UPDATED',
+                    userId: targetId,
+                    targetActualUserId: targetId,
+                    role: role || null,
+                    ...(hasPermissionsUpdate ? { permissions: normalizePermissions(permissions) || [] } : {}),
+                    timestamp: Date.now()
+                }
+            ];
+        }
 
         // If SuperAdmin (UserID 1), keep SystemSettings in sync as well
         if (targetId === 1) {
