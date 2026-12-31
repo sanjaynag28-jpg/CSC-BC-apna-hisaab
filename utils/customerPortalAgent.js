@@ -237,7 +237,8 @@ function getCursorState() {
     const c = readJsonSafe(CURSOR_FILE);
     return {
         since: (c && typeof c.since === 'string') ? c.since : '',
-        reqSince: (c && typeof c.reqSince === 'string') ? c.reqSince : ''
+        reqSince: (c && typeof c.reqSince === 'string') ? c.reqSince : '',
+        lookupSince: (c && typeof c.lookupSince === 'string') ? c.lookupSince : ''
     };
 }
 
@@ -245,12 +246,13 @@ function getCursor() {
     return getCursorState().since;
 }
 
-function saveCursor(sinceIso, reqSinceIso = undefined) {
+function saveCursor(sinceIso, reqSinceIso = undefined, lookupSinceIso = undefined) {
     try {
         const cur = getCursorState();
         writeJsonSafe(CURSOR_FILE, {
             since: sinceIso !== undefined ? sinceIso : cur.since,
             reqSince: reqSinceIso !== undefined ? reqSinceIso : cur.reqSince,
+            lookupSince: lookupSinceIso !== undefined ? lookupSinceIso : cur.lookupSince,
             updatedAt: new Date().toISOString()
         });
     } catch (_) { }
@@ -701,10 +703,57 @@ function matchAndBuildCustomerStatus(db, req, opts = {}) {
     };
 }
 
+async function ensureShopRegistered(db, cfg) {
+    if (cfg && cfg.configured) return cfg;
+    if (!cfg || !cfg.enabled || !cfg.endpoint || cfg.shopToken) return cfg;
+    if (!isMasterOrStandalone(db)) return cfg;
+
+    const shop = getShopInfo(db);
+    const hwid = getSafeShopHwid();
+    if (!hwid || !shop.shopName) return cfg;
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+        const res = await fetch(`${cfg.endpoint}/api/shop/register`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Shop-HWID': hwid
+            },
+            body: JSON.stringify({
+                shopHwid: hwid,
+                shopName: shop.shopName,
+                shopPhone: shop.shopPhone,
+                shopAddress: shop.shopAddress,
+                areaPincode: cfg.areaPincode || '',
+                lat: cfg.lat,
+                lng: cfg.lng
+            }),
+            signal: ctrl.signal
+        });
+        if (!res.ok) return cfg;
+        const data = await res.json().catch(() => null);
+        if (data && data.success && data.shopToken) {
+            savePortalConfig({
+                enabled: true,
+                endpoint: cfg.endpoint,
+                shopToken: String(data.shopToken).trim()
+            });
+            lastProfileSyncAt = Date.now();
+            return getPortalConfig();
+        }
+    } catch (_) {
+    } finally {
+        clearTimeout(timer);
+    }
+    return cfg;
+}
+
 async function processPendingRequests() {
     if (pollInFlight) return { skipped: true };
-    const cfg = getPortalConfig();
-    if (!cfg.configured) return { skipped: true, reason: 'not-configured' };
+    let cfg = getPortalConfig();
+    if (!cfg.enabled || !cfg.endpoint) return { skipped: true, reason: 'not-configured' };
 
     pollInFlight = true;
     try {
@@ -712,15 +761,21 @@ async function processPendingRequests() {
         const db = getDb();
         if (!isMasterOrStandalone(db)) return { skipped: true, reason: 'agent-mode' };
 
+        if (!cfg.configured) {
+            cfg = await ensureShopRegistered(db, cfg);
+            if (!cfg.configured) return { skipped: true, reason: 'registration-pending' };
+        }
+
         const hwid = getSafeShopHwid();
         const cursorState = getCursorState();
         const since = cursorState.since;
         const reqSince = cursorState.reqSince;
+        const lookupSince = cursorState.lookupSince;
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 8000);
         let data;
         try {
-            const url = `${cfg.endpoint}/api/shop/pending?since=${encodeURIComponent(since)}&hwid=${encodeURIComponent(hwid)}&includeRequests=1&reqSince=${encodeURIComponent(reqSince)}`;
+            const url = `${cfg.endpoint}/api/shop/pending?since=${encodeURIComponent(since)}&hwid=${encodeURIComponent(hwid)}&includeRequests=1&reqSince=${encodeURIComponent(reqSince)}&lookupSince=${encodeURIComponent(lookupSince)}`;
             const res = await fetch(url, {
                 headers: { 'X-Shop-Token': cfg.shopToken, 'X-Shop-HWID': hwid },
                 signal: ctrl.signal
@@ -752,9 +807,22 @@ async function processPendingRequests() {
             newestReqCursor = data.serverNow;
         }
 
+        // Process any on-demand old service-request lookups (7-day expired restore)
+        let newestLookupCursor = lookupSince;
+        if (Array.isArray(data?.requestLookups) && data.requestLookups.length > 0) {
+            const lkpRes = await processServiceRequestLookups(db, cfg, hwid, data.requestLookups);
+            if (lkpRes.newestCreatedAt && (!newestLookupCursor || lkpRes.newestCreatedAt > newestLookupCursor)) {
+                newestLookupCursor = lkpRes.newestCreatedAt;
+            }
+        } else if (!lookupSince && data?.serverNow) {
+            newestLookupCursor = data.serverNow;
+        }
+
         const reqs = Array.isArray(data?.requests) ? data.requests : [];
         if (reqs.length === 0) {
-            if (newestReqCursor && newestReqCursor !== reqSince) saveCursor(since, newestReqCursor);
+            if ((newestReqCursor && newestReqCursor !== reqSince) || (newestLookupCursor && newestLookupCursor !== lookupSince)) {
+                saveCursor(since, newestReqCursor, newestLookupCursor);
+            }
             return { ok: true, checked: 0, matched: 0 };
         }
 
@@ -794,8 +862,8 @@ async function processPendingRequests() {
             }
         }
 
-        if ((newestCursor && newestCursor !== since) || (newestReqCursor && newestReqCursor !== reqSince)) {
-            saveCursor(newestCursor, newestReqCursor);
+        if ((newestCursor && newestCursor !== since) || (newestReqCursor && newestReqCursor !== reqSince) || (newestLookupCursor && newestLookupCursor !== lookupSince)) {
+            saveCursor(newestCursor, newestReqCursor, newestLookupCursor);
         }
         return { ok: true, checked: reqs.length, matched };
     } catch (err) {
@@ -833,7 +901,11 @@ function ensureOnlineRequestsTable(db) {
 }
 
 async function syncShopProfileToPortal(db, cfg, force = false) {
-    if (!cfg || !cfg.configured) return { ok: false, skipped: true };
+    if (!cfg || !cfg.enabled || !cfg.endpoint) return { ok: false, skipped: true };
+    if (!cfg.configured) {
+        cfg = await ensureShopRegistered(db, cfg);
+        if (!cfg.configured) return { ok: false, skipped: true };
+    }
     const now = Date.now();
     if (!force && lastProfileSyncAt && (now - lastProfileSyncAt) < 10 * 60 * 1000) {
         return { ok: true, skipped: true };
@@ -928,6 +1000,81 @@ function saveServiceRequestsToDb(db, hwid, list) {
         }
     }
     return { checked: list.length, saved, newestUpdatedAt };
+}
+
+async function processServiceRequestLookups(db, cfg, hwid, lookups) {
+    ensureOnlineRequestsTable(db);
+    const salt = String(cfg.portalSalt || 'cmbc-status-v1');
+    const shop = getShopInfo(db);
+    let newestCreatedAt = '';
+    let allRows = null;
+
+    for (const lkp of lookups) {
+        if (lkp.created_at && (!newestCreatedAt || String(lkp.created_at) > newestCreatedAt)) {
+            newestCreatedAt = String(lkp.created_at);
+        }
+        const qType = String(lkp.query_type || '');
+        const qHash = String(lkp.query_hash || '').toLowerCase();
+        if (!['phone', 'code'].includes(qType) || !/^[a-f0-9]{64}$/.test(qHash)) continue;
+
+        if (!allRows) {
+            allRows = db.prepare(`
+                SELECT CloudReqID, ReqCode, ShopHWID, ServiceName, CustomerName, CustomerPhone,
+                       Notes, Status, ShopNote, MessagesJson, CreatedAt, UpdatedAt
+                FROM OnlineRequests
+                ORDER BY CreatedAt DESC
+                LIMIT 500
+            `).all();
+        }
+
+        const matchedRows = allRows.filter(r => {
+            if (qType === 'code') {
+                const code = String(r.ReqCode || '').trim().toUpperCase();
+                return code && sha256Hex(`${salt}:srv:code:${code}`) === qHash;
+            }
+            const phone = String(r.CustomerPhone || '').replace(/\D/g, '').slice(-10);
+            return phone.length === 10 && sha256Hex(`${salt}:srv:phone:${phone}`) === qHash;
+        }).slice(0, 10);
+
+        if (!matchedRows.length) continue;
+
+        const rCtrl = new AbortController();
+        const rTimer = setTimeout(() => rCtrl.abort(), 8000);
+        try {
+            await fetch(`${cfg.endpoint}/api/shop/restore-request`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Shop-Token': cfg.shopToken,
+                    'X-Shop-HWID': hwid
+                },
+                body: JSON.stringify({
+                    lookupId: lkp.lookup_id,
+                    shopHwid: hwid,
+                    shopName: shop.shopName,
+                    requests: matchedRows.map(r => ({
+                        reqId: r.CloudReqID,
+                        reqCode: r.ReqCode,
+                        serviceName: r.ServiceName,
+                        customerName: r.CustomerName,
+                        customerPhone: r.CustomerPhone,
+                        notes: r.Notes,
+                        status: r.Status,
+                        shopNote: r.ShopNote,
+                        messagesJson: r.MessagesJson || '[]',
+                        createdAt: r.CreatedAt,
+                        updatedAt: r.UpdatedAt,
+                        shopName: shop.shopName
+                    }))
+                }),
+                signal: rCtrl.signal
+            });
+        } catch (_) {
+        } finally {
+            clearTimeout(rTimer);
+        }
+    }
+    return { newestCreatedAt };
 }
 
 async function pullAndSaveServiceRequests(db, cfg) {
@@ -1031,16 +1178,19 @@ function scheduleNextPoll() {
 function startPortalPolling() {
     stopPortalPolling();
     const cfg = getPortalConfig();
-    if (!cfg.configured) return;
-    currentPollMs = 20000;
+    if (!cfg.enabled || !cfg.endpoint) return;
+    currentPollMs = 15000;
     const bootTimer = setTimeout(async () => {
         try {
-            await processPendingRequests();
             const { getDb } = require('../database/db');
             const db = getDb();
             if (isMasterOrStandalone(db)) {
-                await syncShopProfileToPortal(db, cfg, true);
+                const activeCfg = await ensureShopRegistered(db, getPortalConfig());
+                if (activeCfg.configured) {
+                    await syncShopProfileToPortal(db, activeCfg, true);
+                }
             }
+            await processPendingRequests();
         } catch (_) { }
         scheduleNextPoll();
     }, 8000);
@@ -1065,6 +1215,7 @@ module.exports = {
     getPortalConfig,
     savePortalConfig,
     ensureOnlineRequestsTable,
+    ensureShopRegistered,
     syncShopProfileToPortal,
     pullAndSaveServiceRequests,
     pushRequestStatusToPortal,

@@ -10536,26 +10536,22 @@ function numberToWordsINR(amount) {
    ============================================================ */
 
 function initTheme() {
-    if (!localStorage.getItem('cash_mgmt_theme_default_light_v1')) {
-        localStorage.setItem('cash_mgmt_theme', 'light');
-        localStorage.setItem('cash_mgmt_theme_default_light_v1', '1');
-    }
-    const savedTheme = localStorage.getItem('cash_mgmt_theme') || 'light';
-    applyTheme(savedTheme, false);
+    localStorage.setItem('cash_mgmt_theme', 'light');
+    localStorage.setItem('cash_mgmt_theme_default_light_v1', '1');
+    applyTheme('light', false);
 }
 
 function toggleTheme() {
-    const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
-    const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('cash_mgmt_theme', newTheme);
-    applyTheme(newTheme, true);
+    // Dark theme permanently disabled — always keep Light Mode
+    localStorage.setItem('cash_mgmt_theme', 'light');
+    applyTheme('light', false);
 }
 
-function applyTheme(theme, showToastMsg = false) {
+function applyTheme(_theme, showToastMsg = false) {
+    const theme = 'light';
     document.documentElement.setAttribute('data-theme', theme);
-    document.body.classList.toggle('light-theme', theme === 'light');
-    document.body.classList.toggle('dark', theme === 'dark');
-    document.body.classList.toggle('dark-theme', theme === 'dark');
+    document.body.classList.add('light-theme');
+    document.body.classList.remove('dark', 'dark-theme');
 
     try {
         localStorage.setItem('cm_grabber_theme', theme);
@@ -20167,35 +20163,48 @@ window.openMyShopQrModal = openMyShopQrModal;
 window.detectShopGpsUI = detectShopGpsUI;
 window.saveShopLocationUI = saveShopLocationUI;
 
-// Lightweight background badge poll (reads local SQLite only — zero Cloudflare cost)
-setTimeout(() => { apiFetch('/online-requests').then(r => r && r.counts && updateOnlineRequestBadge(r.counts.unread || 0)).catch(() => {}); }, 4000);
-setInterval(() => { apiFetch('/online-requests').then(r => r && r.counts && updateOnlineRequestBadge(r.counts.unread || 0)).catch(() => {}); }, 60000);
+// Lightweight background badge poll (reads local SQLite only — zero Cloudflare cost, strictly silent)
+setTimeout(() => {
+    if (document.hidden) return;
+    apiFetch('/online-requests', { silent: true, showToast: false, headers: { 'X-Silent-Load': '1' } })
+        .then(r => r && r.counts && updateOnlineRequestBadge(r.counts.unread || 0))
+        .catch(() => {});
+}, 4000);
+setInterval(() => {
+    if (document.hidden) return;
+    apiFetch('/online-requests', { silent: true, showToast: false, headers: { 'X-Silent-Load': '1' } })
+        .then(r => r && r.counts && updateOnlineRequestBadge(r.counts.unread || 0))
+        .catch(() => {});
+}, 60000);
 
 window.loadCustomerPortalConfigUI = loadCustomerPortalConfigUI;
 window.saveCustomerPortalConfigUI = saveCustomerPortalConfigUI;
 window.loadCustomerPortalUsageUI = loadCustomerPortalUsageUI;
 
 
-function selectThemeFromSettings(targetTheme) {
-    localStorage.setItem('cash_mgmt_theme', targetTheme);
-    applyTheme(targetTheme, true);
-    updateThemeChooserCardsUI(targetTheme);
+function selectThemeFromSettings(_targetTheme) {
+    // Dark theme permanently disabled — always keep Light Mode
+    localStorage.setItem('cash_mgmt_theme', 'light');
+    applyTheme('light', true);
+    updateThemeChooserCardsUI('light');
 }
 
-function updateThemeChooserCardsUI(theme) {
-    const isDark = theme === 'dark';
+function updateThemeChooserCardsUI(_theme) {
     const cardDark = document.getElementById('themeCardDark');
     const cardLight = document.getElementById('themeCardLight');
     const badge = document.getElementById('appearanceCurrentBadge');
     const tabBadge = document.getElementById('tabBadgeTheme');
 
-    if (cardDark) cardDark.classList.toggle('active', isDark);
-    if (cardLight) cardLight.classList.toggle('active', !isDark);
-    if (badge) {
-        badge.textContent = isDark ? '● Dark Mode Active' : '● Light Mode Active';
-        badge.className = isDark ? 'rb-pill-status' : 'rb-pill-status live';
+    if (cardDark) {
+        cardDark.classList.remove('active');
+        cardDark.style.setProperty('display', 'none', 'important');
     }
-    if (tabBadge) tabBadge.textContent = isDark ? 'Dark' : 'Light';
+    if (cardLight) cardLight.classList.add('active');
+    if (badge) {
+        badge.textContent = '● Light Mode Active';
+        badge.className = 'rb-pill-status live';
+    }
+    if (tabBadge) tabBadge.textContent = 'Light';
 }
 
 async function syncFleetTabVisibility() {
@@ -20230,10 +20239,10 @@ async function syncFleetTabVisibility() {
 
 async function loadSettingsPage() {
     const isMasterFleet = await syncFleetTabVisibility();
-    // 1. Theme state sync
-    const theme = document.documentElement.getAttribute('data-theme') || 'dark';
+    // 1. Theme state sync (Light Mode locked)
+    const theme = 'light';
     const stl = document.getElementById('settingsThemeLabel');
-    if (stl) stl.textContent = theme === 'light' ? 'Light Mode' : 'Dark Mode';
+    if (stl) stl.textContent = 'Light Mode';
     updateThemeChooserCardsUI(theme);
 
     // 2. Static and environment metadata

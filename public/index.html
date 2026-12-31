@@ -10,12 +10,9 @@
                 localStorage.setItem('cash_bc_build_ver', CURRENT_BUILD);
             }
 
-            if (!localStorage.getItem('cash_mgmt_theme_default_light_v1')) {
-                localStorage.setItem('cash_mgmt_theme', 'light');
-                localStorage.setItem('cash_mgmt_theme_default_light_v1', '1');
-            }
-            var t = localStorage.getItem('cash_mgmt_theme') || 'light';
-            document.documentElement.setAttribute('data-theme', t);
+            localStorage.setItem('cash_mgmt_theme', 'light');
+            localStorage.setItem('cash_mgmt_theme_default_light_v1', '1');
+            document.documentElement.setAttribute('data-theme', 'light');
 
             // Offline Splash Guard: ensures bookmarked/pinned tabs never show "This site can't be reached"
             if ('serviceWorker' in navigator && window.location.protocol.indexOf('http') === 0) {
@@ -1811,10 +1808,10 @@
         </script>
 
         <div class="sidebar-footer">
-            <div class="sidebar-theme-switch" onclick="toggleTheme()" title="Dark / Light Theme Badlein">
+            <div class="sidebar-theme-switch" style="display:none !important;" aria-hidden="true">
                 <div class="sts-label">
-                    <i data-lucide="sun-moon"></i>
-                    <span id="sidebarThemeLabel">Dark Mode</span>
+                    <i data-lucide="sun"></i>
+                    <span id="sidebarThemeLabel">Light Mode</span>
                 </div>
                 <div class="sts-toggle">
                     <div class="toggle-knob"></div>
@@ -1874,10 +1871,10 @@
                     <span class="db-pulse-dot"></span>
                     <span class="db-status-text" id="dbStatusText">LIVE DB</span>
                 </div>
-                <button class="theme-toggle-btn" id="themeToggleBtn" onclick="toggleTheme()"
-                    title="Switch Dark / Light Theme">
-                    <i data-lucide="moon" id="themeIcon"></i>
-                    <span id="themeLabel" class="theme-label-text">Dark Mode</span>
+                <button class="theme-toggle-btn" id="themeToggleBtn" style="display:none !important;" aria-hidden="true"
+                    title="Light Mode Active">
+                    <i data-lucide="sun" id="themeIcon"></i>
+                    <span id="themeLabel" class="theme-label-text">Light Mode</span>
                 </button>
                 <div class="date-display" title="Aaj Ki Tarikh">
                     <i data-lucide="calendar"></i>
@@ -6135,14 +6132,13 @@
                                         turant apply hota hai</div>
                                 </div>
                             </div>
-                            <span class="rb-pill-status" id="appearanceCurrentBadge">Dark Mode Active</span>
+                            <span class="rb-pill-status live" id="appearanceCurrentBadge">● Light Mode Active</span>
                         </div>
 
-                        <!-- Interactive Theme Selection Cards -->
+                        <!-- Interactive Theme Selection Cards (Dark Theme Disabled) -->
                         <div class="theme-chooser-grid">
-                            <!-- Dark Theme Card -->
-                            <div class="theme-choose-card active" id="themeCardDark"
-                                onclick="selectThemeFromSettings('dark')">
+                            <!-- Dark Theme Card (Disabled) -->
+                            <div class="theme-choose-card" id="themeCardDark" style="display:none !important;" aria-hidden="true">
                                 <div class="tcc-preview dark">
                                     <div class="tcc-bar"></div>
                                     <div class="tcc-boxes">
@@ -6154,15 +6150,14 @@
                                 <div class="tcc-info">
                                     <div>
                                         <div class="tcc-name">🌙 Dark Mode (डार्क थीम)</div>
-                                        <div class="tcc-desc">Aankhon ke liye aramdayak aur premium cyber-slate dark
-                                            contrast</div>
+                                        <div class="tcc-desc">Disabled</div>
                                     </div>
                                     <div class="tcc-check"><i data-lucide="check"></i></div>
                                 </div>
                             </div>
 
                             <!-- Light Theme Card -->
-                            <div class="theme-choose-card" id="themeCardLight"
+                            <div class="theme-choose-card active" id="themeCardLight"
                                 onclick="selectThemeFromSettings('light')">
                                 <div class="tcc-preview light">
                                     <div class="tcc-bar"></div>
@@ -6183,19 +6178,15 @@
                             </div>
                         </div>
 
-                        <!-- Quick Toggle Row -->
-                        <div
-                            style="margin-top: 20px; display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; flex-wrap: wrap; gap: 12px;">
+                        <!-- Quick Toggle Row (Disabled — Light Mode Only) -->
+                        <div style="display:none !important;" aria-hidden="true">
                             <div>
                                 <div style="font-weight: 700; font-size: 14px; color: var(--text-primary);">Quick Toggle
                                     Switch</div>
-                                <div style="font-size: 12px; color: var(--text-muted);">Ek click me theme badalne ke
-                                    liye toggle use karein</div>
+                                <div style="font-size: 12px; color: var(--text-muted);">Light Mode locked</div>
                             </div>
-                            <div class="sidebar-theme-switch" onclick="toggleTheme()"
-                                style="cursor: pointer; margin: 0;" title="Dark / Light Theme Badlein">
-                                <div class="sts-label"><i data-lucide="sun-moon"></i><span id="settingsThemeLabel">Dark
-                                        Mode</span></div>
+                            <div class="sidebar-theme-switch" style="display:none !important;">
+                                <div class="sts-label"><i data-lucide="sun"></i><span id="settingsThemeLabel">Light Mode</span></div>
                                 <div class="sts-toggle">
                                     <div class="toggle-knob"></div>
                                 </div>

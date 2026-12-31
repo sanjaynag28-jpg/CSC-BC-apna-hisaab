@@ -1,0 +1,5 @@
+{
+  "enabled": true,
+  "endpoint": "https://cmbc-customer-portal.sanjaynag28.workers.dev",
+  "portalSalt": "cmbc-status-v1"
+}

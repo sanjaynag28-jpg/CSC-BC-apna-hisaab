@@ -105,7 +105,10 @@ router.post('/shop-location', async (req, res) => {
 router.post('/sync', async (req, res) => {
     try {
         const db = getDb();
-        const cfg = portal.getPortalConfig();
+        let cfg = portal.getPortalConfig();
+        if (!cfg.configured && cfg.enabled && cfg.endpoint) {
+            cfg = await portal.ensureShopRegistered(db, cfg);
+        }
         if (!cfg.configured) {
             return res.status(400).json({ success: false, error: 'Customer Status Portal abhi configure/enable nahi hai.' });
         }
