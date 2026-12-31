@@ -19953,6 +19953,20 @@ async function loadOnlineRequestsListUI() {
             container.innerHTML = `<div style="padding:24px;text-align:center;color:var(--text-muted);font-weight:600;">Abhi koi Online Request nahi hai. Upar apna Shop Link / QR Code share karein!</div>`;
             return;
         }
+        // Auto-mark visible unread "New" requests as SEEN when shop opens the Online Requests inbox
+        const unseenNew = list.filter(r => r.Status === 'New' && !r.IsRead && r.LocalID);
+        if (unseenNew.length) {
+            unseenNew.forEach(r => {
+                r.IsRead = 1;
+                apiFetch(`/online-requests/${r.LocalID}/seen`, {
+                    method: 'POST',
+                    silent: true,
+                    showToast: false,
+                    headers: { 'X-Silent-Load': '1' }
+                }).catch(() => {});
+            });
+            updateOnlineRequestBadge(0);
+        }
         container.innerHTML = list.map(r => {
             const col = r.Status === 'Completed' ? '#059669' : (r.Status === 'Accepted' ? '#2563eb' : (r.Status === 'Rejected' ? '#64748b' : '#ef4444'));
             const dt = r.CreatedAt ? new Date(r.CreatedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '';
