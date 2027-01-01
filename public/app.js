@@ -8637,9 +8637,13 @@ async function saveBCTransaction(printSlipAfter = false) {
             }
         } catch (e) { }
 
-        // 3. Background refreshes (non-blocking!)
-        refreshAllActiveViews('saveBCTransaction');
-        triggerRealTimeSync('saveBCTransaction');
+        // 3. Background refreshes deferred 1 frame so the receipt slip paints instantly!
+        setTimeout(() => {
+            refreshAllActiveViews('saveBCTransaction');
+            if (typeof window.refreshLanSyncTopbar === 'function') {
+                setTimeout(() => { try { window.refreshLanSyncTopbar(); } catch (e) { } }, 1200);
+            }
+        }, 0);
 
     } catch (err) {
         hideUniversalLoader(true);

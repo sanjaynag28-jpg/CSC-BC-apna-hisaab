@@ -1,15 +1,15 @@
 {
-  "version": "1.0.201",
+  "version": "1.0.202",
   "critical": false,
   "releasedAt": "2027-01-01",
   "repo": "sanjaynag28-jpg/CSC-BC-apna-hisaab",
   "branch": "sqlite",
-  "notes": "Daily token popup, per-service status boxes, revert/reject modal, portal search analytics & compact UI",
+  "notes": "SQLite RAM/mmap performance tuning and non-blocking slip-first BC save refresh",
   "checksums": {
     "server.js": "4e5d84c375ed55a58603bc22a784d9b6c0645d5eba1ed88aa54c3540c8046c8e",
-    "package.json": "5b095dcbaed5466fffe3a2c3e1d7b775d22c3e5f1e39c010366a256664b25c15",
+    "package.json": "bb27b7a09e8437c991ba3f6a6c873bf8d69a4bb0cd2c0d64335956ffd0db5683",
     "package-lock.json": "f17d6a34d9240b3d02b2af2d9754b4ae7881f8192244d25a1727b669265b21e8",
     "database/sqlite_schema.sql": "fa7a66eaf221a52fb388fee22b5881eb05a7095015c6fcda878e89d0e9db9fd0",
-    "database/db.js": "1f04e213661dda5515ed02d3bec8c08303a27f880b6c441107dfd2709734c1e3"
+    "database/db.js": "6017d7ff926ada5e1ab145570ddcefeed11a78960c12aa30468f98e4e6e9c106"
   }
 }

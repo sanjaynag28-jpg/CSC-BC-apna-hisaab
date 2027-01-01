@@ -147,6 +147,9 @@ function configureSqliteConnection(conn) {
     conn.pragma('synchronous = NORMAL');
     conn.pragma('foreign_keys = ON');
     conn.pragma('busy_timeout = 7000');
+    conn.pragma('cache_size = -64000');
+    conn.pragma('temp_store = MEMORY');
+    conn.pragma('mmap_size = 268435456');
 
     conn.function('GETDATE', () => new Date().toISOString().replace('T', ' ').slice(0, 19));
     conn.function('YEAR', (d) => (!d ? null : new Date(d).getFullYear()));
